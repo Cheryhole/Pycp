@@ -310,13 +310,15 @@ statements: statement {
 		//   (b) statements error NEWLINE statement
 		//         同行非法，但换行后仍有合法语句（如 `a = 1 b = 2\nc = 3`），
 		//         丢弃违规片段后继续解析下一行的 statement，实现真正恢复。
+		// 注意：Bison 在检测到语法错误时已自动调用一次 yyerror(Pycperror)，
+		// 输出唯一的 `SyntaxError: invalid syntax`（行号=出错语句所在行）。
+		// 故这两个恢复分支【只做恢复、不再重复报错】——否则同一错误会输出两条，
+		// 且第二条在换行 token 之后才执行，导致行号被抬高 1。
 		| statements error NEWLINE {
-				Pycperror(_final_asttree, "unexpected token after statement (missing newline separator)");
 				yyerrok;
 				$$ = $1;
 		}
 		| statements error NEWLINE statement {
-				Pycperror(_final_asttree, "unexpected token after statement (missing newline separator)");
 				yyerrok;
 				$1->push_back(static_cast<Statement*>($4));
 				$$ = $1;

@@ -22,14 +22,28 @@
 		}
 	}
 	`
-- [ ] 实现 `[ from a to b ]` （类似 range，但左右包含）
+- [ ] 实现 `[ from a to b (by c)]` （类似 range，但左右包含）
 	语法糖，实际为 `
 	l = []
-	repeat from a to b as i{
+	repeat from a to b by c as i{
 		l.append(i)
 	}
 	`
 - 支持 Type Hints
+- [ ] 弱重载（按参数类型分派的同名函数/方法）—— 拟用 `functools.override` 风格装饰器
+	目标：同名函数/方法可有多个「按参数类型」的实现；调用时按实参运行时类型（含子类）自动选中，用户无需在函数体内手写类型判断。
+	示例（拟）：
+		import pycp
+		import functools
+
+		@functools.override
+		func f(x, y) { ... }              // 兜底 / 默认实现
+
+		@f.bind(pycp.Integer, None)
+		func f_int_n(x, y) { ... }
+
+		@f.register(pycp.String, pycp.String)
+		func f_st2(x, y) { ... }
 
 ## Ideas
 
@@ -37,6 +51,7 @@
 - 支持网络库
 - 支持指定直接生成原生	C++，如 `Integer` -> `int64_t`， `func f(i, s) -> NoReturn` -> `void f(int64_t i, const std::string& s)`， `class obj{...}` -> `class obj{...};`
 - 对 `to` `by` `of` 关键字添加更多应用（更加语义化）
+- 为不需要返回值的场景做优化，提供无返回值的函数
 
 ## Done
 
@@ -45,13 +60,6 @@
 - [x] `not` / `!` 一元逻辑取反运算符（Python 风格优先级，低于比较；`!` 为 `not` 别名；可链式），VM 与 AOT 双路径（2026-10-01）
 - [x] `of` 反向成员访问关键字：`a of b` ≡ `b.a`，左操作数仅裸标识符、右结合（`a of b of c` ≡ `(c.b).a`），VM 与 AOT 双路径（2026-10-01）
 
-关键字预算:新增可能的关键字有 of(第5)、not(第7),Ideas 还可能加 is/greater/than/equals。每加一个都压缩标识符空间,且要同步改语法的非终结符。建议严格限量,优先符号形式(!)而非新词。
-魔术方法表:__contains__ 是唯一需要动 src/object/PycpMagic.cpp(magic_thunks,29→30)的条目,还要更新 __inspect__ 与文档。
-AOT 双通路:第 1/2/3/4 条纯语法糖务必确认 --emit-cpp 发射器同样支持,否则「解释能跑、AOT 报错」。
-作用域语义:列表推导的变量作用域、f-string 内嵌表达式的作用域,是需要先拍板的设计点。
-建议的推进顺序(仅讨论,非承诺):
-
-低风险高价值:in/not in + __contains__;not/!;列表推导(含 if);[from a to b]。
 中等:f-string(词法复杂度较高);a of b(需接受新关键字)。
 较大:Type Hints(先「解析+忽略」)。
 独立/研究线:网络库(标准库工程)、原生 C++ 生成、语义化运算符。
