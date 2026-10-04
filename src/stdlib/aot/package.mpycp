@@ -11,14 +11,14 @@
 //   - plan.build_plan 决定每个模块的静态/动态形态；
 //   - emit.emit_all 逐模块翻译字节码为 C++ 源码（与 C++ AOT 逐字节一致）；
 //   - project.emit_cmake 生成 CMakeLists.txt；
-//   - 最终用 filesystem 把 .gen.cpp 与 CMakeLists.txt 落盘。
+//   - 最终用 os 把 .gen.cpp 与 CMakeLists.txt 落盘。
 //
 // 用 moduletools 声明本清单为程序入口（pycp -m aot 调用 main(argv)）。
 
 import io
 from pycp import List, Map
 import bytecode
-import filesystem
+import os
 import moduletools
 from util import S, sorted_map_keys, map_has, list_has, starts_with, str_len, substr, find
 from util import sanitize_identifier, cpp_string_literal
@@ -64,8 +64,8 @@ func ensure_parent_dirs(out_dir, relpath) {
 	seg = ""
 	for ch in relpath {
 		if (ch == "/") {
-			cur = filesystem.join(cur, seg)
-			filesystem.mkdir(cur)
+			cur = os.join(cur, seg)
+			os.mkdir(cur)
 			seg = ""
 		} else {
 			seg = seg + ch
@@ -106,17 +106,17 @@ func emit_builtin_reg(mods) {
 // 用二进制写（"wb"）：不随平台做换行改写，保证与旧 C++ AOT（二进制 ofstream）
 // 逐字节一致——Windows 下若用文本模式会把 \n 写成 \r\n。
 func write_all(out_dir, entry_name, sources, cmake_txt, pkgs) {
-	filesystem.mkdir(out_dir)
+	os.mkdir(out_dir)
 	for mk in sources.keys() {
 		nm = S(mk)
 		fname = module_cpp_filename(entry_name, nm, pkgs)
 		ensure_parent_dirs(out_dir, fname)
-		fpath = filesystem.join(out_dir, fname)
-		f = filesystem.File(fpath, "wb")
+		fpath = os.join(out_dir, fname)
+		f = os.File(fpath, "wb")
 		f.write(sources[mk])
 		f.close()
 	}
-	cf = filesystem.File(filesystem.join(out_dir, "CMakeLists.txt"), "wb")
+	cf = os.File(os.join(out_dir, "CMakeLists.txt"), "wb")
 	cf.write(cmake_txt)
 	cf.close()
 }

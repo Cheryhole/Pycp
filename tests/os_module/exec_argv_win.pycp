@@ -1,0 +1,9 @@
+// 命令执行：run(argv) 形式（Windows，不经 shell；echo 是 cmd 内建需经 cmd /c）
+import os
+import io
+
+r = os.run(["cmd", "/c", "echo", "argv-out"])
+io.print("argv_code", r["code"] == 0)
+io.print("argv_out", r["stdout"])
+
+io.print("ARGV PASS")

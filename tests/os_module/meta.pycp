@@ -1,0 +1,23 @@
+// 元数据 / 权限：size / stat / mtime / chmod
+import os
+import io
+
+f = os.File("work/meta.txt", "w")
+f.write("0123456789")
+f.close()
+
+io.print("size", os.size("work/meta.txt") == 10)
+
+st = os.stat("work/meta.txt")
+io.print("stat_size", st["size"] == 10)
+io.print("stat_is_file", st["is_file"])
+io.print("stat_is_dir", st["is_dir"])
+io.print("mtime_pos", not (os.mtime("work/meta.txt") == 0))
+
+// 原生调用结果直接取下标（回归：GET_ITEM 释放顺序修复，曾段错误）
+io.print("nested_stat", os.stat("work/meta.txt")["size"] == 10)
+
+os.chmod("work/meta.txt", 384)   // 0600（Windows 仅只读位有效）
+io.print("chmod_ok", os.exists("work/meta.txt"))
+
+io.print("META PASS")

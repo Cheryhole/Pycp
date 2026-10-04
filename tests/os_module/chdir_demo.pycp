@@ -1,0 +1,11 @@
+// chdir：切换目录后 cwd() 反映之（用后复原）
+import os
+import io
+
+start = os.cwd()
+os.mkdir("work/cd_target", True)
+os.chdir("work/cd_target")
+io.print("chdir_ok", os.cwd() == os.join(start, "work/cd_target"))
+os.chdir(start)
+io.print("chdir_back", os.cwd() == start)
+io.print("CHDIR PASS")

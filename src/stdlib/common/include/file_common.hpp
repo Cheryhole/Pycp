@@ -2,13 +2,13 @@
 #define PYCP_STDLIB_COMMON_FILE_COMMON_HPP
 
 // =====================================================================
-// stdlib/common：File 类型类的模块绑定样板（io / filesystem 共用）
+// stdlib/common：File 类型类的模块绑定样板（io / os 共用）
 // ---------------------------------------------------------------------
 // File 的「实现」（方法表、构造器、类型类）始终位于运行时
 // src/object/PycpFile.* —— 这样新增/既有方法对所有程序（含 AOT 产物）
 // 一律可见。common 只统一「把运行时唯一的 File 类型类暴露到某个 stdlib
 // 模块命名空间」这段三行样板：
-//     io.File 与 filesystem.File 指向同一 Class 对象（别名）。
+//     io.File 与 os.File 指向同一 Class 对象（别名）。
 //
 // 同 visibility.hpp：inline（vague linkage），避免静态 AOT 把多份扩展
 // 归档链入同一 exe 时出现「多重定义」。

@@ -59,6 +59,8 @@
 - [x] `in` 运算符与 `__contains__` 魔术方法：List/FixedList 遍历元素、String 子串、`map.keys()`/`map.values()`；自定义 class 通用分派 + 迭代回退；未实现且不可迭代抛 TypeError；VM 与 AOT 双路径（2026-10-01）
 - [x] `not` / `!` 一元逻辑取反运算符（Python 风格优先级，低于比较；`!` 为 `not` 别名；可链式），VM 与 AOT 双路径（2026-10-01）
 - [x] `of` 反向成员访问关键字：`a of b` ≡ `b.a`，左操作数仅裸标识符、右结合（`a of b of c` ≡ `(c.b).a`），VM 与 AOT 双路径（2026-10-01）
+- [x] 标准库 `filesystem` 重命名为 `os`，并新增：命令执行 `system` / `run`（支持 shell 字符串与 argv 列表）、`chdir`、文件管理 `remove/rmdir/rename/copy/move`、元数据权限 `stat/size/mtime/chmod`（Windows 与 Linux 兼容）（2026-10-04）
+- [x] 修复既有 VM/AOT bug：`GET_ITEM` 先 `Decref(obj)` 再保护 Borrowed 结果，导致「原生调用结果直接取下标」（如 `os.listdir(p)[0]`）段错误（2026-10-04）
 
 中等:f-string(词法复杂度较高);a of b(需接受新关键字)。
 较大:Type Hints(先「解析+忽略」)。

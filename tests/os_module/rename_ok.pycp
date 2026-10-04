@@ -1,0 +1,5 @@
+// 改名后：import os 可用
+import os
+import io
+
+io.print("OS IMPORT PASS")

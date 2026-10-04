@@ -395,8 +395,8 @@ func emit_function(module, co, co_idx) {
 			out = out + "    { Pycp::Object* key = st.back(); st.pop_back();\n"
 			out = out + "      Pycp::Object* obj = st.back(); st.pop_back();\n"
 			out = out + "      Pycp::Object* res = Pycp::GetItem(obj, key);\n"
-			out = out + "      Pycp::Decref(obj); Pycp::Decref(key);\n"
-			out = out + "      st.push_back(res); Pycp::Incref(res); }\n"
+			out = out + "      st.push_back(res); Pycp::Incref(res);\n"
+			out = out + "      Pycp::Decref(obj); Pycp::Decref(key); }\n"
 		} elif (op == "SET_ITEM") {
 			out = out + "    { Pycp::Object* value = st.back(); st.pop_back();\n"
 			out = out + "      Pycp::Object* key = st.back(); st.pop_back();\n"

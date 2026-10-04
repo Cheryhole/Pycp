@@ -1,0 +1,29 @@
+// 文件管理：mkdir / File 写 / copy / rename / move / remove / rmdir
+import os
+import io
+
+os.mkdir("work/sub", True)
+io.print("mkdir_ok", os.is_dir("work/sub"))
+
+f = os.File("work/sub/a.txt", "w")
+f.write("hello")
+f.close()
+io.print("file_ok", os.is_file("work/sub/a.txt"))
+
+os.copy("work/sub/a.txt", "work/sub/b.txt")
+io.print("copy_ok", os.is_file("work/sub/b.txt"))
+
+os.rename("work/sub/b.txt", "work/sub/c.txt")
+io.print("rename_ok", os.is_file("work/sub/c.txt"))
+
+os.move("work/sub/c.txt", "work/d.txt")
+io.print("move_ok", os.is_file("work/d.txt"))
+
+os.remove("work/d.txt")
+io.print("remove_ok", not os.is_file("work/d.txt"))
+
+os.remove("work/sub/a.txt")
+os.rmdir("work/sub")
+io.print("rmdir_ok", not os.is_dir("work/sub"))
+
+io.print("FILEOPS PASS")

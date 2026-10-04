@@ -12,7 +12,7 @@ Pycp 是一个 **Python-like 语言** 的编译器与解释器，使用 C++17 �
 | 运行时 | 引用计数 + 标记-清除 GC、对象模型、ABI 接口 |
 | 虚拟机 | 栈式字节码 VM：函数调用、闭包、类、继承、装饰器、控制流 |
 | 字节码 | `.cpycp` 二进制格式（小端 + LEB128），可序列化 / 反序列化 |
-| 标准库 | C++ 原生扩展（`io` / `pycp` / `classtools` / `moduletools` / `ast` / `bytecode` / `filesystem` / `maths` / `json`） |
+| 标准库 | C++ 原生扩展（`io` / `pycp` / `classtools` / `moduletools` / `ast` / `bytecode` / `os` / `maths` / `json`） |
 | 模块系统 | 源码优先的动态 `import`、模块文件夹（package）、原生扩展加载 |
 | AOT | `pycp -m aot` 把字节码逐指令翻译为依赖 Pycp 运行时的 C++ 项目（真正指令翻译） |
 
@@ -149,7 +149,7 @@ from foo import a, b
 | `moduletools` | 包角色声明（`as_program` / `as_library`）、`this()`、AOT `Project` 配置 |
 | `maths` | 数值数学（`sqrt` / `gcd` 等） |
 | `json` | `load(s)`（字符串 → 对象）与 `dump(obj, indent, sort_keys, separators)`（对象 → 字符串） |
-| `filesystem` | 文件系统操作 |
+| `os` | 文件系统、进程环境与命令执行（`run` 支持 shell 字符串与 argv 列表） |
 | `ast` | 源码字符串编译（AST 级） |
 | `bytecode` | 源码字符串编译（字节码级） |
 | `aot` | AOT 编译器（纯 Pycp 实现的包，经 `pycp -m aot` 使用） |

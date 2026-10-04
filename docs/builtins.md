@@ -28,7 +28,7 @@ global `len`, `type`, `range`, etc. — use the corresponding module functions.
 | `classtools` | `super`, and visibility decorators `private`/`public`/`readonly` |
 | `moduletools` | `this`, `as_program`, `as_library`, `role`, `is_program`, `is_library` |
 | `maths` | `abs`, `floor`, `ceil`, `round`, `pow`, `divmod`, `sqrt`, `exp`, `log`, `sin`, `cos`, `gcd`, `lcm`, `isqrt`, `factorial`, ... |
-| `filesystem` | `mkdir`, `listdir`, `join`, `exists`, `is_file`, `is_dir`, `getenv`, `cwd`, `exe_dir`, `stdlib_dir` |
+| `os` | `mkdir`, `listdir`, `remove`, `rmdir`, `rename`, `copy`, `move`, `join`, `basename`, `dirname`, `exists`, `is_file`, `is_dir`, `stat`, `size`, `mtime`, `chmod`, `getenv`, `cwd`, `chdir`, `exe_dir`, `stdlib_dir`, `system`, `run`, `File` |
 | `json` | `load`, `dump` |
 | `bytecode` | `compile`, `dump`, `eval_manifest`, `sanitize_module_name`, ... |
 | `ast` | `parse`, `dump`, `type_of` |
@@ -61,6 +61,40 @@ import maths
 n = maths.floor(3.9)   // 3
 r = maths.sqrt(2)
 ```
+
+### `os`
+
+Filesystem, process environment and command execution (aligns with Python's `os` /
+`subprocess`):
+
+```pycp
+import os
+
+os.mkdir("out", True)               // mkdir(path, parents=True)
+p = os.join("out", "a.txt")
+f = os.File(p, "w")                 // same type as io.File
+f.write("hi")
+f.close()
+
+os.is_file(p)                       // True
+os.size(p)                          // bytes
+os.stat(p)                          // Map{"size","is_file","is_dir","mtime"}
+os.chmod(p, 384)                    // 0600; on Windows only the read-only bit applies
+
+os.cwd()                            // current directory
+os.chdir("out")                     // NOTE: also affects module lookup (cwd layer)
+
+// Command execution (subprocess-style):
+os.system("echo hi")                // via shell, inherits stdio -> Integer exit code
+os.run("echo hi")                   // via shell, captured   -> Map{"code","stdout","stderr"}
+os.run(["echo", "hi"])              // argv, NO shell        -> same Map
+```
+
+- `remove` deletes a file (use `rmdir` for an empty directory).
+- `run` accepts a `String` (shell) or a `List` of strings (argv, executed directly
+  without a shell); other types raise `TypeError`.
+- `copy` / `move` / `rename` are non-recursive; `move` uses same-volume rename.
+- Command failures throw `RuntimeError`; `mtime` is epoch seconds.
 
 ## Quirks
 

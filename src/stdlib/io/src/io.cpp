@@ -179,7 +179,7 @@ Module* make_io_module() {
 	mod->set_function("input", _builtin_input);
 
 	// File 类型类：io.File(path [, mode]) 打开文件并返回 File 对象。
-	// 绑定运行时唯一的 File 类型类——与 filesystem.File 指向同一对象
+	// 绑定运行时唯一的 File 类型类——与 os.File 指向同一对象
 	// （别名）；该样板已上提到 stdlib/common/file_common.hpp。
 	BindFileType(mod);
 

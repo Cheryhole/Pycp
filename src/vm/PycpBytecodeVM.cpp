@@ -1235,9 +1235,12 @@ Object* VM::execute(CodeObject* co,
 				// push(res) 使栈持有 1 份引用（供后续 CALL 参数释放或 POP_TOP）；
 				// 故此处【不】Decref(res)，避免把 list 持有的引用也减掉。
 				Object* res = GetItem(obj, key);
+				// 先 push（对 Borrowed 的 res 做 Incref 保护）再释放 obj/key：
+				// obj 释放可能连带释放其持有的元素（如 List/Map 的元素），顺序
+				// 颠倒会对已释放元素做 Incref（use-after-free，表现为段错误）。
+				push(res);
 				Decref(obj);
 				Decref(key);
-				push(res);
 				break;
 			}
 

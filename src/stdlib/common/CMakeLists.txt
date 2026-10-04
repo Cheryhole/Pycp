@@ -3,7 +3,7 @@
 # ---------------------------------------------------------------------
 # 内容：
 #   include/visibility.hpp   private / public / readonly 装饰器（classtools、pycp）
-#   include/file_common.hpp  File 类型类模块绑定（io、filesystem）
+#   include/file_common.hpp  File 类型类模块绑定（io、os）
 #
 # 形态：INTERFACE 库（只提供头文件搜索路径），不产出任何可加载模块，
 #       也不注册 PYCP_STDLIB_TARGETS —— 故 dist 收集契约完全不变。

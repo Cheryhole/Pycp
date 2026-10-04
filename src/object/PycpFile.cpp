@@ -648,7 +648,7 @@ long long File::tell() {
 	return static_cast<long long>(pos);
 }
 
-// File(path [, mode]) 的内建构造器（io / filesystem 共用，对齐 Python open）。
+// File(path [, mode]) 的内建构造器（io / os 共用，对齐 Python open）。
 Object* FileConstructor(Object* /*self*/, FixedList* args, Map* kwargs) {
 	static const Extension::ArgTable spec = Extension::CompileArgs(
 		"File", { Extension::Arg::Required("path"),
@@ -665,7 +665,7 @@ Object* FileConstructor(Object* /*self*/, FixedList* args, Map* kwargs) {
 	return New<File>(AsString(pv), AsString(mv));
 }
 
-// 运行时唯一的 File 类型类：io.File 与 filesystem.File 均绑定此对象。
+// 运行时唯一的 File 类型类：io.File 与 os.File 均绑定此对象。
 Class* FileTypeClass() {
 	static Class* cls = nullptr;
 	if (cls == nullptr) {
