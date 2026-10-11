@@ -1,6 +1,6 @@
 # Control Flow
 
-Pycp uses `if` / `elif` / `else`, `repeat` loops, `for ... in`, and `break`. There is
+Pycp uses `if` / `elif` / `else`, `loop` loops, `for ... in`, and `break`. There is
 no `while` keyword and no `continue`.
 
 ## if / elif / else
@@ -18,44 +18,74 @@ if x > 0 {
 - `else if` is **not** valid; use `elif`.
 - The condition is a comparison/boolean expression (no `and`/`or`; nest `if` instead).
 
-## repeat loops
+## loop
 
-`repeat` is the only loop construct. It has several forms:
+`loop` has two forms:
 
 | Form | Semantics |
 | --- | --- |
-| `repeat if <cond> { }` | while: run while `cond` is true |
-| `repeat <N> { }` | run `N` times (no loop variable) |
-| `repeat <N> as <i> { }` | run `N` times, `i` = `0 .. N-1` |
-| `repeat from <a> to <b> { }` | range over `[a, b]` (both endpoints) |
-| `repeat from <a> to <b> as <i> { }` | range, `i` takes each endpoint value |
-| `repeat from <a> to <b> by <s> { }` | range with explicit step `s` |
-| `repeat from <a> to <b> by <s> as <i> { }` | range with step and loop variable |
+| `loop if <cond> { }` | conditional loop (`while`): run while `cond` is true |
+| `loop { }` | infinite loop (equivalent to `while true`); exit with `break` |
+
+There is no `while` keyword: `loop if` is Pycp's `while`, and `loop { }` runs forever
+until a `break`:
 
 ```pycp
-repeat if running {
+loop if running {
     step()
 }
 
-repeat 3 as i {
+i = 0
+loop {
+    i = i + 1
+    if i >= 3 { break }
+}
+```
+
+Counting and range iteration use `for` with `pycp.range` (see
+[for ... in](#for--in)):
+
+```pycp
+for i in pycp.range(3) {
     io.print(i)        // 0, 1, 2
 }
 
-repeat from 1 to 5 as n {
+for n in pycp.range(1, 6) {
     io.print(n)        // 1, 2, 3, 4, 5
 }
 
-repeat from 0 to 10 by 2 as n {
+for n in pycp.range(0, 11, 2) {
     io.print(n)        // 0, 2, 4, 6, 8, 10
 }
 ```
 
-- The iteration variable (`as <i>`) is bound to the current value and may be used in
-  the body.
-- `to` is inclusive: the `to` value is the last element of the range.
-- `by` may be negative; the loop direction is derived from the sign of the step.
-- The bare infinite form `repeat { }` has been removed; use `repeat if true { }`.
-- `repeat` is the structured-loop keyword; there is no separate `while`.
+- **Renamed (2026-10-11)**: the earlier keyword `repeat` was renamed to `loop`
+  (`repeat if` → `loop if`). `repeat`, `to` and `by` are now ordinary identifiers.
+- **Removed counting forms**: `repeat <N> { }`, `repeat <N> as <i> { }` and the range
+  forms `repeat from <a> to <b> [by <s>] [as <i>]` no longer parse — write
+  `for i in pycp.range(N)` instead.
+
+## loop as an expression: `break <value>`
+
+`loop { }` is an **expression**. Its value is the value given to `break` (Rust-style):
+
+```pycp
+n = 0
+result = loop {
+    n = n + 1
+    if n >= 5 { break n }
+}
+io.print(result)          // 5
+
+v = loop { break }        // bare break -> the value is None
+io.print(v == None)       // True
+```
+
+- `break <value>` is only allowed inside `loop { }`. Using it inside `loop if { }` or
+  `for ... in { }` is a **compile-time error** (`break with a value is only allowed
+  inside a 'loop { }' loop.`), matching Rust's restriction on `while` / `for`.
+- `break` without a value inside `loop { }` yields `None`.
+- Used as a statement (not assigned), the `loop { }` value is discarded.
 
 ## for ... in
 
@@ -70,17 +100,47 @@ for item in my_list {
 This uses the `__iterator__` / `__next__` protocol — see
 [magic-methods.md](magic-methods.md).
 
+### Ranges: `pycp.range`
+
+`pycp.range` mirrors Python's `range` and returns an **iterable, re-iterable** object:
+
+```pycp
+import pycp
+
+for i in pycp.range(10) {          // 0 .. 9
+    io.print(i)
+}
+for i in pycp.range(10, 0, -2) {   // 10, 8, 6, 4, 2
+    io.print(i)
+}
+
+r = pycp.range(0, 10, 2)
+r.length()                         // 5
+r[0]                               // 0   (indexing; negative indices allowed)
+r[-1]                              // 8
+4 in r                             // True (membership test)
+```
+
+- Three forms: `range(stop)` / `range(start, stop)` / `range(start, stop, step)`.
+- `stop` is **exclusive** (the removed `repeat from ... to ...` was inclusive).
+- `step` may be negative; `step == 0` raises `ValueError`; an out-of-range index
+  raises `IndexError`; non-integer arguments raise `TypeError`.
+- The same object can be iterated repeatedly (each `for` gets a fresh iterator).
+
 ## break
 
 `break` exits the innermost loop:
 
 ```pycp
-repeat if true {
+loop {
     if done {
         break
     }
 }
 ```
+
+`break <value>` additionally returns a value — but only from `loop { }` (see
+[loop as an expression](#loop-as-an-expression-break-value)).
 
 `continue` is **not** supported; restructure with `if`.
 

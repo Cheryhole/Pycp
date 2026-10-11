@@ -659,52 +659,52 @@ std::string MethodDefinition::to_string() const {
 }
 
 // ============================================================
-// RepeatStatement 实现
+// LoopStatement 实现（条件循环 `loop if <cond> { }`）
 // ============================================================
-RepeatStatement::RepeatStatement(RepeatMode m,
-                                 Expression* cnt, Expression* st,
-                                 Expression* en, Expression* step,
-                                 Expression* cond, std::string* var,
-                                 Program* b, int line)
-	: mode(m), count_expr(cnt), start_expr(st), end_expr(en),
-	  step_expr(step), cond_expr(cond), var_name(var), body(b) {
+LoopStatement::LoopStatement(Expression* cond, Program* b, int line)
+	: cond_expr(cond), body(b) {
 	lineno = line;
 }
 
-RepeatStatement::~RepeatStatement() {
-	delete count_expr;
-	delete start_expr;
-	delete end_expr;
-	delete step_expr;
+LoopStatement::~LoopStatement() {
 	delete cond_expr;
-	delete var_name;
 	delete body;
 }
 
-std::string RepeatStatement::to_string() const {
-	const char* kind = "?";
-	switch (mode) {
-		case RepeatMode::INFINITE: kind = "infinite"; break;
-		case RepeatMode::WHILE:    kind = "while";    break;
-		case RepeatMode::COUNT:    kind = "count";    break;
-		case RepeatMode::RANGE:    kind = "range";    break;
-	}
-	std::string var = (var_name != nullptr) ? (" as " + *var_name) : "";
-	return "<Repeat " + std::string(kind) + var + ">";
+std::string LoopStatement::to_string() const {
+	return "<Loop if>";
 }
 
 // ============================================================
-// BreakStatement 实现
+// LoopExpression 实现（无限循环表达式 `loop { ... }`）
 // ============================================================
-BreakStatement::BreakStatement(int line)
-	: Statement() {
+LoopExpression::LoopExpression(Program* b, int line)
+	: body(b) {
 	lineno = line;
 }
 
-BreakStatement::~BreakStatement() = default;
+LoopExpression::~LoopExpression() {
+	delete body;
+}
+
+std::string LoopExpression::to_string() const {
+	return "<Loop>";
+}
+
+// ============================================================
+// BreakStatement 实现（break / break <值>）
+// ============================================================
+BreakStatement::BreakStatement(Expression* value, int line)
+	: value(value) {
+	lineno = line;
+}
+
+BreakStatement::~BreakStatement() {
+	delete value;
+}
 
 std::string BreakStatement::to_string() const {
-	return "<Break>";
+	return value != nullptr ? "<Break value>" : "<Break>";
 }
 
 // ============================================================

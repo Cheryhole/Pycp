@@ -1,30 +1,26 @@
 import io
+import pycp
 
 t = 0
 
-repeat if t < 5{
+loop if t < 5{
 	io.print("Hello World 1")
 	t = t + 1
 }
 
 io.print("")
 
-repeat 10 as i{
+for i in pycp.range(10){
 	io.print("Hellos")
 	io.print(i)
 }
 
-/*
-repeat {
-	io.print("Hellos")
-}
-*/
+// 注：无变量的 `repeat { }` 与全部计数形式 `repeat N [as i]` 均已移除
+// （2026-10-11）；计数循环一律改用 `for i in pycp.range(N)`。
 
-func return2(){
-	return 2
-}
-
-repeat from 10 to 1 by -return2() as i{
+// 范围循环族（repeat from a to b [by s] [as i]）已于 2026-10-11 移除，
+// 范围遍历统一改用 pycp.range。
+for i in pycp.range(10, 1, -2){
 	io.print(i)
 }
 

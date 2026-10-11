@@ -1,0 +1,2 @@
+// `repeat if` 已更名为 `loop if`（`repeat` 不再是关键字，2026-10-11）→ 语法错误
+repeat if true { }

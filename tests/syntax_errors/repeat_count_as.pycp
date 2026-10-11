@@ -1,0 +1,2 @@
+// 计数形式 `repeat N as i { }` 已移除，且 `repeat` 已非关键字（2026-10-11）→ 语法错误
+repeat 3 as i { }

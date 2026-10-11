@@ -1,0 +1,48 @@
+// loop { } 是表达式：值 = break 的值；无值 break 得 None。
+import io
+import pycp
+
+// 1) 带值 break → 表达式的值
+n = 0
+r = loop {
+	n = n + 1
+	if n >= 5 { break n }
+}
+io.print("value", r == 5)
+
+// 2) 无值 break → None
+v = loop { break }
+io.print("none", v == None)
+
+// 3) loop { } 作语句（值被丢弃），用 break 退出
+i = 0
+loop {
+	i = i + 1
+	if i >= 3 { break }
+}
+io.print("statement", i == 3)
+
+// 4) 嵌套：内层带值 break 只退出内层，外层继续
+total = 0
+k = 0
+loop {
+	k = k + 1
+	inner = loop { break k * 10 }
+	total = total + inner
+	if k >= 3 { break }
+}
+io.print("nested", total == 60)
+
+// 5) loop 表达式可参与更大的表达式
+s = 1 + loop { break 41 }
+io.print("in_expr", s == 42)
+
+// 6) 条件循环中的无值 break
+c = 0
+loop if True {
+	c = c + 1
+	if c >= 2 { break }
+}
+io.print("loop_if_break", c == 2)
+
+io.print("LOOP VALUE PASS")

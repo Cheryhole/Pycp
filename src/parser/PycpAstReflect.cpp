@@ -111,16 +111,6 @@ const char* ParamKindName(ParamKind k) {
 	return "UNKNOWN";
 }
 
-const char* RepeatModeName(RepeatMode m) {
-	switch (m) {
-		case RepeatMode::INFINITE: return "INFINITE";
-		case RepeatMode::WHILE:    return "WHILE";
-		case RepeatMode::COUNT:    return "COUNT";
-		case RepeatMode::RANGE:    return "RANGE";
-	}
-	return "UNKNOWN";
-}
-
 // =============================================================
 // 映射器
 // =============================================================
@@ -157,7 +147,9 @@ public:
 			return o;
 		}
 		if (auto* br = dynamic_cast<BreakStatement*>(n)) {
-			return Make("BreakStatement", br);
+			ApiNode* o = Make("BreakStatement", br);
+			o->SetField("value", Maybe(br->value));
+			return o;
 		}
 		if (auto* del = dynamic_cast<DeleteStatement*>(n)) {
 			ApiNode* o = Make("DeleteStatement", del);
@@ -171,16 +163,15 @@ public:
 			o->SetField("body", Maybe(fe->body));
 			return o;
 		}
-		if (auto* rp = dynamic_cast<RepeatStatement*>(n)) {
-			ApiNode* o = Make("RepeatStatement", rp);
-			o->SetField("mode", Str(RepeatModeName(rp->mode)));
-			o->SetField("count_expr", Maybe(rp->count_expr));
-			o->SetField("start_expr", Maybe(rp->start_expr));
-			o->SetField("end_expr", Maybe(rp->end_expr));
-			o->SetField("step_expr", Maybe(rp->step_expr));
-			o->SetField("cond_expr", Maybe(rp->cond_expr));
-			o->SetField("var_name", OptStr(rp->var_name));
-			o->SetField("body", Maybe(rp->body));
+		if (auto* lp = dynamic_cast<LoopStatement*>(n)) {
+			ApiNode* o = Make("LoopStatement", lp);
+			o->SetField("cond_expr", Maybe(lp->cond_expr));
+			o->SetField("body", Maybe(lp->body));
+			return o;
+		}
+		if (auto* le = dynamic_cast<LoopExpression*>(n)) {
+			ApiNode* o = Make("LoopExpression", le);
+			o->SetField("body", Maybe(le->body));
 			return o;
 		}
 		if (auto* is = dynamic_cast<IfStatement*>(n)) {

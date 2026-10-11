@@ -11,7 +11,7 @@
 //   - 「链接拉入桩」仅对静态形态的同类模块生成（动态形态运行期 dlopen）。
 // =============================================================
 
-from pycp import Map
+from pycp import Map, range
 import bytecode
 from util import S, join, cpp_string_literal, sanitize_identifier, sort_strings
 from util import map_has, sorted_map_keys, str_len, substr, find
@@ -30,7 +30,7 @@ func module_init_symbol(name) {
 // 形参形态表：长度不足时按旧语义合成（前段 Required=0 + 后段 Optional=1）。
 func synthesize_param_kinds(nparams, default_count) {
 	kinds = []
-	repeat nparams {
+	for _ in range(nparams) {
 		kinds.append(0)
 	}
 	opt = default_count
@@ -38,7 +38,7 @@ func synthesize_param_kinds(nparams, default_count) {
 		opt = nparams
 	}
 	start = nparams - opt
-	repeat nparams as i {
+	for i in range(nparams) {
 		if (i >= start) {
 			kinds[i] = 1
 		}
@@ -68,7 +68,7 @@ func param_info_call(ptr, co) {
 	}
 	out = out + "}, {"
 	names = co.names
-	repeat co.nparams as i {
+	for i in range(co.nparams) {
 		if (i > 0) {
 			out = out + ", "
 		}
@@ -236,7 +236,7 @@ func emit_function(module, co, co_idx) {
 
 	// ---- 逐指令翻译 ----
 	total = ins_list.length()
-	repeat total as pc {
+	for pc in range(total) {
 		ins = ins_list[pc]
 		op = ins.op
 		operand = ins.operand
@@ -361,11 +361,11 @@ func emit_function(module, co, co_idx) {
 			n = operand
 			if (n > 0) {
 				out = out + "    { Pycp::Object* elems[" + S(n) + "];\n"
-				repeat n as i {
+				for i in range(n) {
 					out = out + "      elems[" + S(n - 1 - i) + "] = st.back(); st.pop_back();\n"
 				}
 				out = out + "      Pycp::List* l = Pycp::List::New();\n"
-				repeat n as i {
+				for i in range(n) {
 					out = out + "      l->append(elems[" + S(i) + "]); Pycp::Decref(elems[" + S(i) + "]);\n"
 				}
 				out = out + "      st.push_back(l); }\n"
@@ -377,12 +377,12 @@ func emit_function(module, co, co_idx) {
 			n = operand
 			if (n > 0) {
 				out = out + "    { Pycp::Object* ks[" + S(n) + "]; Pycp::Object* vs[" + S(n) + "];\n"
-				repeat n as i {
+				for i in range(n) {
 					out = out + "      vs[" + S(n - 1 - i) + "] = st.back(); st.pop_back();\n"
 					out = out + "      ks[" + S(n - 1 - i) + "] = st.back(); st.pop_back();\n"
 				}
 				out = out + "      Pycp::Map* m = Pycp::Map::New();\n"
-				repeat n as i {
+				for i in range(n) {
 					out = out + "      m->__set_item__(ks[" + S(i) + "], vs[" + S(i) + "]);\n"
 					out = out + "      Pycp::Decref(ks[" + S(i) + "]); Pycp::Decref(vs[" + S(i) + "]);\n"
 				}
@@ -463,7 +463,7 @@ func emit_function(module, co, co_idx) {
 			}
 			out = out + "    { Pycp::Object* args[" + S(sz) + "];\n"
 			out = out + "      Pycp::Map* kwargs = Pycp::NewKwargs();\n"
-			repeat nkw {
+			for _ in range(nkw) {
 				out = out + "      { Pycp::Object* kval = st.back(); st.pop_back();\n"
 				out = out + "        Pycp::Object* kname = st.back(); st.pop_back();\n"
 				out = out + "        Pycp::KwargsSet(kwargs, kname, kval);\n"
@@ -486,24 +486,6 @@ func emit_function(module, co, co_idx) {
 			out = out + "      st.push_back(ret); }\n"
 		} elif (op == "MAKE_CLASS") {
 			out = out + emit_make_class(module, operand, lineno)
-		} elif (op == "CHECK_INT") {
-			out = out + "    { Pycp::Object* v = st.back();\n"
-			out = out + "      if (v == nullptr || !v->is_type(\"Integer\"))\n"
-			out = out + "        throw Pycp::TypeError(\"repeat range value must be an integer.\"); }\n"
-		} elif (op == "CHECK_RANGE_DIRECTION") {
-			out = out + "    { Pycp::Object* so = st.back(); st.pop_back();\n"
-			out = out + "      Pycp::Object* bo = st.back(); st.pop_back();\n"
-			out = out + "      Pycp::Object* ao = st.back(); st.pop_back();\n"
-			out = out + "      if (ao == nullptr || bo == nullptr || so == nullptr ||\n"
-			out = out + "          !ao->is_type(\"Integer\") || !bo->is_type(\"Integer\") ||\n"
-			out = out + "          !so->is_type(\"Integer\"))\n"
-			out = out + "        throw Pycp::TypeError(\"repeat range value must be an integer.\");\n"
-			out = out + "      int64_t av = static_cast<Pycp::Integer*>(ao)->get_value();\n"
-			out = out + "      int64_t bv = static_cast<Pycp::Integer*>(bo)->get_value();\n"
-			out = out + "      int64_t sv = static_cast<Pycp::Integer*>(so)->get_value();\n"
-			out = out + "      Pycp::Decref(ao); Pycp::Decref(bo); Pycp::Decref(so);\n"
-			out = out + "      if ((av < bv && sv < 0) || (av > bv && sv > 0))\n"
-			out = out + "        throw Pycp::ValueError(\"repeat range step contradicts endpoints direction.\"); }\n"
 		} elif (op == "GET_ITER") {
 			out = out + "    { Pycp::Object* obj = st.back(); st.pop_back();\n"
 			out = out + "      Pycp::Object* it = obj->__iterator__();\n"
@@ -807,13 +789,13 @@ func emit_module_cpp(module, modname, is_entry, entry_name, deps, kinds, program
 
 	// ---- 前向声明 ----
 	nco = code_objects.length()
-	repeat nco as i {
+	for i in range(nco) {
 		out = out + "static Pycp::Object* " + FN_PREFIX + S(i) + "(Pycp::Object* self, Pycp::Object** argv, std::size_t argc);\n"
 	}
 	out = out + "\n"
 
 	// ---- 各代码对象翻译（先 1..n-1，再顶层 0）----
-	repeat nco as ci {
+	for ci in range(nco) {
 		if (ci >= 1) {
 			part = emit_function(module, code_objects[ci], ci)
 			out = out + part
@@ -851,7 +833,7 @@ func emit_module_cpp(module, modname, is_entry, entry_name, deps, kinds, program
 
 	// ---- 全局常量清理 ----
 	out = out + "static void pycp_fini_consts() {\n"
-	repeat pool.length() as j {
+	for j in range(pool.length()) {
 		out = out + "    Pycp::GC_RemoveRoot(g_c[" + S(j) + "]);\n"
 		out = out + "    Pycp::Decref(g_c[" + S(j) + "]);\n"
 	}

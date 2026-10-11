@@ -1,0 +1,32 @@
+// loop if <cond> { }：条件为假时退出（原 `repeat if`）。
+import io
+import pycp
+
+i = 0
+acc = 0
+loop if i < 4 {
+	acc = acc + i
+	i = i + 1
+}
+io.print("while_sum", acc == 6)
+
+// 一开始条件即为假 → 循环体一次都不执行
+j = 10
+loop if j < 0 {
+	j = 0
+}
+io.print("skip", j == 10)
+
+// loop if 与 loop { } 可互相嵌套
+outer = 0
+loop if outer < 2 {
+	outer = outer + 1
+	inner = 0
+	loop {
+		inner = inner + 1
+		if inner >= 3 { break }
+	}
+	io.print("inner_done", inner == 3)
+}
+
+io.print("LOOP IF PASS")

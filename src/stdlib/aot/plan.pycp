@@ -21,7 +21,7 @@
 //   cli_static_names : List[模块名]（由 CLI --compile-module:<name>=static 声明）
 // 输出：Map { kinds: Map[名->kind], reasons: Map[名->原因串], conflicts: List[串] }
 
-from pycp import List, Map
+from pycp import List, Map, range
 from util import map_has, list_has, join_sep, S
 
 func build_plan(modules_list, deps_map, entry, default_kind, overrides, strict_names, cli_static_names) {
@@ -53,7 +53,7 @@ func build_plan(modules_list, deps_map, entry, default_kind, overrides, strict_n
 	//    链接目标 = 主程序（入口）+ 每个「动态」宿主模块；静态宿主与主程序同属
 	//    一个目标，故不计入。裁决会改变宿主形态，可能引发下一轮，故取固定点。
 	iter_max = modules_list.length() + 2
-	repeat iter_max as iter {
+	for iter in range(iter_max) {
 		changed = False
 		for m in modules_list {
 			if (m == entry) {

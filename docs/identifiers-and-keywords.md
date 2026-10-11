@@ -13,13 +13,21 @@ _func = func() {}
 
 ## Keywords (reserved words)
 
-The following 22 tokens are reserved and cannot be used as identifiers:
+The following 20 tokens are reserved and cannot be used as identifiers:
 
 ```
 func  return  if  elif  else  None  True  False
-import  from  as  class  inherits  repeat  to  break
-delete  by  for  in  not  of
+import  from  as  class  inherits  loop  break
+delete  for  in  not  of
 ```
+
+> **Released (2026-10-11)**: `repeat`, `to` and `by` are no longer reserved — they are
+> ordinary identifiers now. `repeat if` was renamed to `loop if`, and the
+> `repeat ... from a to b [by s] [as i]` counting/range forms were removed (use
+> `for i in pycp.range(...)` — see [control-flow.md](control-flow.md)).
+>
+> `as` is used **only** by import aliases (`import a as b`,
+> `from a import b as c`).
 
 ## Not keywords (common pitfalls)
 

@@ -16,7 +16,7 @@
 // 用 moduletools 声明本清单为程序入口（pycp -m aot 调用 main(argv)）。
 
 import io
-from pycp import List, Map
+from pycp import List, Map, range
 import bytecode
 import os
 import moduletools
@@ -186,7 +186,7 @@ func main(argv) {
 	n = argv.length()
 	// --help / -h：打印用法并退出 0（出现在任意位置）。
 	help = False
-	repeat n as hi {
+	for hi in range(n) {
 		a = argv[hi]
 		if (a == "--help") {
 			help = True
@@ -222,7 +222,7 @@ func main(argv) {
 	overrides = Map()
 	show_imports = False
 	argc = argv.length()
-	repeat argc as ai {
+	for ai in range(argc) {
 		if (ai >= 3) {
 			a = argv[ai]
 			if (starts_with(a, "--compile-runtime=")) {

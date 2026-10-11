@@ -1,0 +1,135 @@
+import io
+import pycp
+
+func println(x) {
+	io.stdout.write(pycp.String(x))
+	io.stdout.write("\n")
+}
+
+// loop { } 无限循环（等价 while true），用 break 退出。
+func test_infinite() {
+	i = 0
+	loop {
+		i = i + 1
+		if i >= 3 { break }
+	}
+	println(i)
+}
+
+// loop if <cond> { }：条件循环（原 repeat if）。
+func test_while() {
+	i = 0
+	loop if i < 3 {
+		println(i)
+		i = i + 1
+	}
+}
+
+// loop { } 是表达式：其值即 break 的值（Rust 风格）。
+func test_loop_value() {
+	n = 0
+	r = loop {
+		n = n + 1
+		if n >= 4 { break n }
+	}
+	println(r)
+}
+
+// 无值 break 时 loop 表达式的值为 None。
+func test_loop_value_none() {
+	v = loop { break }
+	println(v == None)
+}
+
+func test_count() {
+	// 计数循环改用 pycp.range（原 `repeat 10`）
+	n = 0
+	for _ in pycp.range(10) {
+		n = n + 1
+	}
+	println(n)
+}
+
+func test_count_index() {
+	// 原 `repeat 10 as i`（i = 0..9）→ pycp.range
+	s = 0
+	for i in pycp.range(10) {
+		s = s + i
+	}
+	println(s)
+}
+
+func test_range_up() {
+	// 原 `repeat from 1 to 10 as i`（含端点）→ pycp.range 右开：range(1, 11)
+	s = 0
+	for i in pycp.range(1, 11) {
+		s = s + i
+	}
+	println(s)
+}
+
+func test_range_down() {
+	// 原 `repeat from 10 to 1 as i`（含端点，自动降序）→ range(10, 0, -1)
+	s = 0
+	for i in pycp.range(10, 0, -1) {
+		s = s + i
+	}
+	println(s)
+}
+
+func test_range_by() {
+	// 原 `repeat from 1 to 10 by 2 as i` → range(1, 11, 2)
+	s = 0
+	for i in pycp.range(1, 11, 2) {
+		s = s + i
+	}
+	println(s)
+}
+
+// 嵌套 for 中的 break 只退出最内层。
+func test_nested_break() {
+	count = 0
+	for i in pycp.range(3) {
+		for j in pycp.range(10) {
+			if j >= 2 { break }
+			count = count + 1
+		}
+	}
+	println(count)
+}
+
+// 嵌套 loop { }：内层带值 break 只退出内层并给出内层的值，外层继续。
+func test_nested_loop_value() {
+	total = 0
+	i = 0
+	loop {
+		i = i + 1
+		inner = loop {
+			break i * 10
+		}
+		total = total + inner
+		if i >= 3 { break }
+	}
+	println(total)
+}
+
+// 释放的关键字（原 repeat/to/by）可作普通标识符。
+func test_freed_keywords() {
+	repeat = 1
+	to = 2
+	by = 3
+	println(repeat + to + by)
+}
+
+test_infinite()
+test_while()
+test_loop_value()
+test_loop_value_none()
+test_count()
+test_count_index()
+test_range_up()
+test_range_down()
+test_range_by()
+test_nested_break()
+test_nested_loop_value()
+test_freed_keywords()

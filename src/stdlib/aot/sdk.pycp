@@ -7,7 +7,7 @@
 // 与 C++ 版本一致：SDK 根目录即 pycp 可执行文件同级目录（常规 dist 布局：
 // pycp.exe 与 include/、lib/、stdlib/ 同级，故 exe_dir 即为根）。
 
-from pycp import List, Map
+from pycp import List, Map, range
 import os
 from util import str_len, str_less, substr, find
 
@@ -42,14 +42,14 @@ func _static_ext_module_name(fname) {
 func _sort_strings(lst) {
 	n = lst.length()
 	out = List()
-	repeat n as si {
+	for si in range(n) {
 		out.append(lst[si])
 	}
-	repeat n as sj {
+	for sj in range(n) {
 		if (sj >= 1) {
 			i = sj
 			v = out[i]
-			repeat n as w {
+			for w in range(n) {
 				if (i <= 0) {
 					break
 				}

@@ -14,7 +14,7 @@
 //   builtin_shared     : List[模块名]（空）
 // 输出：CMakeLists.txt 的完整文本内容。
 
-from pycp import List, Map
+from pycp import List, Map, range
 import os
 from util import S, sanitize_module_name, map_has, str_less
 
@@ -67,9 +67,9 @@ func static_closure(start, modules, deps) {
 	}
 	sp = 0
 	// 每个节点在被首次访问时才会把依赖压栈一次，故压栈总数 <= N*(N+1)，
-	// 用该上界驱动 repeat，并在 sp 越界时 break（pycp 无 while/continue）。
+	// 用该上界驱动 for 循环，并在 sp 越界时 break（pycp 无 while/continue）。
 	guard = (modules.length() + 1) * (modules.length() + 1) + 8
-	repeat guard as _gi {
+	for _gi in range(guard) {
 		if (sp >= stack.length()) {
 			break
 		}

@@ -104,7 +104,7 @@ AOT 经 `-m aot` 进入：`pycp -m aot <entry.pycp | 模块文件夹> [out_dir] 
 ### 控制流与函数
 
 - `if / elif / else`
-- 循环：`repeat if cond` / `repeat N` / `repeat from a to b` / `repeat ... by s`（含端点），`break` 跳出（无 `continue`、无 `while`）
+- 循环：`loop if cond`（while 语义）/ `loop { }`（无限循环，等价 while true）；`loop { }` 是表达式，支持 Rust 风格 `break <值>` 返回值；计数/范围遍历用 `for i in pycp.range(a, b, s)`；`break` 跳出（无 `continue`、无 `while`）
 - `func name(params) { ... }` 与匿名函数 `func(params) { ... }`
 - 默认值形参、`*args`（收集为不可变 `FixedList`）、`**kwargs`（收集为 `Map`）、关键字-only 形参（裸 `*` 之后）
 - 闭包（匿名函数捕获外层局部变量）

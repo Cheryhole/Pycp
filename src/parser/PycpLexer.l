@@ -89,11 +89,9 @@ from     { return KW_FROM; }
 as       { return KW_AS; }
 class    { return KW_CLASS; }
 inherits { return KW_INHERITS; }
-repeat   { return KW_REPEAT; }
-to       { return KW_TO; }
-break    { return KW_BREAK; }
+loop     { brk_expr_ctx = 0; return KW_LOOP; }
+break    { brk_expr_ctx = 1; return KW_BREAK; }
 delete   { return KW_DELETE; }
-by       { return KW_BY; }
 for      { return KW_FOR; }
 in       { brk_expr_ctx = 1; return KW_IN; }
 not      { brk_expr_ctx = 1; return KW_NOT; }

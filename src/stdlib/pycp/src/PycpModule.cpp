@@ -10,6 +10,7 @@
 #include "object/PycpList.hpp"      // List_method_table
 #include "object/PycpFixedList.hpp" // FixedList_method_table / FixedList
 #include "object/PycpMap.hpp"       // Map_method_table
+#include "object/PycpRange.hpp"     // Range_method_table / Range（pycp.range 宿主类型）
 #include "object/PycpNone.hpp"
 #include "object/PycpGC.hpp"
 #include "object/PycpException.hpp"
@@ -454,6 +455,41 @@ Object* _builtin_exec(Object*, FixedList* args, Map* kwargs) {
 	throw TypeError("exec: argument must be a bytecode module or a source string.");
 }
 
+// range([start[, stop[, step]]])：range 类型构造器（对应 Python range）。
+//   1 参：range(stop)          -> start=0,  step=1
+//   2 参：range(start, stop)   -> step=1
+//   3 参：range(start, stop, step)
+// 语义与 Python 一致：stop 不含；step 可为负（此时需 start > stop 才有元素）；
+// step == 0 抛 ValueError；方向与步长不匹配时得到空范围（length() == 0）。
+// 可重复迭代与负索引下标由 Range 类自身实现（见 object/PycpRange.cpp）。
+Object* _builtin_range_ctor(Object*, FixedList* args, Map* kwargs) {
+	static const Extension::ArgTable spec = Extension::CompileArgs(
+		"range", { Extension::Arg::Rest("args") });
+	Extension::ArgResult r = spec.Bind(args, kwargs);
+	FixedList* rest = static_cast<FixedList*>(r["args"]);
+	const std::size_t n = (rest != nullptr) ? rest->size() : 0;
+	if (n < 1 || n > 3) {
+		throw TypeError("range expected 1 to 3 arguments, got " +
+		                std::to_string(n) + ".");
+	}
+	// 逐参校验：须为 Integer（Boolean 亦可，对齐 Python 的 bool 计入 int）。
+	int64_t v[3] = { 0, 0, 1 };
+	for (std::size_t i = 0; i < n; ++i) {
+		Object* a = rest->at(i);
+		if (a == nullptr || !IsInteger(a)) {
+			throw TypeError("range(): argument must be an Integer.");
+		}
+		v[i] = static_cast<Integer*>(a)->get_value();
+	}
+	const int64_t start = (n >= 2) ? v[0] : 0;
+	const int64_t stop  = (n >= 2) ? v[1] : v[0];
+	const int64_t step  = (n >= 3) ? v[2] : 1;
+	if (step == 0) {
+		throw ValueError("range() arg 3 must not be zero.");
+	}
+	return Pycp::New<Range>(start, stop, step);
+}
+
 Module* make_pycp_module() {
 	Module* mod = Module::New(MODULE_NAME);
 
@@ -483,6 +519,9 @@ Module* make_pycp_module() {
 	              FixedList_method_table);
 	mod->set_type("Map", _builtin_map_ctor, /*initialize=*/nullptr,
 	              Map_method_table);
+	// range：可重复迭代的整数范围对象，语义对齐 Python range（可变参数构造）。
+	mod->set_type("range", _builtin_range_ctor, /*initialize=*/nullptr,
+	              Range_method_table);
 
 	// Pycp.Object 基类：类似 Python 的 object。对象自身的 __initialize__
 	// （空实现）随对象一次性注册，供子类 super().__initialize__(self) 调用；

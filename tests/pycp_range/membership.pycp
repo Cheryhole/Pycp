@@ -1,0 +1,13 @@
+// pycp.range：`in` 成员测试（经 Object::__contains__ 的迭代回退）
+import io
+import pycp
+
+r = pycp.range(0, 10, 2)   // 0,2,4,6,8
+io.print("in_hit", 4 in r)
+io.print("in_miss", 5 in r)
+io.print("in_first", 0 in r)
+io.print("in_last", 8 in r)
+io.print("in_neg_hit", -3 in pycp.range(0, -10, -3))
+io.print("in_neg_miss", 1 in pycp.range(0, -10, -3))
+
+io.print("MEMBERSHIP PASS")

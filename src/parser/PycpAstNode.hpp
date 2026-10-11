@@ -41,13 +41,14 @@ enum class NodeType : uint16_t {
 	FROM_IMPORT_STATEMENT = 25,
 	LIST_LITERAL = 26,
 	INDEX_EXPRESSION = 27,
-	REPEAT_STATEMENT = 28,
+	LOOP_STATEMENT = 28,      // 原 REPEAT_STATEMENT（`repeat if` 更名为 `loop if`），编号不变
 	BREAK_STATEMENT = 29,
 	FOREACH_STATEMENT = 30,
 	DELETE_STATEMENT = 31,
 	MAP_LITERAL = 32,
 	FLOAT_LITERAL = 33,
-	DECIMAL_LITERAL = 34
+	DECIMAL_LITERAL = 34,
+	LOOP_EXPRESSION = 35      // `loop { ... }` 无限循环表达式（值 = break 的值）
 };
 
 enum class UnaryOp : uint16_t {
@@ -607,40 +608,36 @@ struct MethodDefinition : Statement {
 };
 
 // ============================================================
-// RepeatStatement 节点（repeat 循环）
+// LoopStatement 节点（条件循环 `loop if <cond> { }`，while 语义）
 // ============================================================
-//   四种语义模式（由 mode 区分）：
-//     INFINITE  无限循环
-//     WHILE     condition 为假时退出（每轮先判断）
-//     COUNT     重复 count_expr 次（可选 as 绑定序号变量，0-based）
-//     RANGE     从 start_expr 到 end_expr（含端点），步长自动或显式 by
-//   字段按模式取值；未使用的字段为 nullptr。
-//   var_name : as 绑定的循环变量名（无 as 时为 nullptr）。
-//   body     : 循环体语句块。
-enum class RepeatMode : uint16_t {
-	INFINITE = 0,
-	WHILE = 1,
-	COUNT = 2,
-	RANGE = 3
-};
-
-struct RepeatStatement : Statement {
-	RepeatMode mode;
-	Expression* count_expr;   // COUNT 模式：次数（其他模式 nullptr）
-	Expression* start_expr;   // RANGE 模式：起始（其他模式 nullptr）
-	Expression* end_expr;     // RANGE 模式：结束（其他模式 nullptr）
-	Expression* step_expr;    // RANGE 模式：步长（nullptr = 自动方向）
-	Expression* cond_expr;    // WHILE 模式：条件（其他模式 nullptr）
-	std::string* var_name;    // as 绑定变量名（无 as 时为 nullptr）
+//   原 `repeat if`（关键字 `repeat` 已于 2026-10-11 更名为 `loop`）。
+//   cond_expr : 每轮先判断的条件（为假退出）。
+//   body      : 循环体语句块。
+//   注：无限循环 `loop { ... }` 不是本节点，而是表达式 LoopExpression。
+struct LoopStatement : Statement {
+	Expression* cond_expr;
 	Program* body;
 
-	RepeatStatement(RepeatMode m,
-	                Expression* cnt, Expression* st, Expression* en,
-	                Expression* step, Expression* cond,
-	                std::string* var, Program* b, int line = -1);
-	~RepeatStatement() override;
+	LoopStatement(Expression* cond, Program* b, int line = -1);
+	~LoopStatement() override;
 
-	NodeType get_type() const override { return NodeType::REPEAT_STATEMENT; }
+	NodeType get_type() const override { return NodeType::LOOP_STATEMENT; }
+	std::string to_string() const override;
+};
+
+// ============================================================
+// LoopExpression 节点（无限循环表达式 `loop { ... }`）
+// ============================================================
+//   等价 while true；用 `break` 退出。作为表达式，其**值**即 `break <值>`
+//   给出的值；`break`（无值）时值为 None（对齐 Rust 的 `loop`）。
+//   注：仅无限循环支持带值 break；`loop if` 与 `for` 内带值 break 由 Codegen 报错。
+struct LoopExpression : Expression {
+	Program* body;
+
+	explicit LoopExpression(Program* b, int line = -1);
+	~LoopExpression() override;
+
+	NodeType get_type() const override { return NodeType::LOOP_EXPRESSION; }
 	std::string to_string() const override;
 };
 
@@ -648,8 +645,12 @@ struct RepeatStatement : Statement {
 // BreakStatement 节点（break 语句）
 // ============================================================
 //   退出当前一层循环。仅允许出现在循环体内，循环外使用由 Codegen 报错。
+//   value : 可空的返回值表达式（Rust 风格 `break <值>`）；仅 `loop { }` 内允许，
+//           其它循环内带值由 Codegen 报错。
 struct BreakStatement : Statement {
-	explicit BreakStatement(int line = -1);
+	Expression* value;
+
+	explicit BreakStatement(Expression* value, int line = -1);
 	~BreakStatement() override;
 
 	NodeType get_type() const override { return NodeType::BREAK_STATEMENT; }

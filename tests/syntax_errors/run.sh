@@ -61,6 +61,12 @@ check_errors "of 左操作数非标识符 → 恰好一条（line 1）" of_bad_l
 	"line 1" "SyntaxError: invalid syntax"
 check_errors "not in 未实现 → 恰好一条（line 1）" not_in.pycp 1 \
 	"line 1" "SyntaxError: invalid syntax"
+check_errors "repeat N 计数形式已移除 → 恰好一条（line 2）" repeat_count.pycp 1 \
+	"line 2" "SyntaxError: invalid syntax"
+check_errors "repeat N as i 已移除 → 恰好一条（line 2）" repeat_count_as.pycp 1 \
+	"line 2" "SyntaxError: invalid syntax"
+check_errors "repeat if 已更名为 loop if → 恰好一条（line 2）" repeat_if.pycp 1 \
+	"line 2" "SyntaxError: invalid syntax"
 
 echo "==================================="
 echo "PASS=$pass  FAIL=$fail"

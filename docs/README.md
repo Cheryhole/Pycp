@@ -13,7 +13,7 @@ lexer (`src/parser/PycpLexer.l`), parser (`src/parser/PycpParser.y`), and runtim
 | Identifiers & keywords | [identifiers-and-keywords.md](identifiers-and-keywords.md) |
 | Variables & assignment | [variables-and-assignment.md](variables-and-assignment.md) |
 | Operators & precedence | [operators.md](operators.md) |
-| Control flow (if/elif/else, repeat, for, break) | [control-flow.md](control-flow.md) |
+| Control flow (if/elif/else, loop, for, break, break value) | [control-flow.md](control-flow.md) |
 | Functions (def, anonymous, closures) | [functions.md](functions.md) |
 | Parameters (*args, **kwargs, defaults, keyword-only) | [parameters.md](parameters.md) |
 | Decorators & visibility (@private/@public/@readonly) | [decorators.md](decorators.md) |
@@ -30,10 +30,11 @@ Pycp is a Python-like language implemented in C++17. It does **not** aim to be a
 Python superset: several Python constructs are intentionally absent. The most
 important differences for readers of these docs:
 
-- No logical operators `and` / `or` / `not` and no `&&` / `||` / `!`; boolean
-  conditions are expressed with comparison expressions and nested `if`.
-- No augmented assignment (`+=`, `++`), no `while` (use `repeat if`), no `continue`
-  (only `break`), no ternary expression, no comparison chaining, no type hints.
+- No logical operators `and` / `or` (no `&&` / `||`): combine boolean conditions with
+  nested `if`. `not` / `!` **is** available as a unary operator.
+- No augmented assignment (`+=`, `++`), no `while` (use `loop if`, or `loop { }` +
+  `break`), no `continue` (only `break`), no ternary expression, no comparison
+  chaining, no type hints.
 - Statements are separated by **newlines**; parentheses `() [] {}` allow implicit
   line continuation inside them.
 - `self` and `this` are **not** keywords: `self` is just the conventional first

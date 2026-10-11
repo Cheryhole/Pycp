@@ -1,4 +1,5 @@
 import io
+import pycp
 
 func wrap(f) {
 	func g() {
@@ -68,15 +69,15 @@ func main() {
 	}
 
 	n = 0
-	repeat 200 {
-		repeat 50 {
+	for _i in pycp.range(200) {
+		for _j in pycp.range(50) {
 			tmp = make_adder(1)
 			n = n + 1
 		}
 	}
 	if (n == 10000) {
 	} else {
-		io.print("closure_capture: nested repeat counter broken")
+		io.print("closure_capture: nested range counter broken")
 		fail = fail + 1
 	}
 

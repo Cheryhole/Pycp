@@ -25,10 +25,12 @@
 - [ ] 实现 `[ from a to b (by c)]` （类似 range，但左右包含）
 	语法糖，实际为 `
 	l = []
-	repeat from a to b by c as i{
+	for i in pycp.range(a, b + 1, c){
 		l.append(i)
 	}
 	`
+	注：`pycp.range` 已提供右开区间（Python 语义）；本条若实现则为「左右包含」的列表字面量语法糖，
+	与 `pycp.range` 并存（唯一差异是端点包含性）。原示例中的 `repeat from ... to ... by` 已于 2026-10-11 移除。
 - 支持 Type Hints
 - [ ] 弱重载（按参数类型分派的同名函数/方法）—— 拟用 `functools.override` 风格装饰器
 	目标：同名函数/方法可有多个「按参数类型」的实现；调用时按实参运行时类型（含子类）自动选中，用户无需在函数体内手写类型判断。
@@ -39,10 +41,14 @@
 		@functools.override
 		func f(x, y) { ... }              // 兜底 / 默认实现
 
-		@f.bind(pycp.Integer, None)
-		func f_int_n(x, y) { ... }
+		@f.bind(pycp.Integer, functools.AnyType)
+		func f_int_any(x, y) { ... }
 
-		@f.register(pycp.String, pycp.String)
+		@f.bind(pycp.List, None)
+		func f_list_n(x, y) { ... }
+
+		// 可以指定参数名称的类型
+		@f.bind(x = pycp.String, y = pycp.String)
 		func f_st2(x, y) { ... }
 
 ## Ideas
@@ -61,7 +67,12 @@
 - [x] `of` 反向成员访问关键字：`a of b` ≡ `b.a`，左操作数仅裸标识符、右结合（`a of b of c` ≡ `(c.b).a`），VM 与 AOT 双路径（2026-10-01）
 - [x] 标准库 `filesystem` 重命名为 `os`，并新增：命令执行 `system` / `run`（支持 shell 字符串与 argv 列表）、`chdir`、文件管理 `remove/rmdir/rename/copy/move`、元数据权限 `stat/size/mtime/chmod`（Windows 与 Linux 兼容）（2026-10-04）
 - [x] 修复既有 VM/AOT bug：`GET_ITEM` 先 `Decref(obj)` 再保护 Borrowed 结果，导致「原生调用结果直接取下标」（如 `os.listdir(p)[0]`）段错误（2026-10-04）
+- [x] 移除 `repeat` 范围循环族（`repeat from a to b [by s] [as i]` 共 4 种形式）及配套死代码（`RepeatMode::RANGE` / `start_expr`/`end_expr`/`step_expr` 三字段 / codegen 范围分支与两个 helper / `CHECK_INT` 与 `CHECK_RANGE_DIRECTION` 操作码，编号留空不重排）；范围遍历改用 `for i in pycp.range(...)`（2026-10-11）
+- [x] 新增 `pycp.range` 类型（`src/object/PycpRange.{hpp,cpp}`，在 pycp 模块以 `set_type` 注册）：完全对齐 Python range——`range(stop)` / `range(start, stop)` / `range(start, stop, step)`、可迭代且**可重复迭代**、`length()`、下标（含负索引）、`step == 0` 抛 `ValueError`、越界抛 `IndexError`、非 Integer 抛 `TypeError`；VM 与 AOT 双路径（2026-10-11）
+- [x] `repeat` 收敛为**纯条件循环**：删除计数形式 `repeat N { }` 与 `repeat N as i { }`，并清理其死代码（`RepeatMode` 枚举、`RepeatStatement` 的 `mode`/`count_expr`/`var_name` 字段与 codegen 分支）；28 处内置（`src/stdlib/aot/` 六个文件）与测试计数循环迁移为 `for i in pycp.range(N)`。附带效果：`as` 现仅用于 import 别名，此前暂缓的 `as` 一元运算符不再有语法歧义（2026-10-11）
+- [x] 关键字 `repeat` 更名为 `loop`（`repeat if` → `loop if`），AST 节点同步更名（`RepeatStatement` → `LoopStatement`、`NodeType::REPEAT_STATEMENT` → `LOOP_STATEMENT`，编号不变）；释放 `repeat`/`to`/`by` 为普通标识符（保留字 22 → 20）（2026-10-11）
+- [x] 新增无限循环表达式 `loop { }`（等价 `while true`）：作为表达式，其值即 `break <值>` 的值（Rust 风格）；`loop { }` 内无值 `break` 得 `None`；`break <值>` 仅 `loop { }` 允许，用于 `loop if` / `for` 时编译期报错；新增 AST 节点 `LoopExpression` 与 `BreakStatement.value`，codegen 用 `LoopCtx{breaks, value_loop}` 维护循环上下文；VM/操作码/ABI 零改动，AOT 无需改 `emit.pycp`（2026-10-11）
 
-中等:f-string(词法复杂度较高);a of b(需接受新关键字)。
+中等:f-string(词法复杂度较高)
 较大:Type Hints(先「解析+忽略」)。
 独立/研究线:网络库(标准库工程)、原生 C++ 生成、语义化运算符。

@@ -24,7 +24,7 @@ global `len`, `type`, `range`, etc. — use the corresponding module functions.
 | Module | Notable functions |
 | --- | --- |
 | `io` | `print`, `input`, `File`, `io.stdout`, `io.stdin`, `io.stderr` |
-| `pycp` | `insp`, `typeof`, `exec`, and visibility decorators `private`/`public`/`readonly` |
+| `pycp` | `insp`, `typeof`, `exec`, `range` (Python-style iterable range), and visibility decorators `private`/`public`/`readonly` |
 | `classtools` | `super`, and visibility decorators `private`/`public`/`readonly` |
 | `moduletools` | `this`, `as_program`, `as_library`, `role`, `is_program`, `is_library` |
 | `maths` | `abs`, `floor`, `ceil`, `round`, `pow`, `divmod`, `sqrt`, `exp`, `log`, `sin`, `cos`, `gcd`, `lcm`, `isqrt`, `factorial`, ... |
@@ -50,6 +50,18 @@ io.print("a", "b", sep=", ", end="!\n", file=io.stdout, flush=False)
 import pycp
 pycp.insp(obj)      // list attribute names
 pycp.typeof(obj)    // type name
+```
+
+### `pycp.range`
+
+`pycp.range(...)` mirrors Python's `range` and returns an iterable, re-iterable
+object (see [control-flow.md](control-flow.md)):
+
+```pycp
+r = pycp.range(0, 10, 2)
+for i in r { /* 0, 2, 4, 6, 8 */ }
+r.length()          // 5
+r[-1]               // 8
 ```
 
 ### `maths`

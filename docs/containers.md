@@ -79,6 +79,8 @@ io.print(1 in m.values())                 // True   (Map value)
   `m.keys()` (returns a `FixedList`) or `m.values()` (returns a `List`).
 - A user class may define `__contains__`; otherwise an iterable object is scanned
   element-wise. A non-iterable object without `__contains__` raises `TypeError`.
+- `pycp.range` objects are iterable, so `x in pycp.range(...)` works through that
+  fallback (see [control-flow.md](control-flow.md)).
 
 See [operators.md](operators.md) and [magic-methods.md](magic-methods.md).
 

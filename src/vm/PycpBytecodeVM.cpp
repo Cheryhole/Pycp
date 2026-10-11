@@ -704,41 +704,6 @@ Object* VM::execute(CodeObject* co,
 				break;
 			}
 
-			// ---- 类型断言 ----
-			case Op::CHECK_INT: {
-				// 校验栈顶是否为 Integer；仅校验不弹栈，保证栈平衡。
-				if (stack.empty())
-					throw VMError(cur_file(), cur_line(), "stack underflow.");
-				Object* v = stack.back();
-				if (v == nullptr || !v->is_type("Integer"))
-					throw TypeError(cur_file(), cur_line(),
-						"repeat range value must be an integer.");
-				break;
-			}
-			case Op::CHECK_RANGE_DIRECTION: {
-				// 校验 repeat 范围方向与步长符号不矛盾。
-				// 栈布局: a b s（依次弹出）。矛盾条件（对称）：
-				//   (a < b 且 s < 0) || (a > b 且 s > 0)；a == b 永不矛盾。
-				Object* s = pop();
-				Object* b = pop();
-				Object* a = pop();
-				if (a == nullptr || b == nullptr || s == nullptr ||
-				    !a->is_type("Integer") || !b->is_type("Integer") ||
-				    !s->is_type("Integer")) {
-					Decref(s); Decref(b); Decref(a);
-					throw TypeError(cur_file(), cur_line(),
-						"repeat range value must be an integer.");
-				}
-				int64_t av = static_cast<Integer*>(a)->get_value();
-				int64_t bv = static_cast<Integer*>(b)->get_value();
-				int64_t sv = static_cast<Integer*>(s)->get_value();
-				Decref(s); Decref(b); Decref(a);
-				if ((av < bv && sv < 0) || (av > bv && sv > 0))
-					throw ValueError(cur_file(), cur_line(),
-						"repeat range step contradicts endpoints direction.");
-				break;
-			}
-
 			// ---- 迭代 ----
 			case Op::GET_ITER: {
 				// obj -> obj.__iterator__()（返回全新迭代器，Owned）。

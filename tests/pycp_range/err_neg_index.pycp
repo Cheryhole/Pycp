@@ -1,0 +1,6 @@
+// 错误路径：负索引越界 → IndexError
+import io
+import pycp
+
+r = pycp.range(0, 10, 2)
+io.print(r[-99])
