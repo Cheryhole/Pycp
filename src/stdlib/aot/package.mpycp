@@ -126,9 +126,7 @@ func entry_basename(p) {
 	last_slash = -1
 	idx = 0
 	for ch in p {
-		if (ch == "/") {
-			last_slash = idx
-		} elif (ch == "\\") {
+		if (ch == "/" or ch == "\\") {
 			last_slash = idx
 		}
 		idx = idx + 1
@@ -188,10 +186,7 @@ func main(argv) {
 	help = False
 	for hi in range(n) {
 		a = argv[hi]
-		if (a == "--help") {
-			help = True
-		}
-		if (a == "-h") {
+		if (a == "--help" or a == "-h") {
 			help = True
 		}
 	}
@@ -225,18 +220,25 @@ func main(argv) {
 	for ai in range(argc) {
 		if (ai >= 3) {
 			a = argv[ai]
-			if (starts_with(a, "--compile-runtime=")) {
-				runtime_link = substr(a, 18, str_len(a))
-			} elif (starts_with(a, "--compile-modules=")) {
-				default_kind = substr(a, 18, str_len(a))
-			} elif (starts_with(a, "--compile-module:")) {
-				body = substr(a, 17, str_len(a))
-				eq = find(body, "=")
-				if (eq != None) {
-					overrides[substr(body, 0, eq)] = substr(body, eq + 1, str_len(body))
+			match a {
+				v if starts_with(v, "--compile-runtime=") => {
+					runtime_link = substr(v, 18, str_len(v))
 				}
-			} elif (a == "--show-imports") {
-				show_imports = True
+				v if starts_with(v, "--compile-modules=") => {
+					default_kind = substr(v, 18, str_len(v))
+				}
+				v if starts_with(v, "--compile-module:") => {
+					body = substr(v, 17, str_len(v))
+					eq = find(body, "=")
+					if (eq != None) {
+						overrides[substr(body, 0, eq)] = substr(body, eq + 1, str_len(body))
+					}
+				}
+				"--show-imports" => {
+					show_imports = True
+				}
+				// 其它参数忽略（原 if 链无 else）。
+				_ => 0
 			}
 		}
 	}

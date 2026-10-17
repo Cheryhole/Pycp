@@ -21,12 +21,16 @@ from util import S, sanitize_module_name, map_has, str_less
 func cmake_escape(s) {
 	out = ""
 	for ch in s {
-		if (ch == "\\") {
-			out = out + "\\\\"
-		} elif (ch == "\"") {
-			out = out + "\\\""
-		} else {
-			out = out + ch
+		match ch {
+			"\\" => {
+				out = out + "\\\\"
+			}
+			"\"" => {
+				out = out + "\\\""
+			}
+			_ => {
+				out = out + ch
+			}
 		}
 	}
 	return out
@@ -35,12 +39,16 @@ func cmake_escape(s) {
 func cmake_path(s) {
 	out = ""
 	for ch in s {
-		if (ch == "\\") {
-			out = out + "/"
-		} elif (ch == "\"") {
-			out = out + "\\\""
-		} else {
-			out = out + ch
+		match ch {
+			"\\" => {
+				out = out + "/"
+			}
+			"\"" => {
+				out = out + "\\\""
+			}
+			_ => {
+				out = out + ch
+			}
 		}
 	}
 	return out

@@ -80,25 +80,13 @@ func hex2(n) {
 
 // 字节是否为 [A-Za-z0-9_]。
 func is_ident_byte(c) {
-	if (c == 95) {
-		return True
+	return match c {
+		95 => True
+		v if v >= 48 and v <= 57 => True
+		v if v >= 65 and v <= 90 => True
+		v if v >= 97 and v <= 122 => True
+		_ => False
 	}
-	if (c >= 48) {
-		if (c <= 57) {
-			return True
-		}
-	}
-	if (c >= 65) {
-		if (c <= 90) {
-			return True
-		}
-	}
-	if (c >= 97) {
-		if (c <= 122) {
-			return True
-		}
-	}
-	return False
 }
 
 // C++ 字符串字面量（含外层引号）。与 C++ AOT 的 cpp_string_literal 逐字节一致：
@@ -107,22 +95,29 @@ func is_ident_byte(c) {
 func cpp_string_literal(s) {
 	out = "\""
 	for ch in s {
-		if (ch == "\\") {
-			out = out + "\\\\"
-		} elif (ch == "\"") {
-			out = out + "\\\""
-		} elif (ch == "\n") {
-			out = out + "\\n"
-		} elif (ch == "\r") {
-			out = out + "\\r"
-		} elif (ch == "\t") {
-			out = out + "\\t"
-		} else {
-			c = bytecode.char_code(ch)
-			if (c < 32) {
-				out = out + "\\x" + hex2(c)
-			} else {
-				out = out + ch
+		match ch {
+			"\\" => {
+				out = out + "\\\\"
+			}
+			"\"" => {
+				out = out + "\\\""
+			}
+			"\n" => {
+				out = out + "\\n"
+			}
+			"\r" => {
+				out = out + "\\r"
+			}
+			"\t" => {
+				out = out + "\\t"
+			}
+			_ => {
+				c = bytecode.char_code(ch)
+				if (c < 32) {
+					out = out + "\\x" + hex2(c)
+				} else {
+					out = out + ch
+				}
 			}
 		}
 	}
@@ -247,10 +242,13 @@ func sorted_map_keys(m) {
 func sanitize_module_name(name) {
 	out = ""
 	for ch in name {
-		if (ch == ".") {
-			out = out + "__"
-		} else {
-			out = out + ch
+		match ch {
+			"." => {
+				out = out + "__"
+			}
+			_ => {
+				out = out + ch
+			}
 		}
 	}
 	return out

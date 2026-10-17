@@ -186,9 +186,36 @@ match cmd {
 ### Limitations
 
 - No destructuring (`[a, b] => …`), no type narrowing, no exhaustiveness checking.
+- An `or` list must be written on **one line**: there is no line-continuation syntax,
+  and wrapping it in parentheses changes the meaning — `("A" or "B")` is parsed as a
+  single pattern atom whose value is the *logical* `or` of the two (i.e. `"A"`), not as
+  an alternatives list.
+- There is **no empty statement block**: `=> { }` parses as an empty `Map` literal
+  (an expression branch). For a branch that must do nothing, use a no-op expression
+  such as `_ => 0` — the value is computed and discarded in statement mode.
 - A `match` written inside `()` / `[]` / `{}` cannot use multi-line branch bodies:
   newlines are suppressed inside brackets (implicit line continuation) while branches
   are separated by newlines. Compute the `match` into a variable first.
+- Branches are separated by newlines only; commas are not accepted.
+
+### In practice: the AOT compiler
+
+The AOT compiler itself (`src/stdlib/aot/emit.pycp`) uses `match` for its opcode
+dispatch, with the alternatives lists grouping opcodes that share a body:
+
+```pycp
+match op {
+    "LOAD_CONST" or "LOAD_VAR" or "LOAD_NONE" or "LOAD_TRUE" or "LOAD_FALSE" or "MAKE_FUNCTION" or "LOAD_MODULE" or "DUP_TOP" or "MAKE_CLASS" => {
+        depth = depth + 1
+    }
+    "BINARY_ADD" or "BINARY_SUB" or "BINARY_MUL" or "BINARY_DIV" or "BINARY_POW" or "COMPARE_OP" or "CONTAINS_OP" or "UNARY_NEG" or "UNARY_NOT" or "POP_TOP" or "RETURN" or "JUMP_IF_FALSE" or "JUMP_IF_TRUE" or "STORE_ATTR" or "GET_ITEM" => {
+        if (depth > 0) { depth = depth - 1 }
+    }
+    // … instructions whose effect depends on depth / operand …
+    // Instructions that do not change the stack depth: no-op (see Limitations).
+    _ => 0
+}
+```
 
 ## break
 
