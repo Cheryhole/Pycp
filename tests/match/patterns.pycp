@@ -1,0 +1,83 @@
+// match：常量 / 常量 or 列表 / 绑定+守卫 / 裸绑定（默认），以及表达式模式
+import io
+import pycp
+
+func hit(n) {
+	return match n {
+		0 => "zero"
+		1 or 2 or 3 => "small"
+		v if v < 0 => "negative"
+		v if v >= 1000 => "huge"
+		other => "normal"
+	}
+}
+
+io.print("zero", hit(0) == "zero")
+io.print("small1", hit(1) == "small")
+io.print("small3", hit(3) == "small")
+io.print("neg", hit(-5) == "negative")
+io.print("huge", hit(2000) == "huge")
+io.print("normal", hit(42) == "normal")
+
+// 常量可以是字符串 / None / True / False / 负数 / 常量表达式
+// 注意：match 位于 () 括号内时换行被抑制，故先算到临时变量再打印。
+c_str = match "b" {
+	"a" => 1
+	"b" => 2
+	other => 0
+}
+io.print("str", c_str == 2)
+
+c_none = match None {
+	None => "none!"
+	other => "?"
+}
+io.print("none", c_none == "none!")
+
+c_bool = match True {
+	False => "f"
+	True => "t"
+	other => "?"
+}
+io.print("bool", c_bool == "t")
+
+c_neg = match -5 {
+	-5 => "minus five"
+	other => "?"
+}
+io.print("negconst", c_neg == "minus five")
+
+c_expr = match 6 {
+	1 + 2 + 3 => "six"
+	other => "?"
+}
+io.print("exprconst", c_expr == "six")
+
+// 守卫可用 and / or / not 组合
+c_guard = match 7 {
+	v if v > 0 and v < 10 => "single"
+	other => "?"
+}
+io.print("guard_logic", c_guard == "single")
+
+// 裸绑定是 catch-all：RHS 可引用绑定名；位置不在最后也生效（后续分支不可达）
+c_bind = match 1 {
+	any => "always: " + pycp.String(any)
+	1 => "never"
+}
+io.print("bind_first", c_bind)
+
+// 表达式模式：赋值、参与运算
+label = match 3 {
+	3 => "three"
+	other => "?"
+}
+io.print("assign", label == "three")
+
+sum = 10 + match 2 {
+	2 => 5
+	other => 0
+}
+io.print("arith", sum == 15)
+
+io.print("PATTERNS PASS")

@@ -509,6 +509,9 @@ func emit_function(module, co, co_idx) {
 		} elif (op == "RETURN_NONE") {
 			out = out + "    pycp_cleanup_env(env, st);\n"
 			out = out + "    return Pycp::None::instance;\n"
+		} elif (op == "MATCH_ERROR") {
+			// match 无分支命中：与 VM 的 Op::MATCH_ERROR 语义一致（不改变栈）
+			out = out + "    throw Pycp::MatchError(\"match expression did not match any branch.\");\n"
 		} elif (op == "HALT") {
 			out = out + "    pycp_cleanup_env(env, st);\n"
 			out = out + "    return Pycp::None::instance;\n"

@@ -48,7 +48,8 @@ enum class NodeType : uint16_t {
 	MAP_LITERAL = 32,
 	FLOAT_LITERAL = 33,
 	DECIMAL_LITERAL = 34,
-	LOOP_EXPRESSION = 35      // `loop { ... }` 无限循环表达式（值 = break 的值）
+	LOOP_EXPRESSION = 35,     // `loop { ... }` 无限循环表达式（值 = break 的值）
+	MATCH_EXPRESSION = 36     // `match <scrutinee> { pattern => rhs }`
 };
 
 enum class UnaryOp : uint16_t {
@@ -71,7 +72,11 @@ enum class BinaryOp : uint16_t {
 	NOT_EQUAL = 10,
 	// 成员测试 `value in container`：左操作数为 value、右操作数为 container
 	// （与其它比较一致，左/右字段语义即字面顺序）。
-	IS_IN = 11
+	IS_IN = 11,
+	// 逻辑或（`or`，短路）：左真取左、否则取右
+	LOGICAL_OR = 12,
+	// 逻辑与（`and`，短路）：左假取左、否则取右
+	LOGICAL_AND = 13
 };
 
 // ============================================================
@@ -654,6 +659,50 @@ struct BreakStatement : Statement {
 	~BreakStatement() override;
 
 	NodeType get_type() const override { return NodeType::BREAK_STATEMENT; }
+	std::string to_string() const override;
+};
+
+// ============================================================
+// match 分支模式与 match 表达式
+// ============================================================
+//   MatchPatternKind:
+//     Constants  常量（或常量 or 列表）：逐项以 == 比较，命中任一即匹配
+//     BindGuard  绑定 + 守卫：把 scrutinee 绑定到 bind_name 后求值 guard，
+//               guard 为真才匹配
+//     Bind       裸标识符绑定：恒真（默认分支），RHS 可引用 bind_name
+//   MatchBranch 右侧两种形态：
+//     rhs_is_block == false -> rhs_expr（表达式，match 有值）
+//     rhs_is_block == true  -> rhs_block（{ 语句… }，match 退化为语句）
+enum class MatchPatternKind : uint16_t {
+	Constants = 0,
+	BindGuard = 1,
+	Bind = 2
+};
+
+struct MatchBranch {
+	MatchPatternKind kind = MatchPatternKind::Constants;
+	std::vector<Expression*>* constants = nullptr;  // Constants：1..n 个常量表达式
+	std::string* bind_name = nullptr;               // Bind / BindGuard
+	Expression* guard = nullptr;                    // BindGuard（可空）
+	bool rhs_is_block = false;                      // true = { 语句… }（无值）
+	Expression* rhs_expr = nullptr;                 // rhs_is_block == false
+	Program* rhs_block = nullptr;                   // rhs_is_block == true
+	int line = -1;
+};
+
+// match 表达式（可作表达式，也可作语句——取决于分支体形态）。
+//   scrutinee  : 被匹配的表达式（codegen 只求值一次）
+//   branches   : 分支表（按源码顺序匹配）
+//   has_default: 是否存在 Bind（裸标识符恒真）分支；无则不匹配时抛 MatchError
+struct MatchExpression : Expression {
+	Expression* scrutinee;
+	std::vector<MatchBranch*>* branches;
+	bool has_default;
+
+	MatchExpression(Expression* s, std::vector<MatchBranch*>* b, int line = -1);
+	~MatchExpression() override;
+
+	NodeType get_type() const override { return NodeType::MATCH_EXPRESSION; }
 	std::string to_string() const override;
 };
 

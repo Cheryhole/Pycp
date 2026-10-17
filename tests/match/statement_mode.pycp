@@ -1,0 +1,37 @@
+// match 语句模式：分支体为 { 语句… }（无值），整体作为语句使用
+import io
+import pycp
+
+// 语句块内可有多条语句、赋值、break、return
+matched = ""
+match 3 {
+	1 or 2 => { matched = "small" }
+	3 => {
+		matched = "three"
+		io.print("block_multi", True)
+	}
+	other => { matched = "other: " + pycp.String(other) }
+}
+io.print("stmt", matched)
+
+// 块内 break 只退出最内层循环
+total = 0
+loop {
+	for i in pycp.range(10) {
+		if i >= 3 { break }
+		total = total + i
+	}
+	if total >= 3 { break }
+}
+io.print("stmt_loop", total == 3)
+
+// 无默认分支时，语句模式同样在无匹配处抛 MatchError（由 err_no_match 覆盖）；
+// 这里验证有默认分支时正常结束
+count = 0
+match 99 {
+	1 => { count = count + 1 }
+	other => { count = count + 100 }
+}
+io.print("stmt_default", count == 100)
+
+io.print("STATEMENT PASS")

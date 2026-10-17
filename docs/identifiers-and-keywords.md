@@ -13,12 +13,12 @@ _func = func() {}
 
 ## Keywords (reserved words)
 
-The following 20 tokens are reserved and cannot be used as identifiers:
+The following 23 tokens are reserved and cannot be used as identifiers:
 
 ```
 func  return  if  elif  else  None  True  False
-import  from  as  class  inherits  loop  break
-delete  for  in  not  of
+import  from  as  class  inherits  loop  match  break
+delete  for  in  or  and  not  of
 ```
 
 > **Released (2026-10-11)**: `repeat`, `to` and `by` are no longer reserved — they are

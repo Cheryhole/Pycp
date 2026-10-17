@@ -1223,6 +1223,13 @@ Object* VM::execute(CodeObject* co,
 				break;
 			}
 
+			case Op::MATCH_ERROR: {
+				// match 表达式没有任何分支命中且不存在默认分支。
+				// 该指令不改变栈（其位置在所有分支均已跳转出去之后）。
+				throw MatchError(cur_file(), cur_line(),
+					"match expression did not match any branch.");
+			}
+
 			case Op::HALT: {
 				for (Object* v : stack) Decref(v);
 				return None::instance;

@@ -27,6 +27,8 @@ static std::string binary_op_to_string(BinaryOp op) {
 		case BinaryOp::EQUAL:         return "EQUAL";
 		case BinaryOp::NOT_EQUAL:     return "NOT_EQUAL";
 		case BinaryOp::IS_IN:         return "IS_IN";
+		case BinaryOp::LOGICAL_OR:    return "LOGICAL_OR";
+		case BinaryOp::LOGICAL_AND:   return "LOGICAL_AND";
 		default: return "UNKNOWN";
 	}
 }
@@ -705,6 +707,47 @@ BreakStatement::~BreakStatement() {
 
 std::string BreakStatement::to_string() const {
 	return value != nullptr ? "<Break value>" : "<Break>";
+}
+
+// ============================================================
+// MatchExpression 实现
+// ============================================================
+MatchExpression::MatchExpression(Expression* s, std::vector<MatchBranch*>* b,
+                                 int line)
+	: scrutinee(s), branches(b), has_default(false) {
+	lineno = line;
+	if (branches != nullptr) {
+		for (MatchBranch* br : *branches) {
+			if (br != nullptr && br->kind == MatchPatternKind::Bind) {
+				has_default = true;
+				break;
+			}
+		}
+	}
+}
+
+MatchExpression::~MatchExpression() {
+	delete scrutinee;
+	if (branches != nullptr) {
+		for (MatchBranch* br : *branches) {
+			if (br == nullptr) continue;
+			if (br->constants != nullptr) {
+				for (Expression* c : *(br->constants)) delete c;
+				delete br->constants;
+			}
+			delete br->bind_name;
+			delete br->guard;
+			delete br->rhs_expr;
+			delete br->rhs_block;
+			delete br;
+		}
+		delete branches;
+	}
+}
+
+std::string MatchExpression::to_string() const {
+	std::size_t n = (branches != nullptr) ? branches->size() : 0;
+	return "<Match " + std::to_string(n) + " branches>";
 }
 
 // ============================================================

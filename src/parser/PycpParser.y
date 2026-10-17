@@ -149,6 +149,9 @@ static Pycp::Ast::FunctionExpression* make_func_expr(
 	std::vector<Pycp::Ast::Expression*>* expressions; // call arguments
 	std::vector<std::pair<Pycp::Ast::Expression*, Pycp::Ast::Expression*>>* pair_list; // map 键值对列表
 	std::pair<Pycp::Ast::Expression*, Pycp::Ast::Expression*>* key_value_pair;
+	// match 分支表（owning）：元素为 MatchBranch*，由 MatchExpression 接管
+	std::vector<Pycp::Ast::MatchBranch*>* match_branches;
+	Pycp::Ast::MatchBranch* match_branch;   // 单个 match 分支（owning）
 	// if 语句可选后缀：elif 分支列表 + 可选 else 代码块
 	IfSuffix if_suffix;
 }
@@ -198,6 +201,7 @@ static Pycp::Ast::FunctionExpression* make_func_expr(
 %token OP_EQUALS OP_COMMA OP_COLON
 %token OP_LT OP_GT OP_LE OP_GE OP_EQ OP_NE OP_BANG
 %token OP_DOT OP_AT
+%token KW_MATCH KW_OR KW_AND OP_ARROW
 
 %left OP_PLUS OP_MINUS
 %left OP_MULTIPLY OP_DIVIDE
@@ -248,7 +252,18 @@ static Pycp::Ast::FunctionExpression* make_func_expr(
 %type <node> delete_statement
 %type <node> for_statement
 
+%type <node> match_expression
+%type <match_branches> match_branches
+%type <match_branches> match_branch_list
+%type <match_branch> match_branch
+%type <match_branch> match_pattern
+%type <expressions> pattern_atom_list
+%type <node> pattern_atom
+%type <statements> match_rhs_block
+
 %type <node> expression
+%type <node> or_expression
+%type <node> and_expression
 %type <node> not_expression
 %type <node> comparison_expression
 %type <node> additive_expression
@@ -920,6 +935,152 @@ loop_expression: KW_LOOP code_block {
 		}
 ;
 
+// ============================================================
+// match 匹配表达式
+// ============================================================
+// 语法：
+//   match <scrutinee> {
+//   <常量 [or 常量 …]>  => <表达式> | { <语句…> }
+//   <标识符> if <守卫>  => <表达式> | { <语句…> }
+//   <标识符>            => <表达式> | { <语句…> }   // 裸标识符 = 绑定（默认分支）
+//   }
+//
+// 约定：
+//   * scrutinee 只求值一次（codegen 存入临时变量后反复读取）。
+//   * 单个「裸标识符」模式是绑定且恒真（默认分支），RHS 可引用该名；常量必须写成
+//     非裸标识符形式（字面量 / maths.PI / (expr) / or 列表）。
+//   * `or` 列表整体按常量逐项 `==` 比较，命中任一即匹配。
+//   * 分支体为 `{ 语句… }` 时 match 退化为语句；若被用在表达式位置（赋值右侧、
+//     实参等）由 codegen 报错。
+//   * 模式里的 `or` 是 alternatives 分隔符，与表达式里的逻辑 `or` 同 token 不同
+//     上下文——模式原子取 additive_expression 层级，天然不含 or/and/比较，
+//     从文法上消除歧义。
+// ============================================================
+match_expression: KW_MATCH expression OP_LBRACE match_branches OP_RBRACE {
+			$$ = new MatchExpression(
+				static_cast<Expression*>($2),
+				static_cast<std::vector<MatchBranch*>*>($4),
+				@$.first_line
+			);
+		}
+;
+
+// 分支表（结构对齐 code_block：允许空表、前导/尾随/分支间空行）。
+match_branches: %empty {
+			$$ = new std::vector<MatchBranch*>();
+		}
+		| newlines {
+			$$ = new std::vector<MatchBranch*>();
+		}
+		| match_branch_list {
+			$$ = $1;
+		}
+		| newlines match_branch_list {
+			$$ = $2;
+		}
+		| match_branch_list newlines {
+			$$ = $1;
+		}
+		| newlines match_branch_list newlines {
+			$$ = $2;
+		}
+;
+
+match_branch_list: match_branch {
+			std::vector<MatchBranch*>* v = new std::vector<MatchBranch*>();
+			v->push_back(static_cast<MatchBranch*>($1));
+			$$ = v;
+		}
+		| match_branch_list newlines match_branch {
+			static_cast<std::vector<MatchBranch*>*>($1)->push_back(
+				static_cast<MatchBranch*>($3));
+			$$ = $1;
+		}
+;
+
+// 模式：常量列表（含 or 列表）/ 绑定 + 守卫。
+// 单原子且为裸标识符 → Bind（恒真默认分支，所有权转移其名字）；否则 → Constants。
+match_pattern: pattern_atom_list {
+			std::vector<Expression*>* atoms =
+				static_cast<std::vector<Expression*>*>($1);
+			MatchBranch* b = new MatchBranch();
+			if (atoms->size() == 1 &&
+			    (*atoms)[0]->get_type() == NodeType::IDENTIFIER_EXPRESSION) {
+				IdentifierExpression* id =
+					static_cast<IdentifierExpression*>((*atoms)[0]);
+				b->kind = MatchPatternKind::Bind;
+				b->bind_name = id->name;   // 所有权转移，避免拷贝
+				id->name = nullptr;
+				delete id;
+				delete atoms;
+			} else {
+				b->kind = MatchPatternKind::Constants;
+				b->constants = atoms;
+			}
+			$$ = b;
+		}
+		| IDENTIFIER KW_IF expression {
+			MatchBranch* b = new MatchBranch();
+			b->kind = MatchPatternKind::BindGuard;
+			b->bind_name = new std::string(*$1);
+			b->guard = static_cast<Expression*>($3);
+			$$ = b;
+		}
+;
+
+// 模式原子：刻意取 additive_expression 层级（不含 or/and/比较），
+// 使 `1 or 2` 在此上下文只能按 alternatives 解析，不会与逻辑 `or` 竞争。
+pattern_atom_list: pattern_atom {
+			std::vector<Expression*>* v = new std::vector<Expression*>();
+			v->push_back(static_cast<Expression*>($1));
+			$$ = v;
+		}
+		| pattern_atom_list KW_OR pattern_atom {
+			static_cast<std::vector<Expression*>*>($1)->push_back(
+				static_cast<Expression*>($3));
+			$$ = $1;
+		}
+;
+
+pattern_atom: additive_expression {
+			$$ = $1;
+		}
+;
+
+// match 分支的语句体：结构同 code_block，但**不允许空块**。
+// 原因：`=>` 之后既可能是语句块也可能是 map 字面量（`{` 同时是两者的起始），
+// 若允许空块，`=> { }` 会与空 map 字面量 `{}` 产生 shift/reduce 冲突。
+// 不允许空块后，`=> {}` 稳定解析为「空 Map 字面量」这一表达式分支值。
+match_rhs_block: OP_LBRACE statements OP_RBRACE {
+			$$ = $2;
+		}
+		| OP_LBRACE newlines statements OP_RBRACE {
+			$$ = $3;
+		}
+		| OP_LBRACE statements newlines OP_RBRACE {
+			$$ = $2;
+		}
+		| OP_LBRACE newlines statements newlines OP_RBRACE {
+			$$ = $3;
+		}
+;
+
+match_branch: match_pattern OP_ARROW expression {
+			MatchBranch* b = static_cast<MatchBranch*>($1);
+			b->rhs_is_block = false;
+			b->rhs_expr = static_cast<Expression*>($3);
+			b->line = @$.first_line;
+			$$ = b;
+		}
+		| match_pattern OP_ARROW match_rhs_block {
+			MatchBranch* b = static_cast<MatchBranch*>($1);
+			b->rhs_is_block = true;
+			b->rhs_block = new Program(static_cast<std::vector<Statement*>*>($3));
+			b->line = @$.first_line;
+			$$ = b;
+		}
+;
+
 // break 语句：退出当前一层循环；
 // 仅 `loop { }` 内可带返回值（Rust 风格 `break <值>`），其它循环内带值由 codegen 报错。
 break_statement: KW_BREAK {
@@ -989,7 +1150,33 @@ assignment_statement: primary_expression OP_EQUALS expression {
 	}
 ;
 
-expression: not_expression
+// 逻辑或（最低优先级，左结合，短路求值）：
+//   `a or b` 在 a 为真时结果为 a，否则为 b（返回操作数本身，不强制转 Boolean）。
+or_expression: and_expression
+	| or_expression KW_OR and_expression {
+		$$ = new BinaryExpression(
+			BinaryOp::LOGICAL_OR,
+			static_cast<Expression*>($1),
+			static_cast<Expression*>($3),
+			@$.first_line
+		);
+	}
+;
+
+// 逻辑与（左结合，短路求值）：
+//   `a and b` 在 a 为假时结果为 a，否则为 b（返回操作数本身）。
+and_expression: not_expression
+	| and_expression KW_AND not_expression {
+		$$ = new BinaryExpression(
+			BinaryOp::LOGICAL_AND,
+			static_cast<Expression*>($1),
+			static_cast<Expression*>($3),
+			@$.first_line
+		);
+	}
+;
+
+expression: or_expression
 ;
 
 // 逻辑取反：Python 风格优先级（低于比较表达式）。
@@ -1196,6 +1383,9 @@ primary_expression: LT_INTEGER {
 			$$ = $1;
 		}
 		| loop_expression {
+			$$ = $1;
+		}
+		| match_expression {
 			$$ = $1;
 		}
 		| primary_expression OP_LPARENTHESES call_arguments OP_RPARENTHESES {

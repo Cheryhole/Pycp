@@ -1,0 +1,6 @@
+// 错误路径：含语句块分支的 match 不能用于表达式位置（如赋值右侧）
+import io
+
+x = match 1 {
+	1 => { io.print("one") }
+}

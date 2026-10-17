@@ -111,6 +111,10 @@ enum class Op : uint8_t {
 
 	// ---- 其他 ----
 	HALT          = 0x00, // 模块执行结束
+
+	// match 无分支命中：抛 MatchError（无操作数，文案固定，不改变栈）。
+	// 编号取 0x5B（CALL_KW = 0x5A 之后），不重排既有编号。
+	MATCH_ERROR   = 0x5B
 };
 
 // 比较子操作码（COMPARE_OP 的操作数）

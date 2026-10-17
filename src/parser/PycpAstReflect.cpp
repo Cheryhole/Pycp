@@ -96,6 +96,17 @@ const char* BinaryOpName(BinaryOp op) {
 		case BinaryOp::EQUAL:         return "EQUAL";
 		case BinaryOp::NOT_EQUAL:     return "NOT_EQUAL";
 		case BinaryOp::IS_IN:         return "IS_IN";
+		case BinaryOp::LOGICAL_OR:    return "LOGICAL_OR";
+		case BinaryOp::LOGICAL_AND:   return "LOGICAL_AND";
+	}
+	return "UNKNOWN";
+}
+
+const char* MatchPatternKindName(MatchPatternKind k) {
+	switch (k) {
+		case MatchPatternKind::Constants: return "Constants";
+		case MatchPatternKind::BindGuard: return "BindGuard";
+		case MatchPatternKind::Bind:      return "Bind";
 	}
 	return "UNKNOWN";
 }
@@ -172,6 +183,33 @@ public:
 		if (auto* le = dynamic_cast<LoopExpression*>(n)) {
 			ApiNode* o = Make("LoopExpression", le);
 			o->SetField("body", Maybe(le->body));
+			return o;
+		}
+		if (auto* me = dynamic_cast<MatchExpression*>(n)) {
+			ApiNode* o = Make("MatchExpression", me);
+			o->SetField("scrutinee", Maybe(me->scrutinee));
+			List* branches = List::New();
+			if (me->branches != nullptr) {
+				for (MatchBranch* br : *(me->branches)) {
+					if (br == nullptr) continue;
+					// MatchBranch 不是 Node，故传 nullptr 并显式带行号。
+					ApiNode* b = Make("MatchBranch", nullptr);
+					b->SetField("lineno", Int(br->line));
+					b->SetField("kind", Str(MatchPatternKindName(br->kind)));
+					b->SetField("constants", ExprList(br->constants));
+					b->SetField("bind_name", OptStr(br->bind_name));
+					b->SetField("guard", Maybe(br->guard));
+					b->SetField("rhs_is_block", Bool(br->rhs_is_block));
+					b->SetField("rhs", Maybe(br->rhs_is_block
+						? static_cast<Node*>(br->rhs_block)
+						: static_cast<Node*>(br->rhs_expr)));
+					Object* item = static_cast<Object*>(b);
+					branches->append(item);
+					Decref(item);
+				}
+			}
+			o->SetField("branches", branches);
+			o->SetField("has_default", Bool(me->has_default));
 			return o;
 		}
 		if (auto* is = dynamic_cast<IfStatement*>(n)) {

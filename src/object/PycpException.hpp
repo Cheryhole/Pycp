@@ -135,6 +135,15 @@ class KeyError : public Exception {
 				: Exception(file_, lineno_, "KeyError: " + msg) {}
 };
 
+// 匹配错误：match 表达式没有任何分支命中，且不存在默认（裸标识符恒真）分支
+class MatchError : public Exception {
+	public:
+		explicit MatchError(const std::string& msg)
+				: Exception("MatchError: " + msg) {}
+		MatchError(const std::string& file_, int lineno_, const std::string& msg)
+				: Exception(file_, lineno_, "MatchError: " + msg) {}
+};
+
 // 属性错误：对象不存在指定属性 / 方法
 class AttributeError : public Exception {
 	public:

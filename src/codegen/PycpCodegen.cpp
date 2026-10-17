@@ -252,6 +252,9 @@ static void compile_class_body(Emitter& em, const std::string& name,
                                std::vector<Statement*>* member_variables,
                                std::vector<Statement*>* methods,
                                Scope& scope);
+// match 表达式编译；as_expression 为 false 时按语句模式发射（分支值被丢弃）。
+static void compile_match(Emitter& em, MatchExpression* m, Scope& scope,
+                          bool as_expression);
 
 // =============================================================
 // 表达式编译
@@ -351,6 +354,29 @@ static void compile_expr(Emitter& em, Expression* e, Scope& scope) {
 		}
 		case NodeType::BINARY_EXPRESSION: {
 			BinaryExpression* be = static_cast<BinaryExpression*>(e);
+			// 逻辑与/或：短路求值，结果为操作数本身（Python 语义）。
+			// 右侧操作数不能预先编译——它是否求值取决于左侧的运行时真值。
+			// 实现：DUP_TOP 复制一份左值供 JUMP_IF_FALSE 消费（VM 会 pop+Decref），
+			// 原值留在栈上作为结果。零新增操作码。
+			if (be->op == BinaryOp::LOGICAL_OR || be->op == BinaryOp::LOGICAL_AND) {
+				compile_expr(em, be->left, scope);
+				em.emit(Op::DUP_TOP);
+				std::size_t test = em.emit(Op::JUMP_IF_FALSE);
+				if (be->op == BinaryOp::LOGICAL_OR) {
+					// 左为真 -> 结果为左：跳到末尾
+					std::size_t to_end = em.emit(Op::JUMP);
+					em.patch_jump(test, em.here());   // 左为假 -> 丢弃左值，改求右值
+					em.emit(Op::POP_TOP);
+					compile_expr(em, be->right, scope);
+					em.patch_jump(to_end, em.here());
+				} else {
+					// 左为假 -> 结果为左：直接跳到末尾（左值已在栈上）
+					em.emit(Op::POP_TOP);
+					compile_expr(em, be->right, scope);
+					em.patch_jump(test, em.here());
+				}
+				break;
+			}
 			compile_expr(em, be->left, scope);
 			compile_expr(em, be->right, scope);
 			switch (be->op) {
@@ -520,9 +546,113 @@ static void compile_expr(Emitter& em, Expression* e, Scope& scope) {
 			em.emit(Op::GET_ITEM);
 			break;
 		}
+		case NodeType::MATCH_EXPRESSION: {
+			// 表达式位置：要求所有分支都是表达式分支，否则报错。
+			MatchExpression* me = static_cast<MatchExpression*>(e);
+			compile_match(em, me, scope, /*as_expression=*/true);
+			break;
+		}
 		default:
 			throw Pycp::Exception("Codegen: unsupported expression type.");
 	}
+}
+
+// =============================================================
+// match 表达式编译
+// -------------------------------------------------------------
+//   as_expression == true ：所有分支必须是表达式分支（含语句块则编译期报错），
+//                            match 末尾栈上留下唯一一个分支值（作为表达式结果）。
+//   as_expression == false：语句模式；表达式分支求值后 POP 丢弃、语句块分支
+//                            原样执行；无匹配时同样抛 MatchError。
+// scrutinee 只求值一次（存入唯一临时变量），常量比较/守卫/绑定都读该临时变量。
+// =============================================================
+static bool match_has_block_branch(MatchExpression* m) {
+	if (m == nullptr || m->branches == nullptr) return false;
+	for (MatchBranch* b : *(m->branches)) {
+		if (b != nullptr && b->rhs_is_block) return true;
+	}
+	return false;
+}
+
+static void compile_match(Emitter& em, MatchExpression* m, Scope& scope,
+                          bool as_expression) {
+	if (m == nullptr) throw Pycp::Exception("Codegen: null match expression.");
+	if (as_expression && match_has_block_branch(m)) {
+		throw Pycp::Exception(
+			em.make_error(m->lineno,
+				"match with statement branches cannot be used as an expression."));
+	}
+
+	// scrutinee 只求值一次
+	std::string tmp = em.new_temp("match");
+	compile_expr(em, m->scrutinee, scope);
+	em.emit(Op::STORE_VAR, static_cast<int32_t>(em.intern_name(tmp)));
+
+	// 分支 RHS 统一发射（表达式模式留值，语句模式求值后丢弃）
+	auto emit_rhs = [&](MatchBranch* b) {
+		if (b->rhs_is_block) {
+			compile_program(em, b->rhs_block, scope, false);
+		} else {
+			compile_expr(em, b->rhs_expr, scope);
+			if (!as_expression) em.emit(Op::POP_TOP);
+		}
+	};
+
+	std::vector<std::size_t> to_end;
+	if (m->branches != nullptr) {
+		for (MatchBranch* b : *(m->branches)) {
+			if (b == nullptr) continue;
+			if (b->kind == MatchPatternKind::Constants) {
+				// 常量（或常量 or 列表）：逐项 == 比较，命中任一即执行 RHS
+				if (b->constants == nullptr || b->constants->empty()) {
+					throw Pycp::Exception(
+						em.make_error(b->line, "match branch has no constant pattern."));
+				}
+				for (Expression* c : *(b->constants)) {
+					em.emit(Op::LOAD_VAR, static_cast<int32_t>(em.intern_name(tmp)));
+					compile_expr(em, c, scope);
+					em.emit(Op::COMPARE_OP, static_cast<int32_t>(CompareOp::EQ));
+					std::size_t miss = em.emit(Op::JUMP_IF_FALSE);
+					emit_rhs(b);
+					to_end.push_back(em.emit(Op::JUMP));
+					em.patch_jump(miss, em.here());
+				}
+			} else if (b->kind == MatchPatternKind::BindGuard) {
+				// 绑定 scrutinee 到守卫名，再求值守卫；守卫为假则落到下一分支
+				if (b->bind_name == nullptr) {
+					throw Pycp::Exception(
+						em.make_error(b->line, "match guard branch has no binding name."));
+				}
+				em.emit(Op::LOAD_VAR, static_cast<int32_t>(em.intern_name(tmp)));
+				em.emit(Op::STORE_VAR, static_cast<int32_t>(em.intern_name(*b->bind_name)));
+				scope.add(*b->bind_name);
+				compile_expr(em, b->guard, scope);
+				std::size_t miss = em.emit(Op::JUMP_IF_FALSE);
+				emit_rhs(b);
+				to_end.push_back(em.emit(Op::JUMP));
+				em.patch_jump(miss, em.here());
+			} else {
+				// Bind：裸标识符绑定，恒真（默认分支）
+				if (b->bind_name == nullptr) {
+					throw Pycp::Exception(
+						em.make_error(b->line, "match binding branch has no name."));
+				}
+				em.emit(Op::LOAD_VAR, static_cast<int32_t>(em.intern_name(tmp)));
+				em.emit(Op::STORE_VAR, static_cast<int32_t>(em.intern_name(*b->bind_name)));
+				scope.add(*b->bind_name);
+				emit_rhs(b);
+				to_end.push_back(em.emit(Op::JUMP));
+			}
+		}
+	}
+
+	// 无默认分支：任何分支都未命中时抛 MatchError
+	if (!m->has_default) {
+		em.emit(Op::MATCH_ERROR);
+	}
+
+	const std::size_t end = em.here();
+	for (std::size_t j : to_end) em.patch_jump(j, end);
 }
 
 // =============================================================
@@ -586,6 +716,16 @@ static void compile_stmt(Emitter& em, Statement* s, Scope& scope, bool top_level
 		}
 		case NodeType::EXPRESSION_STATEMENT: {
 			ExpressionStatement* es = static_cast<ExpressionStatement*>(s);
+			// 含语句块分支的 match 只能作为语句出现：走语句模式（分支值被丢弃）。
+			// 全表达式分支的 match 仍按普通表达式求值，由下面的 POP_TOP 丢弃。
+			if (es->expression != nullptr &&
+			    es->expression->get_type() == NodeType::MATCH_EXPRESSION) {
+				MatchExpression* me = static_cast<MatchExpression*>(es->expression);
+				if (match_has_block_branch(me)) {
+					compile_match(em, me, scope, /*as_expression=*/false);
+					break;
+				}
+			}
 			compile_expr(em, es->expression, scope);
 			// REPL 求值模式下，顶层表达式语句保留栈顶值作为模块返回值，
 			// 供 REPL 回显结果（与 Python 一致）；函数体/分支内的表达式

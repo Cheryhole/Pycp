@@ -45,6 +45,8 @@ int _line_ret_state = 0;
 //   brk_expr_ctx: 仅用于 INITIAL 状态下区分 { 是 map literal（紧跟表达式）还是
 //                 code_block（紧跟语句）。map 起始 { 进入 BRACKET_BODY 抑制换行，
 //                 code_block 的 { 保持原 EXPECT_ELIF 流程（顶层换行仍为语句分隔符）。
+//                 注意：`=>`（match 分支箭头）同样置 0，使 `=> {` 的 `{` 走代码块
+//                 路径（分支体是语句块）；代价是 map 字面量作分支值需写 `=> ({...})`。
 int brk_depth = 0;
 int brk_expr_ctx = 0;
 %}
@@ -90,10 +92,13 @@ as       { return KW_AS; }
 class    { return KW_CLASS; }
 inherits { return KW_INHERITS; }
 loop     { brk_expr_ctx = 0; return KW_LOOP; }
+match    { brk_expr_ctx = 0; return KW_MATCH; }
 break    { brk_expr_ctx = 1; return KW_BREAK; }
 delete   { return KW_DELETE; }
 for      { return KW_FOR; }
 in       { brk_expr_ctx = 1; return KW_IN; }
+or       { brk_expr_ctx = 1; return KW_OR; }
+and      { brk_expr_ctx = 1; return KW_AND; }
 not      { brk_expr_ctx = 1; return KW_NOT; }
 of       { brk_expr_ctx = 1; return KW_OF; }
 
@@ -206,6 +211,7 @@ of       { brk_expr_ctx = 1; return KW_OF; }
 <EXPECT_ELIF>[a-zA-Z_][a-zA-Z0-9_]*	{ BEGIN(INITIAL); yyless(0); return NEWLINE; }
 <EXPECT_ELIF>.	{ BEGIN(INITIAL); unput(Pycptext[0]); return NEWLINE; }
 <EXPECT_ELIF><<EOF>>	{ BEGIN(INITIAL); return NEWLINE; }
+"=>"    { brk_expr_ctx = 0; return OP_ARROW; }
 "="    { brk_expr_ctx = 1; return OP_EQUALS; }
 "=="   { brk_expr_ctx = 1; return OP_EQ; }
 "!="   { brk_expr_ctx = 1; return OP_NE; }

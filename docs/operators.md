@@ -1,7 +1,6 @@
 # Operators & Precedence
 
-Pycp has a small operator set. There are **no** logical operators, no modulo, and no
-bitwise operators.
+Pycp has a small operator set. There is no modulo and no bitwise operators.
 
 ## Arithmetic
 
@@ -45,6 +44,35 @@ if a == b {
 - `<` `<=` `>` `>=` return an `Integer` of `1` or `0` (not a `Boolean`). This differs
   from Python, where ordering comparisons also return `bool`.
 
+## Logical AND / OR (`and` / `or`)
+
+| Operator | Meaning | Example |
+| --- | --- | --- |
+| `and` | logical AND (short-circuit) | `a and b` |
+| `or` | logical OR (short-circuit) | `a or b` |
+
+Both are **keywords**, not symbols — there is no `&&` / `||`. They short-circuit and
+return **one of the operands** (Python semantics), not a forced `Boolean`:
+
+```pycp
+io.print(1 or 2)        // 1   (left is truthy -> result is the left operand)
+io.print(0 or "x")      // x   (left is falsy  -> result is the right operand)
+io.print(3 and 4)       // 4
+io.print(None and 5)    // None
+```
+
+Precedence follows Python: `or` is looser than `and`, which is looser than `not`,
+which is looser than comparison. So `a or b and c` parses as `a or (b and c)` and
+`not a and b` parses as `(not a) and b`.
+
+```pycp
+if x > 0 and x < 10 {
+    // both conditions hold
+}
+```
+
+Truthiness follows `__boolean__` (see [magic-methods.md](magic-methods.md)).
+
 ## Logical negation (`not` / `!`)
 
 | Operator | Meaning | Example |
@@ -83,10 +111,10 @@ compared with `==` until a match is found. If neither applies, a `TypeError` is
 raised. The result is a `Boolean`.
 
 Supported right-hand operands: `List`, `FixedList`, `String` (substring semantics),
-the results of `Map.keys()` / `Map.values()`, and any user class defining
-`__contains__`. A bare `Map` is **not** iterable and does not support `in` — test
-`map.keys()` / `map.values()` instead. See [containers.md](containers.md) and
-[magic-methods.md](magic-methods.md).
+`pycp.range` (iterated), the results of `Map.keys()` / `Map.values()`, and any user
+class defining `__contains__`. A bare `Map` is **not** iterable and does not support
+`in` — test `map.keys()` / `map.values()` instead. See [containers.md](containers.md)
+and [magic-methods.md](magic-methods.md).
 
 ## Member access (`of`)
 
@@ -106,13 +134,15 @@ chain (`a of b.c`, `a of obj[0]`, `a of obj.method()`).
 
 ## Precedence (low → high)
 
-1. Logical negation (prefix, right-assoc): `not` `!`
-2. Comparison / membership (non-associative): `<` `>` `<=` `>=` `==` `!=` `in`
-3. Addition / subtraction (left-assoc): `+` `-`
-4. Multiplication / division (left-assoc): `*` `/`
-5. Power (right-assoc): `**`
-6. Unary minus (right-assoc): `-x`
-7. Member access / call / index (highest): `.` `of` `()` `[]`
+1. Logical OR (left-assoc, short-circuit): `or`
+2. Logical AND (left-assoc, short-circuit): `and`
+3. Logical negation (prefix, right-assoc): `not` `!`
+4. Comparison / membership (non-associative): `<` `>` `<=` `>=` `==` `!=` `in`
+5. Addition / subtraction (left-assoc): `+` `-`
+6. Multiplication / division (left-assoc): `*` `/`
+7. Power (right-assoc): `**`
+8. Unary minus (right-assoc): `-x`
+9. Member access / call / index (highest): `.` `of` `()` `[]`
 
 Because power binds tighter than unary minus, `-2 ** 2` evaluates as `-(2 ** 2)`.
 
@@ -121,10 +151,11 @@ Comparison binds looser than arithmetic, so `a + 1 > b * 2` parses as
 
 Because `not` is looser than comparison, `not 2 == 1` parses as `not (2 == 1)`.
 
+Because `and` binds tighter than `or`, `True or False and False` parses as
+`True or (False and False)` and evaluates to `True`.
+
 ## Not supported
 
-- Logical: `and` `or` (and `&&` `||`). Compose conditions with nested `if` or
-  methods instead.
 - Modulo: `%`.
 - Bitwise: `&` `|` `^` `~` `<<` `>>`.
 - Augmented assignment: `+=` `-=` etc. (see [variables-and-assignment.md](variables-and-assignment.md)).
