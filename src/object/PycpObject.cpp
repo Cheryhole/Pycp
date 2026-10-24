@@ -153,6 +153,14 @@ Object* Object::__power__([[maybe_unused]] Object* other){
   throw TypeError("Unsupported to power.");
 }
 
+Object* Object::__left_shift__([[maybe_unused]] Object* other){
+  throw TypeError("Unsupported to left shift.");
+}
+
+Object* Object::__right_shift__([[maybe_unused]] Object* other){
+  throw TypeError("Unsupported to right shift.");
+}
+
 Object* Object::__less_than__([[maybe_unused]] Object* other){
   throw TypeError("Unsupported to compare.");
 }

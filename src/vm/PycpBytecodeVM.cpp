@@ -666,6 +666,20 @@ Object* VM::execute(CodeObject* co,
 				push(res); Decref(res);
 				break;
 			}
+			case Op::BINARY_LSHIFT: {
+				Object* rhs = pop(); Object* lhs = pop();
+				Object* res = LShift(lhs, rhs);
+				Decref(lhs); Decref(rhs);
+				push(res); Decref(res);
+				break;
+			}
+			case Op::BINARY_RSHIFT: {
+				Object* rhs = pop(); Object* lhs = pop();
+				Object* res = RShift(lhs, rhs);
+				Decref(lhs); Decref(rhs);
+				push(res); Decref(res);
+				break;
+			}
 			case Op::UNARY_NEG: {
 				Object* v = pop();
 				Object* res = v->__negation__();

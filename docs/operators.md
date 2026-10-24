@@ -1,6 +1,7 @@
 # Operators & Precedence
 
-Pycp has a small operator set. There is no modulo and no bitwise operators.
+Pycp has a small operator set. There is no modulo and no bitwise operators other than
+the two shifts `<<` / `>>` (see [Bitwise shift](#bitwise-shift)).
 
 ## Arithmetic
 
@@ -132,13 +133,45 @@ io.print((getVal of obj)())     // obj.getVal()
 Like `.`, `of` binds tightest (postfix); the right operand may carry a full postfix
 chain (`a of b.c`, `a of obj[0]`, `a of obj.method()`).
 
+## Bitwise shift (`<<` / `>>`)
+
+| Operator | Meaning | Example |
+| --- | --- | --- |
+| `<<` | left shift | `a << b` |
+| `>>` | right shift | `a >> b` |
+
+Left-associative, and — as in C and Python — **looser than `+` / `-` but tighter than
+comparison**:
+
+```pycp
+io.print(1 + 2 << 3)      // (1 + 2) << 3  == 24
+io.print(1 << 2 + 3)      // 1 << (2 + 3)  == 32
+io.print(1 << 2 << 3)     // (1 << 2) << 3 == 32
+```
+
+The operands are dispatched through `__left_shift__` / `__right_shift__` (see
+[magic-methods.md](magic-methods.md)), so user classes can define them. Only `Integer`
+implements them among the built-in types.
+
+`Integer` shifts follow **Python** semantics, which differ from C in the edge cases:
+
+- A **negative shift count** raises `ValueError: Negative shift count is not
+  supported.` (C leaves it undefined.)
+- A shift count **>= 64** saturates to Python's arbitrary-precision result truncated to
+  64 bits: `0` for a non-negative left operand, `-1` for a negative one.
+  (`1 << 64 == 0`, `-1 << 64 == -1`, `-8 >> 64 == -1`.)
+- A **negative left operand** is shifted as two's complement: right shift is an
+  *arithmetic* shift (`-8 >> 1 == -4`, `-256 >> 4 == -16`), not a logical one.
+- No numeric promotion: `Integer << Float` raises `TypeError` (as in Python).
+
 ## Precedence (low → high)
 
 1. Logical OR (left-assoc, short-circuit): `or`
 2. Logical AND (left-assoc, short-circuit): `and`
 3. Logical negation (prefix, right-assoc): `not` `!`
 4. Comparison / membership (non-associative): `<` `>` `<=` `>=` `==` `!=` `in`
-5. Addition / subtraction (left-assoc): `+` `-`
+5. Shift (left-assoc): `<<` `>>`
+6. Addition / subtraction (left-assoc): `+` `-`
 6. Multiplication / division (left-assoc): `*` `/`
 7. Power (right-assoc): `**`
 8. Unary minus (right-assoc): `-x`
@@ -157,7 +190,7 @@ Because `and` binds tighter than `or`, `True or False and False` parses as
 ## Not supported
 
 - Modulo: `%`.
-- Bitwise: `&` `|` `^` `~` `<<` `>>`.
+- Bitwise: `&` `|` `^` `~` (only the shifts `<<` / `>>` exist).
 - Augmented assignment: `+=` `-=` etc. (see [variables-and-assignment.md](variables-and-assignment.md)).
 - Comparison chaining (`a < b < c`) and the ternary `a if c else b`.
 - `not in` — write `not (a in b)` instead.

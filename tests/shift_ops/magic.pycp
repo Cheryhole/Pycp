@@ -1,0 +1,33 @@
+// 魔术方法协议：用户类覆写 __left_shift__ / __right_shift__ 后参与运算符运算
+import io
+import pycp
+
+class Box {
+	func __initialize__(self, v) {
+		self.v = v
+	}
+	func __left_shift__(self, other) {
+		return Box(self.v * 2 + other.v)
+	}
+	func __right_shift__(self, other) {
+		return Box(self.v - other.v)
+	}
+	func __string__(self) {
+		return "Box(" + pycp.String(self.v) + ")"
+	}
+}
+
+a = Box(10)
+io.print("op_lshift", a << Box(5))          // Box(25)
+io.print("op_rshift", a >> Box(3))          // Box(7)
+io.print("chain", (a << Box(1)) << Box(1))  // Box(43)
+
+// 直接以属性调用魔术方法（经 PycpMagic thunk）
+io.print("direct_l", a.__left_shift__(Box(1)))   // Box(21)
+io.print("direct_r", a.__right_shift__(Box(1)))  // Box(9)
+
+// 未覆放的类型仍走默认实现 -> TypeError（由 err_type / err_no_magic 覆盖）
+// 内置 Integer 的位移不受用户类影响
+io.print("int_still", 1 << 4 == 16, 255 >> 4 == 15)
+
+io.print("MAGIC PASS")

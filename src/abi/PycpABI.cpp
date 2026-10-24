@@ -260,6 +260,16 @@ Object* Pow(Object* lhs, Object* rhs){
 	return lhs->__power__(rhs);
 }
 
+Object* LShift(Object* lhs, Object* rhs){
+	if (lhs == nullptr || rhs == nullptr) throw TypeError("Cannot shift null object.");
+	return lhs->__left_shift__(rhs);
+}
+
+Object* RShift(Object* lhs, Object* rhs){
+	if (lhs == nullptr || rhs == nullptr) throw TypeError("Cannot shift null object.");
+	return lhs->__right_shift__(rhs);
+}
+
 Object* Compare(Object* lhs, Object* rhs, int op){
 	if (lhs == nullptr || rhs == nullptr)
 		throw TypeError("Cannot compare null object.");

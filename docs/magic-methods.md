@@ -12,6 +12,8 @@ authoritative list is `magic_thunks()` in `src/object/PycpMagic.cpp` (30 entries
 | `__multiplication__` | `self * value` |
 | `__division__` | `self / value` |
 | `__power__` | `self ** value` |
+| `__left_shift__` | `self << value` |
+| `__right_shift__` | `self >> value` |
 | `__less_than__` | `self < value` |
 | `__less_equal__` | `self <= value` |
 | `__equal__` | `self == value` |

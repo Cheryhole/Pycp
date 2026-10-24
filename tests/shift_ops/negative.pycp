@@ -1,0 +1,18 @@
+// 负左操作数：右移为算术移位（向负无穷取整），左移为二进制补码回绕
+import io
+import pycp
+
+// 算术右移：-8 >> 1 == -4（而非 -3，即非逻辑右移的 9223372036854775804）
+io.print("arith_rshift", -8 >> 1 == -4)
+io.print("arith_rshift2", -256 >> 4 == -16)
+io.print("arith_rshift3", -1 >> 1 == -1)
+io.print("arith_rshift4", -7 >> 1 == -4)
+
+// 左移：二进制补码语义
+io.print("lshift_neg", -1 << 3 == -8)
+io.print("lshift_neg2", -256 << 4 == -4096)
+
+// 混排
+io.print("mixed_neg", (-8 >> 1) + 1 == -3, (-1 << 3) / 2 == -4)
+
+io.print("NEGATIVE PASS")

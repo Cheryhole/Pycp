@@ -223,6 +223,51 @@ Object* Integer::__power__(Object* other){
 		std::pow(static_cast<double>(this->_value), static_cast<double>(i->_value))));
 }
 
+// 位移运算（<< / >>）：仅支持 Integer 移位数，语义对齐 Python
+// （任意精度结果截到 int64），并严格规避 C++ 未定义/实现定义行为：
+//   * 负移位数                  -> ValueError；
+//   * 移位数 >= 64              -> 0（左操作数为负则 -1）；
+//   * 左移经无符号转换            （负有符号数左移是 UB）；
+//   * 右移用「逻辑右移 + 高位掩码」 （负值 >> 的结果由实现定义，故不直接使用）。
+// 不做数值提升：混型（如 Integer << Float）直接 TypeError（对齐 Python）。
+Object* Integer::__left_shift__(Object* other){
+	if (other == nullptr) throw TypeError("Unsupported to left shift.");
+	if (dynamic_cast<Integer*>(other) == nullptr){
+		throw TypeError("Unsupported to left shift.");
+	}
+	const int64_t v = this->_value;
+	const int64_t n = static_cast<Integer*>(other)->_value;
+	if (n < 0){
+		throw ValueError("Negative shift count is not supported.");
+	}
+	if (n >= 64){
+		return New<Integer>(v < 0 ? -1 : 0);
+	}
+	return New<Integer>(
+		static_cast<int64_t>(static_cast<uint64_t>(v) << static_cast<unsigned>(n)));
+}
+
+Object* Integer::__right_shift__(Object* other){
+	if (other == nullptr) throw TypeError("Unsupported to right shift.");
+	if (dynamic_cast<Integer*>(other) == nullptr){
+		throw TypeError("Unsupported to right shift.");
+	}
+	const int64_t v = this->_value;
+	const int64_t n = static_cast<Integer*>(other)->_value;
+	if (n < 0){
+		throw ValueError("Negative shift count is not supported.");
+	}
+	if (n >= 64){
+		return New<Integer>(v < 0 ? -1 : 0);
+	}
+	// 可移植算术右移：先做无符号逻辑右移，再按符号补高位。
+	std::uint64_t r = static_cast<std::uint64_t>(v) >> static_cast<unsigned>(n);
+	if (v < 0 && n > 0){
+		r |= (~std::uint64_t(0)) << (64 - static_cast<unsigned>(n));
+	}
+	return New<Integer>(static_cast<int64_t>(r));
+}
+
 // 比较运算符：支持数值族（Integer/Boolean/Float/Decimal）。返回小整数池
 // Integer 0/1（PERMANENT，由 ABI Compare 返回给 VM，栈持有引用但无需
 // 额外 Decref——池对象常驻）。

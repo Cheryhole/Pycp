@@ -392,6 +392,8 @@ static void compile_expr(Emitter& em, Expression* e, Scope& scope) {
 				case BinaryOp::EQUAL:        em.emit(Op::COMPARE_OP, static_cast<int32_t>(CompareOp::EQ)); break;
 				case BinaryOp::NOT_EQUAL:    em.emit(Op::COMPARE_OP, static_cast<int32_t>(CompareOp::NE)); break;
 				case BinaryOp::IS_IN:        em.emit(Op::CONTAINS_OP); break;
+				case BinaryOp::LSHIFT:       em.emit(Op::BINARY_LSHIFT); break;
+				case BinaryOp::RSHIFT:       em.emit(Op::BINARY_RSHIFT); break;
 				default: throw Pycp::Exception("Codegen: unknown binary op.");
 			}
 			break;

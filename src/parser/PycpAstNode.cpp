@@ -27,6 +27,8 @@ static std::string binary_op_to_string(BinaryOp op) {
 		case BinaryOp::EQUAL:         return "EQUAL";
 		case BinaryOp::NOT_EQUAL:     return "NOT_EQUAL";
 		case BinaryOp::IS_IN:         return "IS_IN";
+		case BinaryOp::LSHIFT:        return "LSHIFT";
+		case BinaryOp::RSHIFT:        return "RSHIFT";
 		case BinaryOp::LOGICAL_OR:    return "LOGICAL_OR";
 		case BinaryOp::LOGICAL_AND:   return "LOGICAL_AND";
 		default: return "UNKNOWN";

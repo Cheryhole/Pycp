@@ -125,6 +125,8 @@ const char* OpName(Op op) {
 		case Op::RETURN_NONE: return "RETURN_NONE";
 		case Op::LOAD_MODULE: return "LOAD_MODULE";
 		case Op::MATCH_ERROR: return "MATCH_ERROR";
+		case Op::BINARY_LSHIFT: return "BINARY_LSHIFT";
+		case Op::BINARY_RSHIFT: return "BINARY_RSHIFT";
 		case Op::GET_ATTR: return "GET_ATTR";
 		case Op::MAKE_CLASS: return "MAKE_CLASS";
 		case Op::LOAD_ATTR: return "LOAD_ATTR";

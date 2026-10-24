@@ -114,7 +114,12 @@ enum class Op : uint8_t {
 
 	// match 无分支命中：抛 MatchError（无操作数，文案固定，不改变栈）。
 	// 编号取 0x5B（CALL_KW = 0x5A 之后），不重排既有编号。
-	MATCH_ERROR   = 0x5B
+	MATCH_ERROR   = 0x5B,
+
+	// 位移（转调 ABI）：a b -> LShift(a,b) / RShift(a,b)。
+	// 编号接在 MATCH_ERROR 之后（0x5C / 0x5D），不重排既有编号。
+	BINARY_LSHIFT = 0x5C,
+	BINARY_RSHIFT = 0x5D
 };
 
 // 比较子操作码（COMPARE_OP 的操作数）

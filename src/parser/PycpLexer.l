@@ -215,6 +215,8 @@ of       { brk_expr_ctx = 1; return KW_OF; }
 "="    { brk_expr_ctx = 1; return OP_EQUALS; }
 "=="   { brk_expr_ctx = 1; return OP_EQ; }
 "!="   { brk_expr_ctx = 1; return OP_NE; }
+"<<"   { brk_expr_ctx = 1; return OP_LSHIFT; }
+">>"   { brk_expr_ctx = 1; return OP_RSHIFT; }
 "<"    { brk_expr_ctx = 1; return OP_LT; }
 ">"    { brk_expr_ctx = 1; return OP_GT; }
 "<="   { brk_expr_ctx = 1; return OP_LE; }

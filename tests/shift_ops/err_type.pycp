@@ -1,0 +1,5 @@
+// 错误路径：位移不做数值提升，混型 -> TypeError
+import io
+
+x = 1 << 2.0
+io.print(x)

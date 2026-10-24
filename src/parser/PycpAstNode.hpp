@@ -76,7 +76,10 @@ enum class BinaryOp : uint16_t {
 	// 逻辑或（`or`，短路）：左真取左、否则取右
 	LOGICAL_OR = 12,
 	// 逻辑与（`and`，短路）：左假取左、否则取右
-	LOGICAL_AND = 13
+	LOGICAL_AND = 13,
+	// 左移（`<<`）/ 右移（`>>`）：经 ABI 分发到 __left_shift__ / __right_shift__
+	LSHIFT = 14,
+	RSHIFT = 15
 };
 
 // ============================================================

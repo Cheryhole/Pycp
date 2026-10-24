@@ -77,6 +77,8 @@ PYCP_MAGIC1(_magic_subtraction,     "__subtraction__",     self->__subtraction__
 PYCP_MAGIC1(_magic_multiplication,  "__multiplication__",  self->__multiplication__(v0))
 PYCP_MAGIC1(_magic_division,        "__division__",        self->__division__(v0))
 PYCP_MAGIC1(_magic_power,           "__power__",           self->__power__(v0))
+PYCP_MAGIC1(_magic_left_shift,      "__left_shift__",      self->__left_shift__(v0))
+PYCP_MAGIC1(_magic_right_shift,     "__right_shift__",     self->__right_shift__(v0))
 PYCP_MAGIC1(_magic_less_than,       "__less_than__",       self->__less_than__(v0))
 PYCP_MAGIC1(_magic_less_equal,      "__less_equal__",      self->__less_equal__(v0))
 PYCP_MAGIC1(_magic_equal,           "__equal__",           self->__equal__(v0))
@@ -124,6 +126,8 @@ const std::vector<MagicThunk>& magic_thunks() {
 		{"__multiplication__",   _magic_multiplication},
 		{"__division__",         _magic_division},
 		{"__power__",            _magic_power},
+		{"__left_shift__",       _magic_left_shift},
+		{"__right_shift__",      _magic_right_shift},
 		{"__less_than__",        _magic_less_than},
 		{"__less_equal__",       _magic_less_equal},
 		{"__equal__",            _magic_equal},

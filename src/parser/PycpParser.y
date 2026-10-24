@@ -200,9 +200,12 @@ static Pycp::Ast::FunctionExpression* make_func_expr(
 %token OP_LBRACE OP_RBRACE
 %token OP_EQUALS OP_COMMA OP_COLON
 %token OP_LT OP_GT OP_LE OP_GE OP_EQ OP_NE OP_BANG
+%token OP_LSHIFT OP_RSHIFT
 %token OP_DOT OP_AT
 %token KW_MATCH KW_OR KW_AND OP_ARROW
 
+// 位移：优先级低于加减、高于比较（与 C/Python 一致），左结合。
+%left OP_LSHIFT OP_RSHIFT
 %left OP_PLUS OP_MINUS
 %left OP_MULTIPLY OP_DIVIDE
 %right OP_POWER
@@ -266,6 +269,7 @@ static Pycp::Ast::FunctionExpression* make_func_expr(
 %type <node> and_expression
 %type <node> not_expression
 %type <node> comparison_expression
+%type <node> shift_expression
 %type <node> additive_expression
 %type <node> multiplicative_expression
 %type <node> unary_expression
@@ -1199,10 +1203,31 @@ not_expression: comparison_expression
 	}
 ;
 
-// 比较表达式：用于条件判断。优先级低于算术运算，
+// 位移表达式：优先级低于加减、高于比较（与 C/Python 一致），左结合。
+//   `1 + 2 << 3` 解析为 (1 + 2) << 3；`1 << 2 + 3` 解析为 1 << (2 + 3)。
+shift_expression: additive_expression
+	| shift_expression OP_LSHIFT additive_expression {
+		$$ = new BinaryExpression(
+			BinaryOp::LSHIFT,
+			static_cast<Expression*>($1),
+			static_cast<Expression*>($3),
+			@$.first_line
+		);
+	}
+	| shift_expression OP_RSHIFT additive_expression {
+		$$ = new BinaryExpression(
+			BinaryOp::RSHIFT,
+			static_cast<Expression*>($1),
+			static_cast<Expression*>($3),
+			@$.first_line
+		);
+	}
+;
+
+// 比较表达式：用于条件判断。优先级低于位移运算，
 // 因此 `a + 1 > b * 2` 会被正确解析为 (a+1) > (b*2)。
-comparison_expression: additive_expression
-	| comparison_expression OP_LT additive_expression {
+comparison_expression: shift_expression
+	| comparison_expression OP_LT shift_expression {
 		$$ = new BinaryExpression(
 			BinaryOp::LESS_THAN,
 			static_cast<Expression*>($1),
@@ -1210,7 +1235,7 @@ comparison_expression: additive_expression
 			@$.first_line
 		);
 	}
-	| comparison_expression OP_GT additive_expression {
+	| comparison_expression OP_GT shift_expression {
 		$$ = new BinaryExpression(
 			BinaryOp::GREATER_THAN,
 			static_cast<Expression*>($1),
@@ -1218,7 +1243,7 @@ comparison_expression: additive_expression
 			@$.first_line
 		);
 	}
-	| comparison_expression OP_LE additive_expression {
+	| comparison_expression OP_LE shift_expression {
 		$$ = new BinaryExpression(
 			BinaryOp::LESS_EQUAL,
 			static_cast<Expression*>($1),
@@ -1226,7 +1251,7 @@ comparison_expression: additive_expression
 			@$.first_line
 		);
 	}
-	| comparison_expression OP_GE additive_expression {
+	| comparison_expression OP_GE shift_expression {
 		$$ = new BinaryExpression(
 			BinaryOp::GREATER_EQUAL,
 			static_cast<Expression*>($1),
@@ -1234,7 +1259,7 @@ comparison_expression: additive_expression
 			@$.first_line
 		);
 	}
-	| comparison_expression OP_EQ additive_expression {
+	| comparison_expression OP_EQ shift_expression {
 		$$ = new BinaryExpression(
 			BinaryOp::EQUAL,
 			static_cast<Expression*>($1),
@@ -1242,7 +1267,7 @@ comparison_expression: additive_expression
 			@$.first_line
 		);
 	}
-	| comparison_expression OP_NE additive_expression {
+	| comparison_expression OP_NE shift_expression {
 		$$ = new BinaryExpression(
 			BinaryOp::NOT_EQUAL,
 			static_cast<Expression*>($1),
@@ -1252,7 +1277,7 @@ comparison_expression: additive_expression
 	}
 	// 成员测试：`value in container`（左=value、右=container）。
 	// 与其它比较同级、nonassoc（`a in b in c` 不合法，同现有比较链）。
-	| comparison_expression KW_IN additive_expression {
+	| comparison_expression KW_IN shift_expression {
 		$$ = new BinaryExpression(
 			BinaryOp::IS_IN,
 			static_cast<Expression*>($1),

@@ -1,0 +1,26 @@
+// 优先级：<< / >> 低于 +/- 、高于比较（与 C/Python 一致）
+import io
+import pycp
+
+// 1 + 2 << 3 解析为 (1 + 2) << 3 == 24
+io.print("add_binds_tighter", 1 + 2 << 3 == 24)
+// 1 << 2 + 3 解析为 1 << (2 + 3) == 32
+io.print("shift_left_of_add", 1 << 2 + 3 == 32)
+// 16 - 1 >> 2 解析为 (16 - 1) >> 2 == 3
+io.print("sub_binds_tighter", 16 - 1 >> 2 == 3)
+// 1 << 8 - 1 解析为 1 << (8 - 1) == 128
+io.print("shift_takes_wide_rhs", 1 << 8 - 1 == 128)
+
+// 高于比较：4 << 1 > 4 解析为 (4 << 1) > 4 == True
+io.print("above_comparison", 4 << 1 > 4)
+// 与 in / not 混排
+io.print("with_in", (1 << 2) in pycp.range(0, 8))
+io.print("with_not", not (1 << 2 > 100))
+
+// 与乘除：乘除更紧
+// 3 * 2 << 1 解析为 (3 * 2) << 1 == 12
+io.print("mul_binds_tighter", 3 * 2 << 1 == 12)
+// 1 << 6 / 2 解析为 1 << (6 / 2) == 8
+io.print("shift_left_of_div", 1 << 6 / 2 == 8)
+
+io.print("PRECEDENCE PASS")

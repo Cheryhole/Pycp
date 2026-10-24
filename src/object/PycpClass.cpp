@@ -682,6 +682,14 @@ Object* Instance::__power__(Object* other) {
 	return dispatch_magic("__power__", other);
 }
 
+Object* Instance::__left_shift__(Object* other) {
+	return dispatch_magic("__left_shift__", other);
+}
+
+Object* Instance::__right_shift__(Object* other) {
+	return dispatch_magic("__right_shift__", other);
+}
+
 Object* Instance::__less_than__(Object* other) {
 	return dispatch_magic("__less_than__", other);
 }

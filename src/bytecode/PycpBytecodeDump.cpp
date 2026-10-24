@@ -53,6 +53,8 @@ const char* op_name(Op op) {
 		case Op::STORE_ATTR:    return "STORE_ATTR";
 		case Op::BUILD_MAP:     return "BUILD_MAP";
 		case Op::MATCH_ERROR:   return "MATCH_ERROR";
+		case Op::BINARY_LSHIFT: return "BINARY_LSHIFT";
+		case Op::BINARY_RSHIFT: return "BINARY_RSHIFT";
 		default:                return "UNKNOWN";
 	}
 }
