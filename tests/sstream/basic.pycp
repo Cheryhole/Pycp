@@ -1,0 +1,28 @@
+// sstream.StringStream 基础行为
+import io
+import pycp
+import sstream
+
+ss = sstream.StringStream()
+io.print("empty0", ss.empty(), ss.length())
+
+ss << "123"
+io.print("str", ss.str())
+io.print("len", ss.length(), ss.empty())
+io.print("print", ss)
+
+// __string__ / __raw_string__ 直调
+io.print("magic_str", ss.__string__())
+io.print("magic_raw", ss.__raw_string__())
+
+// pycp.insp 列出方法表（含魔术方法项）
+names = pycp.insp(ss)
+has_str = False
+has_lshift = False
+for n in names {
+	if n == "str" { has_str = True }
+	if n == "__left_shift__" { has_lshift = True }
+}
+io.print("insp_str", has_str, has_lshift)
+
+io.print("BASIC PASS")

@@ -150,8 +150,10 @@ io.print(1 << 2 << 3)     // (1 << 2) << 3 == 32
 ```
 
 The operands are dispatched through `__left_shift__` / `__right_shift__` (see
-[magic-methods.md](magic-methods.md)), so user classes can define them. Only `Integer`
-implements them among the built-in types.
+[magic-methods.md](magic-methods.md)), so user classes can define them. Among the
+built-in types, `Integer` implements them, and so does `sstream.StringStream` — for a
+string stream, `<<` **appends** and returns the stream itself, which is what makes
+`ss << "a" << 1` chain (see [builtins.md](builtins.md)).
 
 `Integer` shifts follow **Python** semantics, which differ from C in the edge cases:
 

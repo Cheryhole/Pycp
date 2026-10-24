@@ -12,7 +12,7 @@ Pycp 是一个 **Python-like 语言** 的编译器与解释器，使用 C++17 �
 | 运行时 | 引用计数 + 标记-清除 GC、对象模型、ABI 接口 |
 | 虚拟机 | 栈式字节码 VM：函数调用、闭包、类、继承、装饰器、控制流 |
 | 字节码 | `.cpycp` 二进制格式（小端 + LEB128），可序列化 / 反序列化 |
-| 标准库 | C++ 原生扩展（`io` / `pycp` / `classtools` / `moduletools` / `ast` / `bytecode` / `os` / `maths` / `json`） |
+| 标准库 | C++ 原生扩展（`io` / `pycp` / `classtools` / `moduletools` / `ast` / `bytecode` / `os` / `maths` / `json` / `sstream`） |
 | 模块系统 | 源码优先的动态 `import`、模块文件夹（package）、原生扩展加载 |
 | AOT | `pycp -m aot` 把字节码逐指令翻译为依赖 Pycp 运行时的 C++ 项目（真正指令翻译） |
 

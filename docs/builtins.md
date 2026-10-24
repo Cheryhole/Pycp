@@ -25,6 +25,7 @@ global `len`, `type`, `range`, etc. — use the corresponding module functions.
 | --- | --- |
 | `io` | `print`, `input`, `File`, `io.stdout`, `io.stdin`, `io.stderr` |
 | `pycp` | `insp`, `typeof`, `exec`, `range` (Python-style iterable range), and visibility decorators `private`/`public`/`readonly` |
+| `sstream` | `StringStream` — mutable string stream appended to with `<<` (C++ `std::stringstream` counterpart) |
 | `classtools` | `super`, and visibility decorators `private`/`public`/`readonly` |
 | `moduletools` | `this`, `as_program`, `as_library`, `role`, `is_program`, `is_library` |
 | `maths` | `abs`, `floor`, `ceil`, `round`, `pow`, `divmod`, `sqrt`, `exp`, `log`, `sin`, `cos`, `gcd`, `lcm`, `isqrt`, `factorial`, ... |
@@ -107,6 +108,41 @@ os.run(["echo", "hi"])              // argv, NO shell        -> same Map
   without a shell); other types raise `TypeError`.
 - `copy` / `move` / `rename` are non-recursive; `move` uses same-volume rename.
 - Command failures throw `RuntimeError`; `mtime` is epoch seconds.
+
+### `sstream`
+
+`StringStream` is the Pycp counterpart of C++ `std::stringstream`: a **mutable**
+character buffer that you append to with `<<`:
+
+```pycp
+import io
+import sstream
+
+ss = sstream.StringStream()          // or sstream.StringStream("init")
+ss << "123"                          // append (any object, via its __string__)
+ss << "a" << 1 << 2.5                // << returns the stream, so it chains
+io.print(ss)                         // 123a12.5
+ss.str()                             // "123a12.5"  (current contents)
+ss.length()                          // 8           (bytes, like String.length)
+ss.empty()                           // False
+ss.clear()                           // empties, returns the stream itself
+```
+
+- `<<` accepts **any** object: `String` / `Integer` / `Float` / `Decimal` /
+  `Boolean` use their text form, anything else falls back to its `__string__()`.
+  If that does not return a `String`, a `TypeError` is raised.
+- The constructor takes 0 or 1 argument; the argument must be a `String`
+  (otherwise `TypeError`).
+- `clear()` returns the stream itself (like `<<`), so `ss.clear().str()` works.
+- There is **no extraction** (`>>`) yet: Pycp has no reference parameters, so
+  `ss >> x` cannot write back into the caller's variable the way C++ does.
+- Internally backed by `std::string`, so appending is amortised O(1) — unlike
+  repeated concatenation of immutable `String`s, which is O(n²).
+
+In practice the AOT compiler itself (`src/stdlib/aot`) accumulates all of its
+generated C++ through `StringStream`: every `out = out + …` became `out << …`, which
+turned the emitter's O(n²) concatenation into linear appends (self-hosting AOT went
+from ~8.1 s to ~1.9 s).
 
 ## Quirks
 

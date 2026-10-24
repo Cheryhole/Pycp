@@ -13,6 +13,7 @@
 
 from pycp import Map, range
 import bytecode
+import sstream
 from util import S, join, cpp_string_literal, sanitize_identifier, sort_strings
 from util import map_has, sorted_map_keys, str_len, substr, find
 
@@ -57,29 +58,31 @@ func param_kinds_of(co) {
 // 生成 `<ptr>->set_param_info(nparams, default_count, {kinds}, {names});`
 func param_info_call(ptr, co) {
 	kinds = param_kinds_of(co)
-	out = ptr + "->set_param_info(" + S(co.nparams) + ", " + S(co.default_count) + ", {"
+	// 特殊形态：基变量是入参 ptr（非自累积），故先起流再追加。
+	out = sstream.StringStream()
+	out << ptr << "->set_param_info(" << co.nparams << ", " << co.default_count << ", {"
 	pk = 0
 	for kind in kinds {
 		if (pk > 0) {
-			out = out + ", "
+			out << ", "
 		}
-		out = out + S(kind)
+		out << kind
 		pk = pk + 1
 	}
-	out = out + "}, {"
+	out << "}, {"
 	names = co.names
 	for i in range(co.nparams) {
 		if (i > 0) {
-			out = out + ", "
+			out << ", "
 		}
 		nm = ""
 		if (i < names.length()) {
 			nm = names[i]
 		}
-		out = out + cpp_string_literal(nm)
+		out << cpp_string_literal(nm)
 	}
-	out = out + "});"
-	return out
+	out << "});"
+	return out.str()
 }
 
 // 单个代码对象指令流的最大可能栈深（保守顺序扫描，与 C++ 版一致）。
@@ -159,7 +162,7 @@ func estimate_stack_depth(co) {
 
 // 单个 CodeObject -> 一个 native 函数体。
 func emit_function(module, co, co_idx) {
-	out = ""
+	out = sstream.StringStream()
 	nlocals = co.nlocals
 	max_depth = estimate_stack_depth(co)
 	nparams = co.nparams
@@ -169,36 +172,36 @@ func emit_function(module, co, co_idx) {
 	linenos = co.linenos
 	ins_list = co.instructions
 
-	out = out + "static Pycp::Object* " + FN_PREFIX + S(co_idx) + "(Pycp::Object* self, Pycp::Object** argv, std::size_t argc) {\n"
-	out = out + "    std::shared_ptr<Pycp::BC::Environment> env = std::make_shared<Pycp::BC::Environment>();\n"
-	out = out + "    if (self != nullptr) {\n"
-	out = out + "        Pycp::BytecodeFunction* bfn = static_cast<Pycp::BytecodeFunction*>(self);\n"
-	out = out + "        env->captured = bfn->get_captured();\n"
-	out = out + "    }\n"
-	out = out + "    env->globals = g_mod_ns;\n"
+	out << "static Pycp::Object* " << FN_PREFIX << co_idx << "(Pycp::Object* self, Pycp::Object** argv, std::size_t argc) {\n"
+	out << "    std::shared_ptr<Pycp::BC::Environment> env = std::make_shared<Pycp::BC::Environment>();\n"
+	out << "    if (self != nullptr) {\n"
+	out << "        Pycp::BytecodeFunction* bfn = static_cast<Pycp::BytecodeFunction*>(self);\n"
+	out << "        env->captured = bfn->get_captured();\n"
+	out << "    }\n"
+	out << "    env->globals = g_mod_ns;\n"
 
-	out = out + "    env->local_names = {"
+	out << "    env->local_names = {"
 	names = co.names
 	i = 0
 	for nm in names {
 		if (i > 0) {
-			out = out + ", "
+			out << ", "
 		}
-		out = out + cpp_string_literal(nm)
+		out << cpp_string_literal(nm)
 		i = i + 1
 	}
-	out = out + "};\n"
-	out = out + "    env->locals.assign(" + S(nlocals) + ", nullptr);\n"
+	out << "};\n"
+	out << "    env->locals.assign(" << nlocals << ", nullptr);\n"
 
 	if (nparams > 0) {
-		out = out + "    for (std::size_t i = 0; i < argc && i < " + S(nparams) + "; ++i) {\n"
-		out = out + "        env->locals[i] = argv[i];\n"
-		out = out + "        if (argv[i]) Pycp::Incref(argv[i]);\n"
-		out = out + "    }\n"
+		out << "    for (std::size_t i = 0; i < argc && i < " << nparams << "; ++i) {\n"
+		out << "        env->locals[i] = argv[i];\n"
+		out << "        if (argv[i]) Pycp::Incref(argv[i]);\n"
+		out << "    }\n"
 	}
 
-	out = out + "    std::vector<Pycp::Object*> st;\n"
-	out = out + "    st.reserve(" + S(max_depth) + ");\n"
+	out << "    std::vector<Pycp::Object*> st;\n"
+	out << "    st.reserve(" << max_depth << ");\n"
 
 	// ---- 逐指令翻译 ----
 	total = ins_list.length()
@@ -210,236 +213,236 @@ func emit_function(module, co, co_idx) {
 		if (pc < linenos.length()) {
 			lineno = linenos[pc]
 		}
-		out = out + "L_" + S(pc) + ":;\n"
+		out << "L_" << pc << ":;\n"
 
 		match op {
 			"LOAD_CONST" => {
-				out = out + "    st.push_back(g_c[" + S(operand) + "]);\n"
-				out = out + "    Pycp::Incref(g_c[" + S(operand) + "]);\n"
+				out << "    st.push_back(g_c[" << operand << "]);\n"
+				out << "    Pycp::Incref(g_c[" << operand << "]);\n"
 		}
 			"LOAD_NONE" => {
-				out = out + "    st.push_back(Pycp::None::instance);\n"
-				out = out + "    Pycp::Incref(Pycp::None::instance);\n"
+				out << "    st.push_back(Pycp::None::instance);\n"
+				out << "    Pycp::Incref(Pycp::None::instance);\n"
 		}
 			"LOAD_TRUE" => {
-				out = out + "    st.push_back(Pycp::Boolean::True());\n"
-				out = out + "    Pycp::Incref(Pycp::Boolean::True());\n"
+				out << "    st.push_back(Pycp::Boolean::True());\n"
+				out << "    Pycp::Incref(Pycp::Boolean::True());\n"
 		}
 			"LOAD_FALSE" => {
-				out = out + "    st.push_back(Pycp::Boolean::False());\n"
-				out = out + "    Pycp::Incref(Pycp::Boolean::False());\n"
+				out << "    st.push_back(Pycp::Boolean::False());\n"
+				out << "    Pycp::Incref(Pycp::Boolean::False());\n"
 		}
 			"LOAD_VAR" => {
 				name = symbols[operand]
-				out = out + "    { Pycp::Object* v = Pycp::Environment_Lookup(env.get(), " + cpp_string_literal(name) + ");\n"
-				out = out + "      if (v == nullptr) throw Pycp::NameError(" + cpp_string_literal(src) + ", " + S(lineno) + ", \"name '" + name + "' is not defined\");\n"
-				out = out + "      st.push_back(v); Pycp::Incref(v); }\n"
+				out << "    { Pycp::Object* v = Pycp::Environment_Lookup(env.get(), " << cpp_string_literal(name) << ");\n"
+				out << "      if (v == nullptr) throw Pycp::NameError(" << cpp_string_literal(src) << ", " << lineno << ", \"name '" << name << "' is not defined\");\n"
+				out << "      st.push_back(v); Pycp::Incref(v); }\n"
 		}
 			"STORE_VAR" => {
 				name = symbols[operand]
-				out = out + "    { Pycp::Object* v = st.back(); st.pop_back();\n"
-				out = out + "      Pycp::Environment_Store(env.get(), " + cpp_string_literal(name) + ", v); }\n"
+				out << "    { Pycp::Object* v = st.back(); st.pop_back();\n"
+				out << "      Pycp::Environment_Store(env.get(), " << cpp_string_literal(name) << ", v); }\n"
 		}
 			"MARK_BINDING" => {
 				name = symbols[operand]
-				out = out + "    Pycp::MarkBinding(env->globals, " + cpp_string_literal(name) + ");\n"
+				out << "    Pycp::MarkBinding(env->globals, " << cpp_string_literal(name) << ");\n"
 		}
 			"LOAD_MODULE" => {
 				dep = imports[operand]
-				out = out + "    { std::string imp_diag;\n"
-				out = out + "      Pycp::Module* m = Pycp::ImportModule(" + cpp_string_literal(dep) + ", nullptr, &imp_diag);\n"
-				out = out + "      if (m == nullptr) throw Pycp::ImportError(" + cpp_string_literal(src) + ", " + S(lineno) + ", \"No module named '\" + std::string(" + cpp_string_literal(dep) + ") + \"'.\" + imp_diag);\n"
-				out = out + "      Pycp::Incref(m); st.push_back(m); }\n"
+				out << "    { std::string imp_diag;\n"
+				out << "      Pycp::Module* m = Pycp::ImportModule(" << cpp_string_literal(dep) << ", nullptr, &imp_diag);\n"
+				out << "      if (m == nullptr) throw Pycp::ImportError(" << cpp_string_literal(src) << ", " << lineno << ", \"No module named '\" + std::string(" << cpp_string_literal(dep) << ") + \"'.\" + imp_diag);\n"
+				out << "      Pycp::Incref(m); st.push_back(m); }\n"
 		}
 			"GET_ATTR" => {
 				attr = symbols[operand]
-				out = out + "    { Pycp::Object* obj = st.back(); st.pop_back();\n"
-				out = out + "      Pycp::Object* v;\n"
-				out = out + "      try { v = Pycp::Module::GetAttr(static_cast<Pycp::Module*>(obj), " + cpp_string_literal(attr) + "); }\n"
-				out = out + "      catch (const Pycp::Exception& e) {\n"
-				out = out + "        if (e.file.empty()) throw Pycp::Exception(" + cpp_string_literal(src) + ", " + S(lineno) + ", e.what());\n"
-				out = out + "        throw;\n"
-				out = out + "      }\n"
-				out = out + "      Pycp::Decref(obj);\n"
-				out = out + "      st.push_back(v); Pycp::Incref(v); }\n"
+				out << "    { Pycp::Object* obj = st.back(); st.pop_back();\n"
+				out << "      Pycp::Object* v;\n"
+				out << "      try { v = Pycp::Module::GetAttr(static_cast<Pycp::Module*>(obj), " << cpp_string_literal(attr) << "); }\n"
+				out << "      catch (const Pycp::Exception& e) {\n"
+				out << "        if (e.file.empty()) throw Pycp::Exception(" << cpp_string_literal(src) << ", " << lineno << ", e.what());\n"
+				out << "        throw;\n"
+				out << "      }\n"
+				out << "      Pycp::Decref(obj);\n"
+				out << "      st.push_back(v); Pycp::Incref(v); }\n"
 		}
 			"LOAD_ATTR" => {
 				attr = symbols[operand]
-				out = out + "    { Pycp::Object* obj = st.back(); st.pop_back();\n"
-				out = out + "      Pycp::Object* v;\n"
-				out = out + "      try { v = Pycp::GetAttr(obj, " + cpp_string_literal(attr) + "); }\n"
-				out = out + "      catch (const Pycp::Exception& e) {\n"
-				out = out + "        if (e.file.empty()) throw Pycp::Exception(" + cpp_string_literal(src) + ", " + S(lineno) + ", e.what());\n"
-				out = out + "        throw;\n"
-				out = out + "      }\n"
-				out = out + "      Pycp::Decref(obj);\n"
-				out = out + "      st.push_back(v); }\n"
+				out << "    { Pycp::Object* obj = st.back(); st.pop_back();\n"
+				out << "      Pycp::Object* v;\n"
+				out << "      try { v = Pycp::GetAttr(obj, " << cpp_string_literal(attr) << "); }\n"
+				out << "      catch (const Pycp::Exception& e) {\n"
+				out << "        if (e.file.empty()) throw Pycp::Exception(" << cpp_string_literal(src) << ", " << lineno << ", e.what());\n"
+				out << "        throw;\n"
+				out << "      }\n"
+				out << "      Pycp::Decref(obj);\n"
+				out << "      st.push_back(v); }\n"
 		}
 			"STORE_ATTR" => {
 				attr = symbols[operand]
-				out = out + "    { Pycp::Object* value = st.back(); st.pop_back();\n"
-				out = out + "      Pycp::Object* obj = st.back(); st.pop_back();\n"
-				out = out + "      try { Pycp::SetAttr(obj, " + cpp_string_literal(attr) + ", value); }\n"
-				out = out + "      catch (const Pycp::Exception& e) {\n"
-				out = out + "        if (e.file.empty()) throw Pycp::Exception(" + cpp_string_literal(src) + ", " + S(lineno) + ", e.what());\n"
-				out = out + "        throw;\n"
-				out = out + "      }\n"
-				out = out + "      Pycp::Decref(value);\n"
-				out = out + "      Pycp::Decref(obj); }\n"
+				out << "    { Pycp::Object* value = st.back(); st.pop_back();\n"
+				out << "      Pycp::Object* obj = st.back(); st.pop_back();\n"
+				out << "      try { Pycp::SetAttr(obj, " << cpp_string_literal(attr) << ", value); }\n"
+				out << "      catch (const Pycp::Exception& e) {\n"
+				out << "        if (e.file.empty()) throw Pycp::Exception(" << cpp_string_literal(src) << ", " << lineno << ", e.what());\n"
+				out << "        throw;\n"
+				out << "      }\n"
+				out << "      Pycp::Decref(value);\n"
+				out << "      Pycp::Decref(obj); }\n"
 		}
 			"POP_TOP" => {
-				out = out + "    Pycp::Decref(st.back()); st.pop_back();\n"
+				out << "    Pycp::Decref(st.back()); st.pop_back();\n"
 		}
 			"DUP_TOP" => {
-				out = out + "    st.push_back(st.back()); Pycp::Incref(st.back());\n"
+				out << "    st.push_back(st.back()); Pycp::Incref(st.back());\n"
 		}
 			"BINARY_ADD" => {
-				out = out + emit_binary("Add")
+				out << emit_binary("Add")
 		}
 			"BINARY_SUB" => {
-				out = out + emit_binary("Sub")
+				out << emit_binary("Sub")
 		}
 			"BINARY_MUL" => {
-				out = out + emit_binary("Mul")
+				out << emit_binary("Mul")
 		}
 			"BINARY_DIV" => {
-				out = out + emit_binary("Div")
+				out << emit_binary("Div")
 		}
 			"BINARY_POW" => {
-				out = out + emit_binary("Pow")
+				out << emit_binary("Pow")
 		}
 			"BINARY_LSHIFT" => {
-				out = out + emit_binary("LShift")
+				out << emit_binary("LShift")
 		}
 			"BINARY_RSHIFT" => {
-				out = out + emit_binary("RShift")
+				out << emit_binary("RShift")
 		}
 			"UNARY_NEG" => {
-				out = out + "    { Pycp::Object* v = st.back(); st.pop_back();\n"
-				out = out + "      Pycp::Object* res = v->__negation__();\n"
-				out = out + "      Pycp::Decref(v);\n"
-				out = out + "      st.push_back(res); }\n"
+				out << "    { Pycp::Object* v = st.back(); st.pop_back();\n"
+				out << "      Pycp::Object* res = v->__negation__();\n"
+				out << "      Pycp::Decref(v);\n"
+				out << "      st.push_back(res); }\n"
 		}
 			"UNARY_NOT" => {
-				out = out + "    { Pycp::Object* v = st.back(); st.pop_back();\n"
-				out = out + "      Pycp::Object* res = Pycp::Not(v);\n"
-				out = out + "      Pycp::Decref(v);\n"
-				out = out + "      st.push_back(res); }\n"
+				out << "    { Pycp::Object* v = st.back(); st.pop_back();\n"
+				out << "      Pycp::Object* res = Pycp::Not(v);\n"
+				out << "      Pycp::Decref(v);\n"
+				out << "      st.push_back(res); }\n"
 		}
 			"COMPARE_OP" => {
-				out = out + "    { Pycp::Object* rhs = st.back(); st.pop_back();\n"
-				out = out + "      Pycp::Object* lhs = st.back(); st.pop_back();\n"
-				out = out + "      Pycp::Object* res = Pycp::Compare(lhs, rhs, " + S(operand) + ");\n"
-				out = out + "      Pycp::Decref(lhs); Pycp::Decref(rhs);\n"
-				out = out + "      st.push_back(res); }\n"
+				out << "    { Pycp::Object* rhs = st.back(); st.pop_back();\n"
+				out << "      Pycp::Object* lhs = st.back(); st.pop_back();\n"
+				out << "      Pycp::Object* res = Pycp::Compare(lhs, rhs, " << operand << ");\n"
+				out << "      Pycp::Decref(lhs); Pycp::Decref(rhs);\n"
+				out << "      st.push_back(res); }\n"
 		}
 			"CONTAINS_OP" => {
-				out = out + "    { Pycp::Object* container = st.back(); st.pop_back();\n"
-				out = out + "      Pycp::Object* value = st.back(); st.pop_back();\n"
-				out = out + "      Pycp::Object* res = Pycp::Contains(container, value);\n"
-				out = out + "      Pycp::Decref(container); Pycp::Decref(value);\n"
-				out = out + "      st.push_back(res); }\n"
+				out << "    { Pycp::Object* container = st.back(); st.pop_back();\n"
+				out << "      Pycp::Object* value = st.back(); st.pop_back();\n"
+				out << "      Pycp::Object* res = Pycp::Contains(container, value);\n"
+				out << "      Pycp::Decref(container); Pycp::Decref(value);\n"
+				out << "      st.push_back(res); }\n"
 		}
 			"JUMP" => {
-				out = out + "    goto L_" + S(pc + operand) + ";\n"
+				out << "    goto L_" << pc + operand << ";\n"
 		}
 			"JUMP_IF_FALSE" => {
-				out = out + "    { Pycp::Object* cond = st.back(); st.pop_back();\n"
-				out = out + "      bool f = Pycp::IsFalse(cond); Pycp::Decref(cond);\n"
-				out = out + "      if (f) goto L_" + S(pc + operand) + "; }\n"
+				out << "    { Pycp::Object* cond = st.back(); st.pop_back();\n"
+				out << "      bool f = Pycp::IsFalse(cond); Pycp::Decref(cond);\n"
+				out << "      if (f) goto L_" << pc + operand << "; }\n"
 		}
 			"JUMP_IF_TRUE" => {
-				out = out + "    { Pycp::Object* cond = st.back(); st.pop_back();\n"
-				out = out + "      bool f = Pycp::IsFalse(cond); Pycp::Decref(cond);\n"
-				out = out + "      if (!f) goto L_" + S(pc + operand) + "; }\n"
+				out << "    { Pycp::Object* cond = st.back(); st.pop_back();\n"
+				out << "      bool f = Pycp::IsFalse(cond); Pycp::Decref(cond);\n"
+				out << "      if (!f) goto L_" << pc + operand << "; }\n"
 		}
 			"BREAK" => {
-				out = out + "    goto L_" + S(pc + operand) + ";\n"
+				out << "    goto L_" << pc + operand << ";\n"
 		}
 			"CONTINUE" => {
-				out = out + "    goto L_" + S(pc + operand) + ";\n"
+				out << "    goto L_" << pc + operand << ";\n"
 		}
 			"BUILD_LIST" => {
 				n = operand
 				if (n > 0) {
-					out = out + "    { Pycp::Object* elems[" + S(n) + "];\n"
+					out << "    { Pycp::Object* elems[" << n << "];\n"
 					for i in range(n) {
-						out = out + "      elems[" + S(n - 1 - i) + "] = st.back(); st.pop_back();\n"
+						out << "      elems[" << n - 1 - i << "] = st.back(); st.pop_back();\n"
 					}
-					out = out + "      Pycp::List* l = Pycp::List::New();\n"
+					out << "      Pycp::List* l = Pycp::List::New();\n"
 					for i in range(n) {
-						out = out + "      l->append(elems[" + S(i) + "]); Pycp::Decref(elems[" + S(i) + "]);\n"
+						out << "      l->append(elems[" << i << "]); Pycp::Decref(elems[" << i << "]);\n"
 					}
-					out = out + "      st.push_back(l); }\n"
+					out << "      st.push_back(l); }\n"
 				} else {
-					out = out + "    { Pycp::List* l = Pycp::List::New();\n"
-					out = out + "      st.push_back(l); }\n"
+					out << "    { Pycp::List* l = Pycp::List::New();\n"
+					out << "      st.push_back(l); }\n"
 				}
 		}
 			"BUILD_MAP" => {
 				n = operand
 				if (n > 0) {
-					out = out + "    { Pycp::Object* ks[" + S(n) + "]; Pycp::Object* vs[" + S(n) + "];\n"
+					out << "    { Pycp::Object* ks[" << n << "]; Pycp::Object* vs[" << n << "];\n"
 					for i in range(n) {
-						out = out + "      vs[" + S(n - 1 - i) + "] = st.back(); st.pop_back();\n"
-						out = out + "      ks[" + S(n - 1 - i) + "] = st.back(); st.pop_back();\n"
+						out << "      vs[" << n - 1 - i << "] = st.back(); st.pop_back();\n"
+						out << "      ks[" << n - 1 - i << "] = st.back(); st.pop_back();\n"
 					}
-					out = out + "      Pycp::Map* m = Pycp::Map::New();\n"
+					out << "      Pycp::Map* m = Pycp::Map::New();\n"
 					for i in range(n) {
-						out = out + "      m->__set_item__(ks[" + S(i) + "], vs[" + S(i) + "]);\n"
-						out = out + "      Pycp::Decref(ks[" + S(i) + "]); Pycp::Decref(vs[" + S(i) + "]);\n"
+						out << "      m->__set_item__(ks[" << i << "], vs[" << i << "]);\n"
+						out << "      Pycp::Decref(ks[" << i << "]); Pycp::Decref(vs[" << i << "]);\n"
 					}
-					out = out + "      st.push_back(m); }\n"
+					out << "      st.push_back(m); }\n"
 				} else {
-					out = out + "    { Pycp::Map* m = Pycp::Map::New();\n"
-					out = out + "      st.push_back(m); }\n"
+					out << "    { Pycp::Map* m = Pycp::Map::New();\n"
+					out << "      st.push_back(m); }\n"
 				}
 		}
 			"GET_ITEM" => {
-				out = out + "    { Pycp::Object* key = st.back(); st.pop_back();\n"
-				out = out + "      Pycp::Object* obj = st.back(); st.pop_back();\n"
-				out = out + "      Pycp::Object* res = Pycp::GetItem(obj, key);\n"
-				out = out + "      st.push_back(res); Pycp::Incref(res);\n"
-				out = out + "      Pycp::Decref(obj); Pycp::Decref(key); }\n"
+				out << "    { Pycp::Object* key = st.back(); st.pop_back();\n"
+				out << "      Pycp::Object* obj = st.back(); st.pop_back();\n"
+				out << "      Pycp::Object* res = Pycp::GetItem(obj, key);\n"
+				out << "      st.push_back(res); Pycp::Incref(res);\n"
+				out << "      Pycp::Decref(obj); Pycp::Decref(key); }\n"
 		}
 			"SET_ITEM" => {
-				out = out + "    { Pycp::Object* value = st.back(); st.pop_back();\n"
-				out = out + "      Pycp::Object* key = st.back(); st.pop_back();\n"
-				out = out + "      Pycp::Object* obj = st.back(); st.pop_back();\n"
-				out = out + "      Pycp::Object* res = Pycp::SetItem(obj, key, value);\n"
-				out = out + "      Pycp::Decref(obj); Pycp::Decref(key); Pycp::Decref(value);\n"
-				out = out + "      if (res) Pycp::Decref(res); }\n"
+				out << "    { Pycp::Object* value = st.back(); st.pop_back();\n"
+				out << "      Pycp::Object* key = st.back(); st.pop_back();\n"
+				out << "      Pycp::Object* obj = st.back(); st.pop_back();\n"
+				out << "      Pycp::Object* res = Pycp::SetItem(obj, key, value);\n"
+				out << "      Pycp::Decref(obj); Pycp::Decref(key); Pycp::Decref(value);\n"
+				out << "      if (res) Pycp::Decref(res); }\n"
 		}
 			"MAKE_FUNCTION" => {
 				mco = module.code_objects[operand]
-				out = out + "    { Pycp::BytecodeFunction* fn = new Pycp::BytecodeFunction(" + cpp_string_literal(mco.name) + ", " + FN_PREFIX + S(operand) + ", env);\n"
-				out = out + "      Pycp::GC_Track(fn);\n"
-				out = out + "      " + param_info_call("fn", mco) + "\n"
+				out << "    { Pycp::BytecodeFunction* fn = new Pycp::BytecodeFunction(" << cpp_string_literal(mco.name) << ", " << FN_PREFIX << operand << ", env);\n"
+				out << "      Pycp::GC_Track(fn);\n"
+				out << "      " << param_info_call("fn", mco) << "\n"
 				free_names = mco.free_names
 				if (free_names.length() > 0) {
-					out = out + "      { static const char* const s_keep[] = {"
+					out << "      { static const char* const s_keep[] = {"
 					fk = 0
 					for fnm in free_names {
 						if (fk > 0) {
-							out = out + ", "
+							out << ", "
 						}
-						out = out + cpp_string_literal(fnm)
+						out << cpp_string_literal(fnm)
 						fk = fk + 1
 					}
-					out = out + "};\n"
-					out = out + "        Pycp::Environment_KeepNames(env.get(), s_keep, " + S(free_names.length()) + "); }\n"
+					out << "};\n"
+					out << "        Pycp::Environment_KeepNames(env.get(), s_keep, " << free_names.length() << "); }\n"
 				}
 				nd = mco.default_count
 				if (nd > 0) {
-					out = out + "      { std::vector<Pycp::Object*> defs;\n"
-					out = out + "        const std::size_t nd = " + S(nd) + ";\n"
-					out = out + "        const std::size_t db = st.size() - nd;\n"
-					out = out + "        for (std::size_t k = 0; k < nd; ++k) defs.push_back(st[db + k]);\n"
-					out = out + "        fn->set_defaults(defs);\n"
-					out = out + "        for (std::size_t k = 0; k < nd; ++k) { Pycp::Object* d = st.back(); st.pop_back(); if (d) Pycp::Decref(d); }\n"
-					out = out + "      }\n"
+					out << "      { std::vector<Pycp::Object*> defs;\n"
+					out << "        const std::size_t nd = " << nd << ";\n"
+					out << "        const std::size_t db = st.size() - nd;\n"
+					out << "        for (std::size_t k = 0; k < nd; ++k) defs.push_back(st[db + k]);\n"
+					out << "        fn->set_defaults(defs);\n"
+					out << "        for (std::size_t k = 0; k < nd; ++k) { Pycp::Object* d = st.back(); st.pop_back(); if (d) Pycp::Decref(d); }\n"
+					out << "      }\n"
 				}
-				out = out + "      st.push_back(fn); }\n"
+				out << "      st.push_back(fn); }\n"
 		}
 			"CALL" => {
 				nargs = operand
@@ -447,20 +450,20 @@ func emit_function(module, co, co_idx) {
 				if (sz == 0) {
 					sz = 1
 				}
-				out = out + "    { Pycp::Object* args[" + S(sz) + "];\n"
-				out = out + "      for (std::size_t i = 0; i < " + S(nargs) + "; ++i) { args[" + S(nargs) + " - 1 - i] = st.back(); st.pop_back(); }\n"
-				out = out + "      Pycp::Object* callee = st.back(); st.pop_back();\n"
-				out = out + "      Pycp::Object* ret = nullptr;\n"
-				out = out + "      try {\n"
-				out = out + "      if (dynamic_cast<Pycp::Class*>(callee) != nullptr) {\n"
-				out = out + "        ret = static_cast<Pycp::Class*>(callee)->instantiate(args, " + S(nargs) + ");\n"
-				out = out + "      } else {\n"
-				out = out + "        ret = Pycp::Call(callee, args, " + S(nargs) + ");\n"
-				out = out + "      }\n"
-				out = out + "      } catch (...) { Pycp::RethrowWithPosition(" + cpp_string_literal(src) + ", " + S(lineno) + "); }\n"
-				out = out + "      for (std::size_t i = 0; i < " + S(nargs) + "; ++i) Pycp::Decref(args[i]);\n"
-				out = out + "      Pycp::Decref(callee);\n"
-				out = out + "      st.push_back(ret); }\n"
+				out << "    { Pycp::Object* args[" << sz << "];\n"
+				out << "      for (std::size_t i = 0; i < " << nargs << "; ++i) { args[" << nargs << " - 1 - i] = st.back(); st.pop_back(); }\n"
+				out << "      Pycp::Object* callee = st.back(); st.pop_back();\n"
+				out << "      Pycp::Object* ret = nullptr;\n"
+				out << "      try {\n"
+				out << "      if (dynamic_cast<Pycp::Class*>(callee) != nullptr) {\n"
+				out << "        ret = static_cast<Pycp::Class*>(callee)->instantiate(args, " << nargs << ");\n"
+				out << "      } else {\n"
+				out << "        ret = Pycp::Call(callee, args, " << nargs << ");\n"
+				out << "      }\n"
+				out << "      } catch (...) { Pycp::RethrowWithPosition(" << cpp_string_literal(src) << ", " << lineno << "); }\n"
+				out << "      for (std::size_t i = 0; i < " << nargs << "; ++i) Pycp::Decref(args[i]);\n"
+				out << "      Pycp::Decref(callee);\n"
+				out << "      st.push_back(ret); }\n"
 		}
 			"CALL_KW" => {
 				npos = ins.arg_pos
@@ -469,79 +472,79 @@ func emit_function(module, co, co_idx) {
 				if (sz == 0) {
 					sz = 1
 				}
-				out = out + "    { Pycp::Object* args[" + S(sz) + "];\n"
-				out = out + "      Pycp::Map* kwargs = Pycp::NewKwargs();\n"
+				out << "    { Pycp::Object* args[" << sz << "];\n"
+				out << "      Pycp::Map* kwargs = Pycp::NewKwargs();\n"
 				for _ in range(nkw) {
-					out = out + "      { Pycp::Object* kval = st.back(); st.pop_back();\n"
-					out = out + "        Pycp::Object* kname = st.back(); st.pop_back();\n"
-					out = out + "        Pycp::KwargsSet(kwargs, kname, kval);\n"
-					out = out + "        if (kname != nullptr) Pycp::Decref(kname);\n"
-					out = out + "        if (kval != nullptr) Pycp::Decref(kval); }\n"
+					out << "      { Pycp::Object* kval = st.back(); st.pop_back();\n"
+					out << "        Pycp::Object* kname = st.back(); st.pop_back();\n"
+					out << "        Pycp::KwargsSet(kwargs, kname, kval);\n"
+					out << "        if (kname != nullptr) Pycp::Decref(kname);\n"
+					out << "        if (kval != nullptr) Pycp::Decref(kval); }\n"
 				}
-				out = out + "      for (std::size_t i = 0; i < " + S(npos) + "; ++i) { args[" + S(npos) + " - 1 - i] = st.back(); st.pop_back(); }\n"
-				out = out + "      Pycp::Object* callee = st.back(); st.pop_back();\n"
-				out = out + "      Pycp::Object* ret = nullptr;\n"
-				out = out + "      try {\n"
+				out << "      for (std::size_t i = 0; i < " << npos << "; ++i) { args[" << npos << " - 1 - i] = st.back(); st.pop_back(); }\n"
+				out << "      Pycp::Object* callee = st.back(); st.pop_back();\n"
+				out << "      Pycp::Object* ret = nullptr;\n"
+				out << "      try {\n"
 				args_expr = "args"
 				if (npos == 0) {
 					args_expr = "nullptr"
 				}
-				out = out + "        ret = Pycp::CallKw(callee, " + args_expr + ", " + S(npos) + ", kwargs);\n"
-				out = out + "      } catch (...) { Pycp::RethrowWithPosition(" + cpp_string_literal(src) + ", " + S(lineno) + "); }\n"
-				out = out + "      Pycp::Decref(kwargs);\n"
-				out = out + "      for (std::size_t i = 0; i < " + S(npos) + "; ++i) Pycp::Decref(args[i]);\n"
-				out = out + "      Pycp::Decref(callee);\n"
-				out = out + "      st.push_back(ret); }\n"
+				out << "        ret = Pycp::CallKw(callee, " << args_expr << ", " << npos << ", kwargs);\n"
+				out << "      } catch (...) { Pycp::RethrowWithPosition(" << cpp_string_literal(src) << ", " << lineno << "); }\n"
+				out << "      Pycp::Decref(kwargs);\n"
+				out << "      for (std::size_t i = 0; i < " << npos << "; ++i) Pycp::Decref(args[i]);\n"
+				out << "      Pycp::Decref(callee);\n"
+				out << "      st.push_back(ret); }\n"
 		}
 			"MAKE_CLASS" => {
-				out = out + emit_make_class(module, operand, lineno)
+				out << emit_make_class(module, operand, lineno)
 		}
 			"GET_ITER" => {
-				out = out + "    { Pycp::Object* obj = st.back(); st.pop_back();\n"
-				out = out + "      Pycp::Object* it = obj->__iterator__();\n"
-				out = out + "      Pycp::Decref(obj);\n"
-				out = out + "      st.push_back(it); }\n"
+				out << "    { Pycp::Object* obj = st.back(); st.pop_back();\n"
+				out << "      Pycp::Object* it = obj->__iterator__();\n"
+				out << "      Pycp::Decref(obj);\n"
+				out << "      st.push_back(it); }\n"
 		}
 			"FOR_ITER" => {
-				out = out + "    { Pycp::Object* it = st.back(); st.pop_back();\n"
-				out = out + "      try {\n"
-				out = out + "        Pycp::Object* elem = it->__next__();\n"
-				out = out + "        Pycp::Decref(it);\n"
-				out = out + "        st.push_back(elem);\n"
-				out = out + "      } catch (const Pycp::StopIteration&) {\n"
-				out = out + "        Pycp::Decref(it);\n"
-				out = out + "        goto L_" + S(pc + operand) + ";\n"
-				out = out + "      }\n"
-				out = out + "    }\n"
+				out << "    { Pycp::Object* it = st.back(); st.pop_back();\n"
+				out << "      try {\n"
+				out << "        Pycp::Object* elem = it->__next__();\n"
+				out << "        Pycp::Decref(it);\n"
+				out << "        st.push_back(elem);\n"
+				out << "      } catch (const Pycp::StopIteration&) {\n"
+				out << "        Pycp::Decref(it);\n"
+				out << "        goto L_" << pc + operand << ";\n"
+				out << "      }\n"
+				out << "    }\n"
 		}
 			"RETURN" => {
-				out = out + "    { Pycp::Object* ret = st.back(); st.pop_back();\n"
-				out = out + "      pycp_cleanup_env(env, st);\n"
-				out = out + "      return ret; }\n"
+				out << "    { Pycp::Object* ret = st.back(); st.pop_back();\n"
+				out << "      pycp_cleanup_env(env, st);\n"
+				out << "      return ret; }\n"
 		}
 			"RETURN_NONE" => {
-				out = out + "    pycp_cleanup_env(env, st);\n"
-				out = out + "    return Pycp::None::instance;\n"
+				out << "    pycp_cleanup_env(env, st);\n"
+				out << "    return Pycp::None::instance;\n"
 		}
 			"MATCH_ERROR" => {
 				// match 无分支命中：与 VM 的 Op::MATCH_ERROR 语义一致（不改变栈）
-				out = out + "    throw Pycp::MatchError(\"match expression did not match any branch.\");\n"
+				out << "    throw Pycp::MatchError(\"match expression did not match any branch.\");\n"
 		}
 			"HALT" => {
-				out = out + "    pycp_cleanup_env(env, st);\n"
-				out = out + "    return Pycp::None::instance;\n"
+				out << "    pycp_cleanup_env(env, st);\n"
+				out << "    return Pycp::None::instance;\n"
 		}
 			unknown_op => {
 				// pycp 无法抛异常：把未知操作码写进产物，让生成的 C++ 编译期硬失败。
-				out = out + "#error \"AOT: unknown opcode " + unknown_op + "\"\n"
+				out << "#error \"AOT: unknown opcode " << unknown_op << "\"\n"
 		}
 		}
 	}
 
-	out = out + "    pycp_cleanup_env(env, st);\n"
-	out = out + "    return Pycp::None::instance;\n"
-	out = out + "}\n\n"
-	return out
+	out << "    pycp_cleanup_env(env, st);\n"
+	out << "    return Pycp::None::instance;\n"
+	out << "}\n\n"
+	return out.str()
 }
 
 // 二元算术指令的发射片段。
@@ -557,7 +560,7 @@ func emit_make_class(module, cidx, lineno) {
 		return "#error \"AOT: class index out of range.\"\n"
 	}
 	cdef = classes[cidx]
-	out = ""
+	out = sstream.StringStream()
 
 	// 方法默认值段：预统计总数与每方法偏移。
 	method_codes = cdef.method_code_indices
@@ -570,49 +573,49 @@ func emit_make_class(module, cidx, lineno) {
 		}
 	}
 
-	out = out + "    { Pycp::Class* cls = Pycp::Class::New(" + cpp_string_literal(cdef.name) + ");\n"
+	out << "    { Pycp::Class* cls = Pycp::Class::New(" << cpp_string_literal(cdef.name) << ");\n"
 
 	// 继承：父类引用（单标识符或 模块.类 路径）。
 	parent_ref = cdef.parent_name
 	if (parent_ref == "") {
 		parent_ref = "pycp.Object"
 	}
-	out = out + "      Pycp::Object* parent_obj = nullptr;\n"
+	out << "      Pycp::Object* parent_obj = nullptr;\n"
 	dot = find_dot(parent_ref)
 	if (dot < 0) {
-		out = out + "      parent_obj = Pycp::Environment_Lookup(env.get(), " + cpp_string_literal(parent_ref) + ");\n"
+		out << "      parent_obj = Pycp::Environment_Lookup(env.get(), " << cpp_string_literal(parent_ref) << ");\n"
 	} else {
 		mod_name = substr(parent_ref, 0, dot)
 		attr_name = substr(parent_ref, dot + 1, str_len(parent_ref))
-		out = out + "      { Pycp::Object* mobj = Pycp::Environment_Lookup(env.get(), " + cpp_string_literal(mod_name) + ");\n"
+		out << "      { Pycp::Object* mobj = Pycp::Environment_Lookup(env.get(), " << cpp_string_literal(mod_name) << ");\n"
 		// (attr_name 取 '模块.类' 路径中 '.' 之后的全部字符)
 		if (mod_name == "pycp") {
-			out = out + "        if (mobj == nullptr) mobj = Pycp::ImportModule(\"pycp\");\n"
+			out << "        if (mobj == nullptr) mobj = Pycp::ImportModule(\"pycp\");\n"
 		}
-		out = out + "        if (mobj != nullptr && dynamic_cast<Pycp::Module*>(mobj) != nullptr) {\n"
-		out = out + "          Pycp::Module* mo = static_cast<Pycp::Module*>(mobj);\n"
-		out = out + "          parent_obj = mo->__get_attribute__(" + cpp_string_literal(attr_name) + ");\n"
-		out = out + "        }\n"
-		out = out + "      }\n"
+		out << "        if (mobj != nullptr && dynamic_cast<Pycp::Module*>(mobj) != nullptr) {\n"
+		out << "          Pycp::Module* mo = static_cast<Pycp::Module*>(mobj);\n"
+		out << "          parent_obj = mo->__get_attribute__(" << cpp_string_literal(attr_name) << ");\n"
+		out << "        }\n"
+		out << "      }\n"
 	}
-	out = out + "      if (parent_obj == nullptr || dynamic_cast<Pycp::Class*>(parent_obj) == nullptr) {\n"
-	out = out + "        Pycp::Decref(cls);\n"
-	out = out + "        throw Pycp::NameError(" + cpp_string_literal(src) + ", " + S(lineno) + ", \"parent class '" + parent_ref + "' is not defined\");\n"
-	out = out + "      }\n"
-	out = out + "      Pycp::Class* parent = static_cast<Pycp::Class*>(parent_obj);\n"
-	out = out + "      cls->set_parent(parent);\n"
-	out = out + "      for (const auto& mn : parent->get_member_names())\n"
-	out = out + "        cls->add_member_name(mn, parent->member_is_private(mn), parent->member_is_readonly(mn));\n"
-	out = out + "      for (const auto& mname : parent->method_names()) {\n"
-	out = out + "        Pycp::Function* pfn = parent->find_method(mname);\n"
-	out = out + "        if (pfn != nullptr) cls->add_method(mname, pfn, parent->method_is_private(mname));\n"
-	out = out + "      }\n"
+	out << "      if (parent_obj == nullptr || dynamic_cast<Pycp::Class*>(parent_obj) == nullptr) {\n"
+	out << "        Pycp::Decref(cls);\n"
+	out << "        throw Pycp::NameError(" << cpp_string_literal(src) << ", " << lineno << ", \"parent class '" << parent_ref << "' is not defined\");\n"
+	out << "      }\n"
+	out << "      Pycp::Class* parent = static_cast<Pycp::Class*>(parent_obj);\n"
+	out << "      cls->set_parent(parent);\n"
+	out << "      for (const auto& mn : parent->get_member_names())\n"
+	out << "        cls->add_member_name(mn, parent->member_is_private(mn), parent->member_is_readonly(mn));\n"
+	out << "      for (const auto& mname : parent->method_names()) {\n"
+	out << "        Pycp::Function* pfn = parent->find_method(mname);\n"
+	out << "        if (pfn != nullptr) cls->add_method(mname, pfn, parent->method_is_private(mname));\n"
+	out << "      }\n"
 
 	// 装饰器段基址与方法默认值段基址。
 	deco_count = cdef.decorator_count
-	out = out + "      std::size_t deco_base = st.size() - " + S(deco_count) + ";\n"
+	out << "      std::size_t deco_base = st.size() - " << deco_count << ";\n"
 	if (md_total > 0) {
-		out = out + "      const std::size_t md_base = deco_base - " + S(md_total) + ";\n"
+		out << "      const std::size_t md_base = deco_base - " << md_total << ";\n"
 	}
 
 	// 成员变量（声明顺序）。
@@ -631,20 +634,20 @@ func emit_make_class(module, cidx, lineno) {
 			}
 		}
 		if (has_deco) {
-			out = out + "      { Pycp::Object* dg" + S(i) + "[] = {"
+			out << "      { Pycp::Object* dg" << i << "[] = {"
 			fk = 0
 			for gi in group {
 				if (fk > 0) {
-					out = out + ", "
+					out << ", "
 				}
-				out = out + "st[deco_base + " + S(gi) + "]"
+				out << "st[deco_base + " << gi << "]"
 				fk = fk + 1
 			}
-			out = out + "};\n"
-			out = out + "        Pycp::MemberFlags mf" + S(i) + " = Pycp::ApplyDecoratorMemberFlagsChain(dg" + S(i) + ", " + S(group.length()) + ", " + cpp_string_literal(src) + ", " + S(lineno) + ");\n"
-			out = out + "        cls->add_member_name(" + cpp_string_literal(mn) + ", mf" + S(i) + ".priv, mf" + S(i) + ".readonly); }\n"
+			out << "};\n"
+			out << "        Pycp::MemberFlags mf" << i << " = Pycp::ApplyDecoratorMemberFlagsChain(dg" << i << ", " << group.length() << ", " << cpp_string_literal(src) << ", " << lineno << ");\n"
+			out << "        cls->add_member_name(" << cpp_string_literal(mn) << ", mf" << i << ".priv, mf" << i << ".readonly); }\n"
 		} else {
-			out = out + "      cls->add_member_name(" + cpp_string_literal(mn) + ", false, false);\n"
+			out << "      cls->add_member_name(" << cpp_string_literal(mn) << ", false, false);\n"
 		}
 		i = i + 1
 	}
@@ -667,55 +670,55 @@ func emit_make_class(module, cidx, lineno) {
 			}
 		}
 		if (has_deco) {
-			out = out + "      Pycp::BytecodeFunction* mfn" + S(i) + " = new Pycp::BytecodeFunction(" + cpp_string_literal(co.name) + ", " + FN_PREFIX + S(co_idx) + ", env);\n"
-			out = out + "      Pycp::GC_Track(mfn" + S(i) + ");\n"
-			out = out + "      mfn" + S(i) + "->set_param_info(" + S(co.nparams) + ", " + S(co.default_count) + ");\n"
+			out << "      Pycp::BytecodeFunction* mfn" << i << " = new Pycp::BytecodeFunction(" << cpp_string_literal(co.name) << ", " << FN_PREFIX << co_idx << ", env);\n"
+			out << "      Pycp::GC_Track(mfn" << i << ");\n"
+			out << "      mfn" << i << "->set_param_info(" << co.nparams << ", " << co.default_count << ");\n"
 			if (co.default_count > 0) {
-				out = out + "      { std::vector<Pycp::Object*> defs;\n"
-				out = out + "        for (std::size_t k = 0; k < " + S(co.default_count) + "; ++k) defs.push_back(st[md_base + " + S(md_offsets[i]) + " + k]);\n"
-				out = out + "        mfn" + S(i) + "->set_defaults(defs);\n"
-				out = out + "      }\n"
+				out << "      { std::vector<Pycp::Object*> defs;\n"
+				out << "        for (std::size_t k = 0; k < " << co.default_count << "; ++k) defs.push_back(st[md_base + " << md_offsets[i] << " + k]);\n"
+				out << "        mfn" << i << "->set_defaults(defs);\n"
+				out << "      }\n"
 			}
-			out = out + "      { Pycp::Object* dg" + S(i) + "[] = {"
+			out << "      { Pycp::Object* dg" << i << "[] = {"
 			fk = 0
 			for gi in group {
 				if (fk > 0) {
-					out = out + ", "
+					out << ", "
 				}
-				out = out + "st[deco_base + " + S(gi) + "]"
+				out << "st[deco_base + " << gi << "]"
 				fk = fk + 1
 			}
-			out = out + "};\n"
-			out = out + "        Pycp::Object* dm" + S(i) + " = Pycp::ApplyDecoratorChain(dg" + S(i) + ", " + S(group.length()) + ", mfn" + S(i) + ", " + cpp_string_literal(src) + ", " + S(lineno) + ");\n"
-			out = out + "        Pycp::Decref(mfn" + S(i) + ");\n"
-			out = out + "        Pycp::BytecodeFunction* mfn2_" + S(i) + " = static_cast<Pycp::BytecodeFunction*>(dm" + S(i) + ");\n"
-			out = out + "        cls->add_method(" + cpp_string_literal(mname) + ", mfn2_" + S(i) + ", mfn2_" + S(i) + "->is_private());\n"
-			out = out + "        mfn2_" + S(i) + "->set_owner_class(cls);\n"
-			out = out + "        Pycp::Decref(mfn2_" + S(i) + "); }\n"
+			out << "};\n"
+			out << "        Pycp::Object* dm" << i << " = Pycp::ApplyDecoratorChain(dg" << i << ", " << group.length() << ", mfn" << i << ", " << cpp_string_literal(src) << ", " << lineno << ");\n"
+			out << "        Pycp::Decref(mfn" << i << ");\n"
+			out << "        Pycp::BytecodeFunction* mfn2_" << i << " = static_cast<Pycp::BytecodeFunction*>(dm" << i << ");\n"
+			out << "        cls->add_method(" << cpp_string_literal(mname) << ", mfn2_" << i << ", mfn2_" << i << "->is_private());\n"
+			out << "        mfn2_" << i << "->set_owner_class(cls);\n"
+			out << "        Pycp::Decref(mfn2_" << i << "); }\n"
 		} else {
-			out = out + "      Pycp::BytecodeFunction* mfn" + S(i) + " = new Pycp::BytecodeFunction(" + cpp_string_literal(co.name) + ", " + FN_PREFIX + S(co_idx) + ", env);\n"
-			out = out + "      Pycp::GC_Track(mfn" + S(i) + ");\n"
-			out = out + "      " + param_info_call("mfn" + S(i), co) + "\n"
+			out << "      Pycp::BytecodeFunction* mfn" << i << " = new Pycp::BytecodeFunction(" << cpp_string_literal(co.name) << ", " << FN_PREFIX << co_idx << ", env);\n"
+			out << "      Pycp::GC_Track(mfn" << i << ");\n"
+			out << "      " << param_info_call("mfn" + S(i), co) << "\n"
 			if (co.default_count > 0) {
-				out = out + "      { std::vector<Pycp::Object*> defs;\n"
-				out = out + "        for (std::size_t k = 0; k < " + S(co.default_count) + "; ++k) defs.push_back(st[md_base + " + S(md_offsets[i]) + " + k]);\n"
-				out = out + "        mfn" + S(i) + "->set_defaults(defs);\n"
-				out = out + "      }\n"
+				out << "      { std::vector<Pycp::Object*> defs;\n"
+				out << "        for (std::size_t k = 0; k < " << co.default_count << "; ++k) defs.push_back(st[md_base + " << md_offsets[i] << " + k]);\n"
+				out << "        mfn" << i << "->set_defaults(defs);\n"
+				out << "      }\n"
 			}
-			out = out + "      cls->add_method(" + cpp_string_literal(mname) + ", mfn" + S(i) + ", mfn" + S(i) + "->is_private());\n"
-			out = out + "      mfn" + S(i) + "->set_owner_class(cls);\n"
-			out = out + "      Pycp::Decref(mfn" + S(i) + ");\n"
+			out << "      cls->add_method(" << cpp_string_literal(mname) << ", mfn" << i << ", mfn" << i << "->is_private());\n"
+			out << "      mfn" << i << "->set_owner_class(cls);\n"
+			out << "      Pycp::Decref(mfn" << i << ");\n"
 		}
 		i = i + 1
 	}
 
 	// 弹出装饰器段与方法默认值段。
-	out = out + "      for (std::size_t d = 0; d < " + S(deco_count) + "; ++d) { Pycp::Object* deco = st.back(); st.pop_back(); if (deco) Pycp::Decref(deco); }\n"
+	out << "      for (std::size_t d = 0; d < " << deco_count << "; ++d) { Pycp::Object* deco = st.back(); st.pop_back(); if (deco) Pycp::Decref(deco); }\n"
 	if (md_total > 0) {
-		out = out + "      for (std::size_t d = 0; d < " + S(md_total) + "; ++d) { Pycp::Object* dv = st.back(); st.pop_back(); if (dv) Pycp::Decref(dv); }\n"
+		out << "      for (std::size_t d = 0; d < " << md_total << "; ++d) { Pycp::Object* dv = st.back(); st.pop_back(); if (dv) Pycp::Decref(dv); }\n"
 	}
-	out = out + "      st.push_back(cls); }\n"
-	return out
+	out << "      st.push_back(cls); }\n"
+	return out.str()
 }
 
 // 首次出现的 '.' 下标；无则 -1。
@@ -747,7 +750,7 @@ func emit_module_cpp(module, modname, is_entry, entry_name, deps, kinds, program
 	if (code_objects.length() == 0) {
 		return "#error \"AOT: empty module (no code objects).\"\n"
 	}
-	out = ""
+	out = sstream.StringStream()
 	src = module.source_path
 	hdr_name = modname
 	if (hdr_name == "") {
@@ -755,37 +758,37 @@ func emit_module_cpp(module, modname, is_entry, entry_name, deps, kinds, program
 	}
 
 	// ---- 文件头 ----
-	out = out + "// =====================================================\n"
-	out = out + "// Auto-generated by Pycp AOT compiler.\n"
-	out = out + "// Source: " + src + "\n"
-	out = out + "// Module: " + hdr_name + "\n"
-	out = out + "// Do not edit manually.\n"
-	out = out + "// =====================================================\n\n"
+	out << "// =====================================================\n"
+	out << "// Auto-generated by Pycp AOT compiler.\n"
+	out << "// Source: " << src << "\n"
+	out << "// Module: " << hdr_name << "\n"
+	out << "// Do not edit manually.\n"
+	out << "// =====================================================\n\n"
 
 	// ---- 头文件 ----
-	out = out + "#include \"abi/PycpABI.hpp\"\n"
-	out = out + "#include \"object/PycpGC.hpp\"\n"
-	out = out + "#include \"object/PycpFunction.hpp\"\n"
-	out = out + "#include \"object/PycpManager.hpp\"\n"
-	out = out + "#include \"object/PycpNone.hpp\"\n"
-	out = out + "#include \"object/PycpBoolean.hpp\"\n"
-	out = out + "#include \"object/PycpInteger.hpp\"\n"
-	out = out + "#include \"object/PycpString.hpp\"\n"
-	out = out + "#include \"object/PycpModule.hpp\"\n"
-	out = out + "#include \"object/PycpClass.hpp\"\n"
-	out = out + "#include \"object/PycpList.hpp\"\n"
-	out = out + "#include \"object/PycpMap.hpp\"\n"
-	out = out + "#include \"object/PycpFixedList.hpp\"\n"
-	out = out + "#include \"vm/PycpBytecodeVM.hpp\"\n"
-	out = out + "#include \"abi/PycpNativeExt.hpp\"\n"
-	out = out + "#include \"object/PycpException.hpp\"\n"
-	out = out + "#include \"object/PycpExtension.hpp\"\n"
-	out = out + "#include <vector>\n"
-	out = out + "#include <string>\n"
-	out = out + "#include <unordered_map>\n"
-	out = out + "#include <memory>\n"
-	out = out + "#include <iostream>\n"
-	out = out + "#include <cstddef>\n\n"
+	out << "#include \"abi/PycpABI.hpp\"\n"
+	out << "#include \"object/PycpGC.hpp\"\n"
+	out << "#include \"object/PycpFunction.hpp\"\n"
+	out << "#include \"object/PycpManager.hpp\"\n"
+	out << "#include \"object/PycpNone.hpp\"\n"
+	out << "#include \"object/PycpBoolean.hpp\"\n"
+	out << "#include \"object/PycpInteger.hpp\"\n"
+	out << "#include \"object/PycpString.hpp\"\n"
+	out << "#include \"object/PycpModule.hpp\"\n"
+	out << "#include \"object/PycpClass.hpp\"\n"
+	out << "#include \"object/PycpList.hpp\"\n"
+	out << "#include \"object/PycpMap.hpp\"\n"
+	out << "#include \"object/PycpFixedList.hpp\"\n"
+	out << "#include \"vm/PycpBytecodeVM.hpp\"\n"
+	out << "#include \"abi/PycpNativeExt.hpp\"\n"
+	out << "#include \"object/PycpException.hpp\"\n"
+	out << "#include \"object/PycpExtension.hpp\"\n"
+	out << "#include <vector>\n"
+	out << "#include <string>\n"
+	out << "#include <unordered_map>\n"
+	out << "#include <memory>\n"
+	out << "#include <iostream>\n"
+	out << "#include <cstddef>\n\n"
 
 	// ---- 全局状态 ----
 	pool = module.const_pool
@@ -793,80 +796,80 @@ func emit_module_cpp(module, modname, is_entry, entry_name, deps, kinds, program
 	if (pool_n == 0) {
 		pool_n = 1
 	}
-	out = out + "// Global constant pool (mirrors the .pycp compile-time pool; built during module init)\n"
-	out = out + "static Pycp::Object* g_c[" + S(pool_n) + "];\n\n"
-	out = out + "// Global variable table (kept for compatibility; top-level names actually go into the module namespace referenced by g_mod_ns)\n"
-	out = out + "static std::unordered_map<std::string, Pycp::Object*> g_globals;\n\n"
-	out = out + "// Pointer to this module's namespace (Module::get_namespace())\n"
-	out = out + "static std::unordered_map<std::string, Pycp::Object*>* g_mod_ns = nullptr;\n\n"
+	out << "// Global constant pool (mirrors the .pycp compile-time pool; built during module init)\n"
+	out << "static Pycp::Object* g_c[" << pool_n << "];\n\n"
+	out << "// Global variable table (kept for compatibility; top-level names actually go into the module namespace referenced by g_mod_ns)\n"
+	out << "static std::unordered_map<std::string, Pycp::Object*> g_globals;\n\n"
+	out << "// Pointer to this module's namespace (Module::get_namespace())\n"
+	out << "static std::unordered_map<std::string, Pycp::Object*>* g_mod_ns = nullptr;\n\n"
 
 	// ---- 辅助函数：环境/栈清理 ----
-	out = out + "static void pycp_cleanup_env(std::shared_ptr<Pycp::BC::Environment>& env, std::vector<Pycp::Object*>& st) {\n"
-	out = out + "    Pycp::Environment_ReleaseFrame(env.get());\n"
-	out = out + "    for (Pycp::Object* v : st) Pycp::Decref(v);\n"
-	out = out + "    st.clear();\n"
-	out = out + "}\n\n"
+	out << "static void pycp_cleanup_env(std::shared_ptr<Pycp::BC::Environment>& env, std::vector<Pycp::Object*>& st) {\n"
+	out << "    Pycp::Environment_ReleaseFrame(env.get());\n"
+	out << "    for (Pycp::Object* v : st) Pycp::Decref(v);\n"
+	out << "    st.clear();\n"
+	out << "}\n\n"
 
 	// ---- 前向声明 ----
 	nco = code_objects.length()
 	for i in range(nco) {
-		out = out + "static Pycp::Object* " + FN_PREFIX + S(i) + "(Pycp::Object* self, Pycp::Object** argv, std::size_t argc);\n"
+		out << "static Pycp::Object* " << FN_PREFIX << i << "(Pycp::Object* self, Pycp::Object** argv, std::size_t argc);\n"
 	}
-	out = out + "\n"
+	out << "\n"
 
 	// ---- 各代码对象翻译（先 1..n-1，再顶层 0）----
 	for ci in range(nco) {
 		if (ci >= 1) {
 			part = emit_function(module, code_objects[ci], ci)
-			out = out + part
+			out << part
 		}
 	}
-	out = out + emit_function(module, code_objects[0], 0)
+	out << emit_function(module, code_objects[0], 0)
 
 	// ---- 常量池预构造 ----
-	out = out + "static void pycp_init_consts() {\n"
+	out << "static void pycp_init_consts() {\n"
 	i = 0
 	for c in pool {
 		kind = c.kind
 		match kind {
 			"INTEGER" => {
-				out = out + "    g_c[" + S(i) + "] = Pycp::Integer::FromLong(" + S(c.int_value) + "LL);\n"
+				out << "    g_c[" << i << "] = Pycp::Integer::FromLong(" << c.int_value << "LL);\n"
 			}
 			"STRING" => {
-				out = out + "    g_c[" + S(i) + "] = Pycp::String::FromCString(" + cpp_string_literal(c.str_value) + ");\n"
+				out << "    g_c[" << i << "] = Pycp::String::FromCString(" << cpp_string_literal(c.str_value) << ");\n"
 			}
 			"FLOAT" => {
-				out = out + "    {\n"
-				out = out + "        double d; uint64_t bits = " + c.float_bits + "ULL;\n"
-				out = out + "        std::memcpy(&d, &bits, sizeof(d));\n"
-				out = out + "        g_c[" + S(i) + "] = Pycp::Float::FromDouble(d);\n"
-				out = out + "    }\n"
+				out << "    {\n"
+				out << "        double d; uint64_t bits = " << c.float_bits << "ULL;\n"
+				out << "        std::memcpy(&d, &bits, sizeof(d));\n"
+				out << "        g_c[" << i << "] = Pycp::Float::FromDouble(d);\n"
+				out << "    }\n"
 			}
 			"DECIMAL" => {
-				out = out + "    g_c[" + S(i) + "] = Pycp::Decimal::FromString(" + cpp_string_literal(c.str_value) + ");\n"
+				out << "    g_c[" << i << "] = Pycp::Decimal::FromString(" << cpp_string_literal(c.str_value) << ");\n"
 			}
 			"NONE" => {
-				out = out + "    g_c[" + S(i) + "] = Pycp::None::instance;\n"
-				out = out + "    Pycp::Incref(Pycp::None::instance);\n"
+				out << "    g_c[" << i << "] = Pycp::None::instance;\n"
+				out << "    Pycp::Incref(Pycp::None::instance);\n"
 			}
 			_ => {
-				out = out + "    #error \"AOT: unknown constant kind.\"\n"
+				out << "    #error \"AOT: unknown constant kind.\"\n"
 			}
 		}
-		out = out + "    Pycp::GC_AddRoot(g_c[" + S(i) + "]);\n"
+		out << "    Pycp::GC_AddRoot(g_c[" << i << "]);\n"
 		i = i + 1
 	}
-	out = out + "}\n\n"
+	out << "}\n\n"
 
 	// ---- 全局常量清理 ----
-	out = out + "static void pycp_fini_consts() {\n"
+	out << "static void pycp_fini_consts() {\n"
 	for j in range(pool.length()) {
-		out = out + "    Pycp::GC_RemoveRoot(g_c[" + S(j) + "]);\n"
-		out = out + "    Pycp::Decref(g_c[" + S(j) + "]);\n"
+		out << "    Pycp::GC_RemoveRoot(g_c[" << j << "]);\n"
+		out << "    Pycp::Decref(g_c[" << j << "]);\n"
 	}
-	out = out + "    for (auto& kv : g_globals) { if (kv.second) Pycp::Decref(kv.second); }\n"
-	out = out + "    g_globals.clear();\n"
-	out = out + "}\n\n"
+	out << "    for (auto& kv : g_globals) { if (kv.second) Pycp::Decref(kv.second); }\n"
+	out << "    g_globals.clear();\n"
+	out << "}\n\n"
 
 	// ---- 依赖模块的「链接拉入桩」 ----
 	for dep in deps {
@@ -874,121 +877,121 @@ func emit_module_cpp(module, modname, is_entry, entry_name, deps, kinds, program
 			if (is_shared_dep(kinds, default_kind, dep) == False) {
 				tag = S(reg_id) + "_" + sanitize_identifier(dep)
 				sym = module_init_symbol(dep)
-				out = out + "extern \"C\" Pycp::Module* " + sym + "();\n"
-				out = out + "namespace { struct PycpAotLink_" + tag + " {\n"
-				out = out + "  PycpAotLink_" + tag + "() {\n"
-				out = out + "    Pycp::RegisterAotModule(" + cpp_string_literal(dep) + ", &" + sym + ");\n"
-				out = out + "  }\n"
-				out = out + "}; PycpAotLink_" + tag + " _pycp_aot_link_" + tag + "; }\n"
+				out << "extern \"C\" Pycp::Module* " << sym << "();\n"
+				out << "namespace { struct PycpAotLink_" << tag << " {\n"
+				out << "  PycpAotLink_" << tag << "() {\n"
+				out << "    Pycp::RegisterAotModule(" << cpp_string_literal(dep) << ", &" << sym << ");\n"
+				out << "  }\n"
+				out << "}; PycpAotLink_" << tag << " _pycp_aot_link_" << tag << "; }\n"
 			}
 		}
 	}
 	if (deps.length() > 0) {
-		out = out + "\n"
+		out << "\n"
 	}
 
 	// ---- 模块注册器 ----
 	self_sym = module_init_symbol(modname)
-	out = out + "// Register this module's init function during static initialization so Pycp::ImportModule can reach it through the registry.\n"
-	out = out + "PYCP_MODULE_EXPORT Pycp::Module* " + self_sym + "();\n"
-	out = out + "namespace { struct PycpAotReg_" + S(reg_id) + " {\n"
-	out = out + "  PycpAotReg_" + S(reg_id) + "() {\n"
-	out = out + "    Pycp::RegisterAotModule(" + cpp_string_literal(modname) + ", &" + self_sym + ");\n"
-	out = out + "  }\n"
-	out = out + "}; PycpAotReg_" + S(reg_id) + " _pycp_aot_reg_" + S(reg_id) + "; }\n\n"
+	out << "// Register this module's init function during static initialization so Pycp::ImportModule can reach it through the registry.\n"
+	out << "PYCP_MODULE_EXPORT Pycp::Module* " << self_sym << "();\n"
+	out << "namespace { struct PycpAotReg_" << reg_id << " {\n"
+	out << "  PycpAotReg_" << reg_id << "() {\n"
+	out << "    Pycp::RegisterAotModule(" << cpp_string_literal(modname) << ", &" << self_sym << ");\n"
+	out << "  }\n"
+	out << "}; PycpAotReg_" << reg_id << " _pycp_aot_reg_" << reg_id << "; }\n\n"
 
 	// ---- 模块初始化函数 ----
-	out = out + "// Initialize and return this module's Module (lazy: the first call runs the top level).\n"
-	out = out + "PYCP_MODULE_EXPORT Pycp::Module* " + self_sym + "() {\n"
-	out = out + "    static Pycp::Module* mod = nullptr;\n"
-	out = out + "    static bool done = false;\n"
-	out = out + "    if (!done) {\n"
-	out = out + "        pycp_init_consts();\n"
-	out = out + "        mod = Pycp::Module::New(" + cpp_string_literal(modname) + ");\n"
+	out << "// Initialize and return this module's Module (lazy: the first call runs the top level).\n"
+	out << "PYCP_MODULE_EXPORT Pycp::Module* " << self_sym << "() {\n"
+	out << "    static Pycp::Module* mod = nullptr;\n"
+	out << "    static bool done = false;\n"
+	out << "    if (!done) {\n"
+	out << "        pycp_init_consts();\n"
+	out << "        mod = Pycp::Module::New(" << cpp_string_literal(modname) << ");\n"
 	if (is_package_module) {
-		out = out + "        mod->set_package(true);\n"
+		out << "        mod->set_package(true);\n"
 	}
-	out = out + "        Pycp::GC_AddRoot(mod);\n"
-	out = out + "        g_mod_ns = mod->get_namespace();\n"
-	out = out + "        Pycp::BindGlobalsModule((void*)g_mod_ns, mod);\n"
+	out << "        Pycp::GC_AddRoot(mod);\n"
+	out << "        g_mod_ns = mod->get_namespace();\n"
+	out << "        Pycp::BindGlobalsModule((void*)g_mod_ns, mod);\n"
 	if (is_entry) {
 		if (library_package_entry == False) {
-			out = out + "        mod->set_module_name(\"__main__\");\n"
-			out = out + "        (*g_mod_ns)[\"__name__\"] = Pycp::String::FromCString(\"__main__\");\n"
+			out << "        mod->set_module_name(\"__main__\");\n"
+			out << "        (*g_mod_ns)[\"__name__\"] = Pycp::String::FromCString(\"__main__\");\n"
 		} else {
-			out = out + "        (*g_mod_ns)[\"__name__\"] = Pycp::String::FromCString(" + cpp_string_literal(modname) + ");\n"
+			out << "        (*g_mod_ns)[\"__name__\"] = Pycp::String::FromCString(" << cpp_string_literal(modname) << ");\n"
 		}
 	} else {
-		out = out + "        (*g_mod_ns)[\"__name__\"] = Pycp::String::FromCString(" + cpp_string_literal(modname) + ");\n"
+		out << "        (*g_mod_ns)[\"__name__\"] = Pycp::String::FromCString(" << cpp_string_literal(modname) << ");\n"
 	}
-	out = out + "        Pycp::Module* saved_current = Pycp::current_module_;\n"
-	out = out + "        Pycp::current_module_ = mod;\n"
-	out = out + "        Pycp::Object* r = " + FN_PREFIX + "0(nullptr, nullptr, 0);\n"
-	out = out + "        if (r) Pycp::Decref(r);\n"
-	out = out + "        Pycp::current_module_ = saved_current;\n"
-	out = out + "        done = true;\n"
-	out = out + "    }\n"
-	out = out + "    return mod;\n"
-	out = out + "}\n\n"
+	out << "        Pycp::Module* saved_current = Pycp::current_module_;\n"
+	out << "        Pycp::current_module_ = mod;\n"
+	out << "        Pycp::Object* r = " << FN_PREFIX << "0(nullptr, nullptr, 0);\n"
+	out << "        if (r) Pycp::Decref(r);\n"
+	out << "        Pycp::current_module_ = saved_current;\n"
+	out << "        done = true;\n"
+	out << "    }\n"
+	out << "    return mod;\n"
+	out << "}\n\n"
 
 	// ---- 入口 main ----
 	if (is_entry) {
-		out = out + "int " + entry_name + "(int argc, char** argv) {\n"
-		out = out + "    Pycp::Initialize();\n"
-		out = out + "    int pycp_exit_code = 0;\n"
-		out = out + "    try {\n"
-		out = out + "        // Inject command-line arguments: pycp.argv == [program path, args...],\n"
-		out = out + "        // matching Python's sys.argv (argv[0] is the program path). Must be\n"
-		out = out + "        // set before module initialization so builtin modules can snapshot it.\n"
-		out = out + "        std::vector<std::string> pycp_argv(argv, argv + argc);\n"
-		out = out + "        Pycp::SetArgv(pycp_argv);\n"
-		out = out + "        Pycp::Module* entry_mod = " + self_sym + "();\n"
+		out << "int " << entry_name << "(int argc, char** argv) {\n"
+		out << "    Pycp::Initialize();\n"
+		out << "    int pycp_exit_code = 0;\n"
+		out << "    try {\n"
+		out << "        // Inject command-line arguments: pycp.argv == [program path, args...],\n"
+		out << "        // matching Python's sys.argv (argv[0] is the program path). Must be\n"
+		out << "        // set before module initialization so builtin modules can snapshot it.\n"
+		out << "        std::vector<std::string> pycp_argv(argv, argv + argc);\n"
+		out << "        Pycp::SetArgv(pycp_argv);\n"
+		out << "        Pycp::Module* entry_mod = " << self_sym << "();\n"
 		if (program_entry) {
-			out = out + "        // Program role: call the manifest's main(argv) (same argv as pycp.argv).\n"
-			out = out + "        // Look the name up in the namespace instead of using GetAttr: a package\n"
-			out = out + "        // may override __get_attribute__, in which case GetAttr cannot find main.\n"
-			out = out + "        Pycp::Object* main_fn = nullptr;\n"
-			out = out + "        {\n"
-			out = out + "            auto* ns = entry_mod->get_namespace();\n"
-			out = out + "            auto it = ns->find(\"main\");\n"
-			out = out + "            if (it != ns->end()) main_fn = it->second;  // Borrowed\n"
-			out = out + "        }\n"
-			out = out + "        if (main_fn == nullptr || !main_fn->is_type(\"Function\")) {\n"
-			out = out + "            std::cerr << \"Error: program has no func main(argv) in its manifest.\" << std::endl;\n"
-			out = out + "            return 1;\n"
-			out = out + "        }\n"
-			out = out + "        std::vector<Pycp::Object*> argv_objs;\n"
-			out = out + "        for (int i = 0; i < argc; ++i) {\n"
-			out = out + "            argv_objs.push_back(Pycp::String::FromCString(argv[i]));\n"
-			out = out + "        }\n"
-			out = out + "        Pycp::Object* argv_list = Pycp::FixedList::New(argv_objs);\n"
-			out = out + "        Pycp::Object* r = Pycp::Call(main_fn, &argv_list, 1);\n"
-			out = out + "        Pycp::Decref(argv_list);\n"
-			out = out + "        if (r != nullptr) {\n"
-			out = out + "            Pycp::Object* iv = r->__integer__();\n"
-			out = out + "            if (iv != nullptr) {\n"
-			out = out + "                pycp_exit_code = static_cast<int>(static_cast<Pycp::Integer*>(iv)->get_value());\n"
-			out = out + "                Pycp::Decref(iv);\n"
-			out = out + "            }\n"
-			out = out + "            Pycp::Decref(r);\n"
-			out = out + "        }\n"
+			out << "        // Program role: call the manifest's main(argv) (same argv as pycp.argv).\n"
+			out << "        // Look the name up in the namespace instead of using GetAttr: a package\n"
+			out << "        // may override __get_attribute__, in which case GetAttr cannot find main.\n"
+			out << "        Pycp::Object* main_fn = nullptr;\n"
+			out << "        {\n"
+			out << "            auto* ns = entry_mod->get_namespace();\n"
+			out << "            auto it = ns->find(\"main\");\n"
+			out << "            if (it != ns->end()) main_fn = it->second;  // Borrowed\n"
+			out << "        }\n"
+			out << "        if (main_fn == nullptr || !main_fn->is_type(\"Function\")) {\n"
+			out << "            std::cerr << \"Error: program has no func main(argv) in its manifest.\" << std::endl;\n"
+			out << "            return 1;\n"
+			out << "        }\n"
+			out << "        std::vector<Pycp::Object*> argv_objs;\n"
+			out << "        for (int i = 0; i < argc; ++i) {\n"
+			out << "            argv_objs.push_back(Pycp::String::FromCString(argv[i]));\n"
+			out << "        }\n"
+			out << "        Pycp::Object* argv_list = Pycp::FixedList::New(argv_objs);\n"
+			out << "        Pycp::Object* r = Pycp::Call(main_fn, &argv_list, 1);\n"
+			out << "        Pycp::Decref(argv_list);\n"
+			out << "        if (r != nullptr) {\n"
+			out << "            Pycp::Object* iv = r->__integer__();\n"
+			out << "            if (iv != nullptr) {\n"
+			out << "                pycp_exit_code = static_cast<int>(static_cast<Pycp::Integer*>(iv)->get_value());\n"
+			out << "                Pycp::Decref(iv);\n"
+			out << "            }\n"
+			out << "            Pycp::Decref(r);\n"
+			out << "        }\n"
 		}
-		out = out + "        pycp_fini_consts();\n"
-		out = out + "        Pycp::Finalize();\n"
-		out = out + "        return pycp_exit_code;\n"
-		out = out + "    } catch (const Pycp::Exception& e) {\n"
-		out = out + "        std::cerr << e.format() << std::endl;\n"
-		out = out + "        return 1;\n"
-		out = out + "    } catch (const std::exception& e) {\n"
-		out = out + "        std::cerr << \"Error: \" << e.what() << std::endl;\n"
-		out = out + "        return 1;\n"
-		out = out + "    }\n"
-		out = out + "}\n\n"
-		out = out + "int main(int argc, char** argv) {\n"
-		out = out + "    return " + entry_name + "(argc, argv);\n"
-		out = out + "}\n"
+		out << "        pycp_fini_consts();\n"
+		out << "        Pycp::Finalize();\n"
+		out << "        return pycp_exit_code;\n"
+		out << "    } catch (const Pycp::Exception& e) {\n"
+		out << "        std::cerr << e.format() << std::endl;\n"
+		out << "        return 1;\n"
+		out << "    } catch (const std::exception& e) {\n"
+		out << "        std::cerr << \"Error: \" << e.what() << std::endl;\n"
+		out << "        return 1;\n"
+		out << "    }\n"
+		out << "}\n\n"
+		out << "int main(int argc, char** argv) {\n"
+		out << "    return " << entry_name << "(argc, argv);\n"
+		out << "}\n"
 	}
-	return out
+	return out.str()
 }
 
 // dep 是否为动态形态：kinds 显式声明优先，否则取全局默认（与

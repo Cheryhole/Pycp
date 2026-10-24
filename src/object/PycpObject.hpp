@@ -68,6 +68,7 @@ enum class PycpTypeId : uint32_t{
 	FixedListIterator,
 	Range,
 	RangeIterator,
+	StringStream,
 };
 
 enum class PycpTypeFlag : uint32_t{

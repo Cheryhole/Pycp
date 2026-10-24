@@ -14,6 +14,9 @@ authoritative list is `magic_thunks()` in `src/object/PycpMagic.cpp` (30 entries
 | `__power__` | `self ** value` |
 | `__left_shift__` | `self << value` |
 | `__right_shift__` | `self >> value` |
+
+> `<<` is implemented by `Integer` (bitwise shift) and by
+> `sstream.StringStream` (append to the stream, returning the stream itself).
 | `__less_than__` | `self < value` |
 | `__less_equal__` | `self <= value` |
 | `__equal__` | `self == value` |

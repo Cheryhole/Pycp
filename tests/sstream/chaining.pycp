@@ -1,0 +1,35 @@
+// << 链式：返回流自身（Borrowed this）
+import io
+import pycp
+import sstream
+
+ss = sstream.StringStream()
+
+// 一次连写多种类型
+ss << "a" << 1 << 2.5 << True << "|"
+io.print("chain", ss.str())
+
+// 链式与单条写入结果一致
+a = sstream.StringStream()
+a << "a"
+a << 1
+a << 2.5
+a << True
+a << "|"
+io.print("same_as_stepwise", a.str() == ss.str())
+
+// 魔术方法直调同样返回自身，可继续链
+b = sstream.StringStream()
+b.__left_shift__("x").__left_shift__("y")
+io.print("magic_chain", b.str())
+
+// 链式后可再取方法
+c = sstream.StringStream()
+io.print("chain_then_method", (c << "ab" << "cd").length())
+
+// 空流上的链式
+d = sstream.StringStream()
+d << "" << "" << ""
+io.print("empty_chain", d.str() == "", d.length())
+
+io.print("CHAINING PASS")
