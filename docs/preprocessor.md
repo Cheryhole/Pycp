@@ -71,4 +71,3 @@ number and source path (quoted). The preprocessor emits `// __pycp_pp# <lineno>
   directives are merged.
 - Macros are **not** expanded inside strings or comments (`//`, `/* */`).
 - An unrecognized `#` directive is an error (`unknown preprocessor directive: #<name>`).
-- `not` exists only inside preprocessor conditions, not in the core language.
