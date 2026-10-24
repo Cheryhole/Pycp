@@ -164,6 +164,10 @@ public:
 			o->SetField("value", Maybe(br->value));
 			return o;
 		}
+		if (auto* ct = dynamic_cast<ContinueStatement*>(n)) {
+			ApiNode* o = Make("ContinueStatement", ct);
+			return o;
+		}
 		if (auto* del = dynamic_cast<DeleteStatement*>(n)) {
 			ApiNode* o = Make("DeleteStatement", del);
 			o->SetField("target", Maybe(del->target));

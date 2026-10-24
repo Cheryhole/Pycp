@@ -49,7 +49,8 @@ enum class NodeType : uint16_t {
 	FLOAT_LITERAL = 33,
 	DECIMAL_LITERAL = 34,
 	LOOP_EXPRESSION = 35,     // `loop { ... }` 无限循环表达式（值 = break 的值）
-	MATCH_EXPRESSION = 36     // `match <scrutinee> { pattern => rhs }`
+	MATCH_EXPRESSION = 36,     // `match <scrutinee> { pattern => rhs }`
+	CONTINUE_STATEMENT = 37    // `continue`：跳到当前最内层循环的下一轮
 };
 
 enum class UnaryOp : uint16_t {
@@ -662,6 +663,17 @@ struct BreakStatement : Statement {
 	~BreakStatement() override;
 
 	NodeType get_type() const override { return NodeType::BREAK_STATEMENT; }
+	std::string to_string() const override;
+};
+
+// ============================================================
+// ContinueStatement 节点（continue：跳到最内层循环的下一轮）
+// ============================================================
+struct ContinueStatement : Statement {
+	explicit ContinueStatement(int line = -1);
+	~ContinueStatement() override;
+
+	NodeType get_type() const override { return NodeType::CONTINUE_STATEMENT; }
 	std::string to_string() const override;
 };
 

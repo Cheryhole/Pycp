@@ -119,7 +119,11 @@ enum class Op : uint8_t {
 	// 位移（转调 ABI）：a b -> LShift(a,b) / RShift(a,b)。
 	// 编号接在 MATCH_ERROR 之后（0x5C / 0x5D），不重排既有编号。
 	BINARY_LSHIFT = 0x5C,
-	BINARY_RSHIFT = 0x5D
+	BINARY_RSHIFT = 0x5D,
+
+	// continue 语句：跳到当前最内层循环的下一轮（由 codegen 回填，语义同 JUMP，
+	// 不改变栈）。编号接在 BINARY_RSHIFT 之后，不重排既有编号。
+	CONTINUE       = 0x5E
 };
 
 // 比较子操作码（COMPARE_OP 的操作数）

@@ -1,0 +1,53 @@
+// continue 在 for 中：跳到 FOR_ITER，天然取下一元素
+import io
+import pycp
+
+// 跳过单个值
+t = 0
+for k in pycp.range(10) {
+	if k == 2 { continue }
+	t = t + k
+}
+io.print("skip_one", t == 43)
+
+// 跳过多个值
+u = 0
+for k in pycp.range(10) {
+	if k == 2 or k == 5 { continue }
+	u = u + k
+}
+io.print("skip_many", u == 38)
+
+// 负步长 range（10,8,6,4,2 去掉 4 = 26）
+v = 0
+for k in pycp.range(10, 0, -2) {
+	if k == 4 { continue }
+	v = v + k
+}
+io.print("neg_step", v == 26)
+
+// 空 range：continue 永不执行
+w = 0
+for k in pycp.range(0) {
+	if k == 0 { continue }
+	w = w + 1
+}
+io.print("empty", w == 0)
+
+// 字符串迭代
+x = ""
+for ch in "abcdef" {
+	if ch == "c" { continue }
+	x = x + ch
+}
+io.print("string", x == "abdef")
+
+// continue 后循环变量仍是正确的下一个值
+last = -1
+for k in pycp.range(6) {
+	if k < 3 { continue }
+	last = k
+}
+io.print("loop_var", last == 5)
+
+io.print("FOR PASS")

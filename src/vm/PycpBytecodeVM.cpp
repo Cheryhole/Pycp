@@ -788,6 +788,15 @@ Object* VM::execute(CodeObject* co,
 				pc = static_cast<std::size_t>(target) - 1; // target=0 时 size_t 回绕，++pc 后到指令 0
 				break;
 			}
+			case Op::CONTINUE: {
+				// 由 Codegen 回填为当前最内层循环的下一轮入口（loop_start /
+				// for 的 FOR_ITER 指令），语义同 JUMP，不改变栈。
+				const int64_t target = static_cast<int64_t>(pc) + static_cast<int32_t>(ins.operand);
+				if (target < 0 || static_cast<std::size_t>(target) >= pc_end)
+					throw VMError(cur_file(), cur_line(), "jump out of range.");
+				pc = static_cast<std::size_t>(target) - 1; // target=0 时 size_t 回绕，++pc 后到指令 0
+				break;
+			}
 
 			// ---- 函数与调用 ----
 			case Op::MAKE_FUNCTION: {

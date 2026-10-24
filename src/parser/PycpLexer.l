@@ -94,6 +94,7 @@ inherits { return KW_INHERITS; }
 loop     { brk_expr_ctx = 0; return KW_LOOP; }
 match    { brk_expr_ctx = 0; return KW_MATCH; }
 break    { brk_expr_ctx = 1; return KW_BREAK; }
+continue { brk_expr_ctx = 1; return KW_CONTINUE; }
 delete   { return KW_DELETE; }
 for      { return KW_FOR; }
 in       { brk_expr_ctx = 1; return KW_IN; }

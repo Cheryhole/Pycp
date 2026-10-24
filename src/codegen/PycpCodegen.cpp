@@ -18,11 +18,28 @@ namespace {
 // =============================================================
 
 // 一层已进入编译的循环的上下文：
-//   breaks     : 本层 break 占位指令索引（循环编译完回填到 loop_end）
-//   value_loop : 该层是否允许 break 带返回值（仅无限循环表达式 `loop { }` 为 true）
+//   breaks          : 本层 break 占位指令索引（循环编译完回填到 loop_end）
+//   continues       : 本层 continue 占位指令索引（回填到 continue_target）
+//   continue_target : continue 的回填目标（下一轮入口）；未设置为哨兵值
+//   value_loop      : 该层是否允许 break 带返回值（仅无限循环表达式 `loop { }` 为 true）
 struct LoopCtx {
 	std::vector<std::size_t> breaks;
+	std::vector<std::size_t> continues;
+	std::size_t continue_target;
 	bool value_loop;
+};
+
+// 函数体（独立代码对象）编译期间临时清空 loop_stack：
+// break/continue 不得穿到外层循环——否则占位指令的相对偏移属于外层代码对象，
+// 运行期几乎必然触发 VM 的 "jump out of range"（既有潜在 bug，2026-10-24 修）。
+// 修后循环内定义的函数中写 break/continue 走编译期报错（与 Python 一致）。
+struct LoopStackGuard {
+	std::vector<LoopCtx>& stack;
+	std::vector<LoopCtx> saved;
+	explicit LoopStackGuard(std::vector<LoopCtx>& s) : stack(s), saved(s) {
+		stack.clear();
+	}
+	~LoopStackGuard() { stack = saved; }
 };
 
 class Emitter {
@@ -415,6 +432,8 @@ static void compile_expr(Emitter& em, Expression* e, Scope& scope) {
 			em.current()->nlocals = static_cast<uint16_t>(fn_scope.names.size());
 			em.current()->names = fn_scope.names;
 
+			// 函数体是独立代码对象：不得继承外层循环的 break/continue 上下文。
+			LoopStackGuard loop_guard(em.loop_stack);
 			compile_program(em, fe->body, fn_scope, false);
 			// 末尾补 RETURN_NONE
 			if (em.current()->code.empty() ||
@@ -529,7 +548,8 @@ static void compile_expr(Emitter& em, Expression* e, Scope& scope) {
 			// 压 None，见 BREAK_STATEMENT），故 loop_end 处栈上恰好留 1 个值。
 			LoopExpression* le = static_cast<LoopExpression*>(e);
 			std::size_t loop_start = em.here();
-			em.loop_stack.push_back(LoopCtx{{}, /*value_loop=*/true});
+			em.loop_stack.push_back(LoopCtx{{}, {}, static_cast<std::size_t>(-1), /*value_loop=*/true});
+			em.loop_stack.back().continue_target = loop_start;
 			compile_program(em, le->body, scope, false);
 			// 回跳到循环起点（无限循环，不存在正常出口）
 			em.patch_jump(em.emit(Op::JUMP), loop_start);
@@ -537,6 +557,10 @@ static void compile_expr(Emitter& em, Expression* e, Scope& scope) {
 			std::size_t loop_end = em.here();
 			for (std::size_t b : em.loop_stack.back().breaks) {
 				em.patch_jump(b, loop_end);
+			}
+			// 回填本层所有 continue 占位到下一轮入口（loop_start）
+			for (std::size_t c : em.loop_stack.back().continues) {
+				em.patch_jump(c, em.loop_stack.back().continue_target);
 			}
 			em.loop_stack.pop_back();
 			break;
@@ -827,7 +851,8 @@ static void compile_stmt(Emitter& em, Statement* s, Scope& scope, bool top_level
 			// 循环起始标签（body 前）
 			std::size_t loop_start = em.here();
 			// 新建一层循环栈（条件循环不允许带值 break）
-			em.loop_stack.push_back(LoopCtx{{}, /*value_loop=*/false});
+			em.loop_stack.push_back(LoopCtx{{}, {}, static_cast<std::size_t>(-1), /*value_loop=*/false});
+			em.loop_stack.back().continue_target = loop_start;
 
 			// `loop if <cond> { }`（while 语义）：每轮 body 前先判断 cond，为假则退出。
 			compile_expr(em, ls->cond_expr, scope);
@@ -844,6 +869,10 @@ static void compile_stmt(Emitter& em, Statement* s, Scope& scope, bool top_level
 			// 回填本层所有 break 占位到 loop_end（天然仅退出一层）
 			for (std::size_t b : em.loop_stack.back().breaks) {
 				em.patch_jump(b, loop_end);
+			}
+			// 回填本层所有 continue 占位到下一轮入口（loop_start，即条件判断处）
+			for (std::size_t c : em.loop_stack.back().continues) {
+				em.patch_jump(c, em.loop_stack.back().continue_target);
 			}
 			em.loop_stack.pop_back();
 			break;
@@ -875,6 +904,20 @@ static void compile_stmt(Emitter& em, Statement* s, Scope& scope, bool top_level
 			ctx.breaks.push_back(bidx);
 			break;
 		}
+		case NodeType::CONTINUE_STATEMENT: {
+			// continue：跳到当前最内层循环的下一轮。
+			// 无值（continue 不是表达式），故不与 `loop { }` 的带值 break 交互，
+			// 也不改变栈；由各循环收尾时回填到本层 continue_target。
+			ContinueStatement* cs = static_cast<ContinueStatement*>(s);
+			if (em.loop_stack.empty()) {
+				throw Pycp::Exception(
+					em.make_error(cs->lineno,
+						"continue is only allowed inside a loop."));
+			}
+			std::size_t cidx = em.emit(Op::CONTINUE);
+			em.loop_stack.back().continues.push_back(cidx);
+			break;
+		}
 		case NodeType::FOREACH_STATEMENT: {
 			// for var in iterable { body }
 			ForeachStatement* fs = static_cast<ForeachStatement*>(s);
@@ -887,9 +930,12 @@ static void compile_stmt(Emitter& em, Statement* s, Scope& scope, bool top_level
 			em.emit(Op::STORE_VAR, static_cast<int32_t>(em.intern_name(it_tmp)));
 
 			// 新建一层循环栈（for 循环不允许带值 break）
-			em.loop_stack.push_back(LoopCtx{{}, /*value_loop=*/false});
+			em.loop_stack.push_back(LoopCtx{{}, {}, static_cast<std::size_t>(-1), /*value_loop=*/false});
 
 			std::size_t loop_start = em.here();
+			// continue 的回填目标：FOR_ITER 指令位置（重新 LOAD_VAR it + FOR_ITER，
+			// 天然实现「取下一元素」）。注意 loop_start 在 push_back 之后才算得。
+			em.loop_stack.back().continue_target = loop_start;
 			// 每轮: elem = it.__next__()；StopIteration 时 FOR_ITER 按操作数跳转退出
 			em.emit(Op::LOAD_VAR, static_cast<int32_t>(em.intern_name(it_tmp)));
 			std::size_t end_jump = em.emit(Op::FOR_ITER);
@@ -906,9 +952,13 @@ static void compile_stmt(Emitter& em, Statement* s, Scope& scope, bool top_level
 			for (std::size_t b : em.loop_stack.back().breaks) {
 				em.patch_jump(b, loop_end);
 			}
+			// 回填本层所有 continue 占位到下一轮入口（FOR_ITER 处）
+			for (std::size_t c : em.loop_stack.back().continues) {
+				em.patch_jump(c, em.loop_stack.back().continue_target);
+			}
 			em.loop_stack.pop_back();
 			break;
-		}
+			}
 		case NodeType::DELETE_STATEMENT: {
 			// delete 语句三种形态：
 			//   delete obj        -> obj.__delete__()
@@ -1046,6 +1096,8 @@ static void compile_class_body(Emitter& em, const std::string& name,
 		em.current()->nlocals = static_cast<uint16_t>(fn_scope.names.size());
 		em.current()->names = fn_scope.names;
 
+		// 方法体是独立代码对象：不得继承外层循环的 break/continue 上下文。
+		LoopStackGuard loop_guard(em.loop_stack);
 		compile_program(em, fe->body, fn_scope, false);
 		if (em.current()->code.empty() ||
 		    (em.current()->code.back().op != Op::RETURN &&
@@ -1095,6 +1147,9 @@ static void compile_class_body(Emitter& em, const std::string& name,
 			em.current()->names = fn_scope.names;
 
 			// 依次发射 self.<name> = <expr>。
+			// 同为独立代码对象：不得继承外层循环上下文（默认值是表达式，
+			// 本不会含 break/continue，此处保持一致以免后续引入语句时踩坑）。
+			LoopStackGuard loop_guard(em.loop_stack);
 			for (const auto& [iname, value] : inits) {
 				em.emit(Op::LOAD_VAR, static_cast<int32_t>(em.intern_name("self")));
 				compile_expr(em, value, fn_scope);

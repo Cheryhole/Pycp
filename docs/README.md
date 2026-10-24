@@ -13,7 +13,7 @@ lexer (`src/parser/PycpLexer.l`), parser (`src/parser/PycpParser.y`), and runtim
 | Identifiers & keywords | [identifiers-and-keywords.md](identifiers-and-keywords.md) |
 | Variables & assignment | [variables-and-assignment.md](variables-and-assignment.md) |
 | Operators & precedence | [operators.md](operators.md) |
-| Control flow (if/elif/else, loop, for, match, break, break value) | [control-flow.md](control-flow.md) |
+| Control flow (if/elif/else, loop, for, match, break, continue) | [control-flow.md](control-flow.md) |
 | Functions (def, anonymous, closures) | [functions.md](functions.md) |
 | Parameters (*args, **kwargs, defaults, keyword-only) | [parameters.md](parameters.md) |
 | Decorators & visibility (@private/@public/@readonly) | [decorators.md](decorators.md) |

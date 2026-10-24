@@ -191,7 +191,7 @@ static Pycp::Ast::FunctionExpression* make_func_expr(
 %token NEWLINE
 %token <text> LT_INTEGER LT_FLOAT LT_DECIMAL LT_STRING IDENTIFIER
 %token KW_FUNC KW_RETURN KW_IF KW_ELIF KW_ELSE KW_NONE KW_IMPORT KW_AS KW_CLASS KW_TRUE KW_FALSE
-%token KW_FROM KW_INHERITS KW_LOOP KW_BREAK KW_DELETE
+%token KW_FROM KW_INHERITS KW_LOOP KW_BREAK KW_CONTINUE KW_DELETE
 %token KW_FOR KW_IN
 %token KW_NOT KW_OF
 %token OP_PLUS OP_MINUS OP_MULTIPLY OP_DIVIDE OP_POWER
@@ -252,6 +252,7 @@ static Pycp::Ast::FunctionExpression* make_func_expr(
 %type <node> loop_statement
 %type <node> loop_expression
 %type <node> break_statement
+%type <node> continue_statement
 %type <node> delete_statement
 %type <node> for_statement
 
@@ -374,6 +375,9 @@ statement: assignment_statement {
 			$$ = $1;
 		}
 		| break_statement {
+			$$ = $1;
+		}
+		| continue_statement {
 			$$ = $1;
 		}
 		| for_statement {
@@ -1093,6 +1097,14 @@ break_statement: KW_BREAK {
 		| KW_BREAK expression {
 			$$ = new BreakStatement(static_cast<Expression*>($2), @$.first_line);
 		}
+;
+
+// continue 语句：跳到当前最内层循环的下一轮。
+// 无值（continue 不是表达式），故不与 `loop { }` 的带值 break 交互；
+// 仅影响最内层循环（由 codegen 的循环栈 push/pop 天然保证）。
+continue_statement: KW_CONTINUE {
+		$$ = new ContinueStatement(@$.first_line);
+	}
 ;
 
 // foreach 语句：for 变量 in 表达式 { 语句体 }

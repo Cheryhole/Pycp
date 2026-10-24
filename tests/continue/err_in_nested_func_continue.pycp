@@ -1,0 +1,10 @@
+// 错误路径：循环内定义的函数中 continue -> 编译期报错
+// （回归：函数体编译曾未保存 loop_stack，会向错误代码对象发射跳转）
+import io
+
+loop {
+	func f() {
+		continue
+	}
+	break 1
+}

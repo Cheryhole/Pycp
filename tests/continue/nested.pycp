@@ -1,0 +1,65 @@
+// 嵌套循环：continue 只影响最内层（由循环栈 push/pop 天然保证）
+import io
+import pycp
+
+// 外层完整迭代，内层跳过指定轮次
+outer = 0
+inner_total = 0
+for a in pycp.range(3) {
+	for b in pycp.range(5) {
+		if b == 1 { continue }
+		inner_total = inner_total + 1
+	}
+	outer = outer + 1
+}
+io.print("two_for", outer == 3, inner_total == 12)
+
+// 外层 while + 内层 for
+outer_while = 0
+inner_for = 0
+i = 0
+loop if i < 3 {
+	i = i + 1
+	for k in pycp.range(4) {
+		if k == 0 { continue }
+		inner_for = inner_for + k
+	}
+	outer_while = outer_while + 1
+}
+io.print("while_for", outer_while == 3, inner_for == 18)
+
+// 内层 continue 不得跳过外层累加（外层 4 + 内层 4*2*10 = 84）
+acc = 0
+for a in pycp.range(4) {
+	acc = acc + 1
+	for b in pycp.range(3) {
+		if b == 0 { continue }
+		acc = acc + 10
+	}
+}
+io.print("no_skip_outer", acc == 84)
+
+// 三层嵌套：最内层 continue
+deep = 0
+for a in pycp.range(2) {
+	for b in pycp.range(2) {
+		for c in pycp.range(3) {
+			if c == 0 { continue }
+			deep = deep + 1
+		}
+	}
+}
+io.print("three_levels", deep == 8)
+
+// continue 与 break 混用（break 退出一层，continue 跳过一轮）
+mix = 0
+for a in pycp.range(3) {
+	for b in pycp.range(5) {
+		if b == 1 { continue }
+		if b == 4 { break }
+		mix = mix + 1
+	}
+}
+io.print("continue_break", mix == 9)
+
+io.print("NESTED PASS")

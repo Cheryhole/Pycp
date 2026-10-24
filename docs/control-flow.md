@@ -232,7 +232,35 @@ loop {
 `break <value>` additionally returns a value — but only from `loop { }` (see
 [loop as an expression](#loop-as-an-expression-break-value)).
 
-`continue` is **not** supported; restructure with `if`.
+## continue
+
+`continue` skips to the next iteration of the **innermost** loop:
+
+```pycp
+for i in pycp.range(10) {
+    if i == 3 {
+        continue          // 3 is not summed
+    }
+    total = total + i
+}
+```
+
+It works in all three loop forms, and the landing point is what you would expect:
+
+| Loop form | `continue` jumps to |
+| --- | --- |
+| `loop if <cond> { }` | the condition check (`loop_start`) |
+| `loop { }` | `loop_start` |
+| `for <var> in <iterable> { }` | the `FOR_ITER` instruction, i.e. the next `__next__()` call |
+
+- `continue` takes **no value** (it is not an expression), so it never interacts
+  with the value of `loop { }`; only `break <value>` supplies it.
+- It does not touch the operand stack, so `loop { }` still leaves exactly one value
+  at its end.
+- Like `break`, it affects only the innermost loop — nested loops each get their own.
+- `continue` inside a function defined within a loop is a **compile-time error**
+  (`continue is only allowed inside a loop.`), because a function body is a separate
+  code object and must not jump into the enclosing loop.
 
 ## Quirks
 

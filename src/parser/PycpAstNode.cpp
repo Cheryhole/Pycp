@@ -712,6 +712,19 @@ std::string BreakStatement::to_string() const {
 }
 
 // ============================================================
+// ContinueStatement 实现
+// ============================================================
+ContinueStatement::ContinueStatement(int line) {
+	lineno = line;
+}
+
+ContinueStatement::~ContinueStatement() = default;
+
+std::string ContinueStatement::to_string() const {
+	return "<Continue>";
+}
+
+// ============================================================
 // MatchExpression 实现
 // ============================================================
 MatchExpression::MatchExpression(Expression* s, std::vector<MatchBranch*>* b,

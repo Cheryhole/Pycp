@@ -1,0 +1,4 @@
+// 错误路径：循环外 continue -> 编译期报错
+import io
+
+continue

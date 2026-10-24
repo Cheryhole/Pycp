@@ -75,7 +75,8 @@ func static_closure(start, modules, deps) {
 	}
 	sp = 0
 	// 每个节点在被首次访问时才会把依赖压栈一次，故压栈总数 <= N*(N+1)，
-	// 用该上界驱动 for 循环，并在 sp 越界时 break（pycp 无 while/continue）。
+	// 用该上界驱动 for 循环，并在 sp 越界时 break（loop if 提供 while 语义，
+	// continue 可跳过本轮；见 docs/control-flow.md）。
 	guard = (modules.length() + 1) * (modules.length() + 1) + 8
 	for _gi in range(guard) {
 		if (sp >= stack.length()) {

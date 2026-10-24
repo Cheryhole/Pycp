@@ -356,6 +356,9 @@ func emit_function(module, co, co_idx) {
 			"BREAK" => {
 				out = out + "    goto L_" + S(pc + operand) + ";\n"
 		}
+			"CONTINUE" => {
+				out = out + "    goto L_" + S(pc + operand) + ";\n"
+		}
 			"BUILD_LIST" => {
 				n = operand
 				if (n > 0) {
