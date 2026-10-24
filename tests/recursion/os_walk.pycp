@@ -1,0 +1,26 @@
+// 递归目录树遍历（用户报告的最小复现）
+// run.sh 会先准备如下目录树并把 cwd 切到它的根：
+//   f1.txt  f2.txt  d1/{f3.txt, x/{f4.txt}, y/{f5.txt}}  d2/{f6.txt}
+// 共 10 个条目。断言：遍历次数 == 去重后的路径数 == 10。
+import os
+import io
+import pycp
+
+count = [0]
+seen = pycp.Map()
+
+func walk(path){
+	for f in os.listdir(path){
+		fpath = os.join(path, f)
+		count[0] = count[0] + 1
+		seen[fpath] = True
+		if os.is_dir(fpath){
+			walk(fpath)
+		}
+	}
+}
+
+walk(os.cwd())
+io.print("count", count[0])
+io.print("unique", seen.keys().length())
+io.print("OS_WALK PASS")

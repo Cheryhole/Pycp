@@ -1,0 +1,38 @@
+// loop if（while 语义）中的递归：循环计数与累加器必须逐帧独立
+import io
+import pycp
+
+func nest(n) {
+	if n <= 0 {
+		return 0
+	}
+	i = 0
+	sum = 0
+	loop if i < 2 {
+		i = i + 1
+		sum = sum + nest(n - 1)
+	}
+	return sum + n
+}
+
+// nest(0)=0, nest(1)=0+0+1=1, nest(2)=(1+1)+2=4, nest(3)=(4+4)+3=11, nest(4)=(11+11)+4=26
+io.print("n0", nest(0))
+io.print("n1", nest(1))
+io.print("n2", nest(2))
+io.print("n3", nest(3))
+io.print("n4", nest(4))
+
+// 无限循环表达式 loop { } 中递归后仍靠带值 break 返回
+func countdown(n) {
+	v = loop {
+		if n <= 0 {
+			break "done"
+		}
+		inner = countdown(n - 1)
+		break inner
+	}
+	return v
+}
+io.print("loop_expr", countdown(5))
+
+io.print("WHILE PASS")

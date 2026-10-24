@@ -1,0 +1,44 @@
+// 两个函数在各自循环体内使用同名变量并交叉调用，互不影响
+// （旧实现下 acc / it_tmp 都是模块全局，交叉调用会互相污染）
+import io
+import pycp
+
+func f(n) {
+	acc = ""
+	for i in pycp.range(3) {
+		acc = acc + pycp.String(n)
+		if i == 1 {
+			h(n + 10)
+		}
+	}
+	return acc
+}
+
+func h(n) {
+	acc = ""
+	for i in pycp.range(3) {
+		acc = acc + pycp.String(n)
+	}
+	return acc
+}
+
+// f(1) 的累加器不能被 h 的 acc 污染 → "111"
+io.print("f", f(1))
+// h(2) → "222"
+io.print("h", h(2))
+
+// 递归 + 交叉调用：每层累加器独立
+func g(n) {
+	if n <= 0 {
+		return ""
+	}
+	s = ""
+	for i in pycp.range(2) {
+		s = s + pycp.String(n)
+		h(0)
+	}
+	return s + "|" + g(n - 1)
+}
+io.print("g", g(2))
+
+io.print("ISOLATION PASS")

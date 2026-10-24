@@ -429,12 +429,16 @@ static void compile_expr(Emitter& em, Expression* e, Scope& scope) {
 			collect_assignment_targets(fe->body, targets);
 			for (const auto& t : targets) fn_scope.add(t);
 
-			em.current()->nlocals = static_cast<uint16_t>(fn_scope.names.size());
-			em.current()->names = fn_scope.names;
-
 			// 函数体是独立代码对象：不得继承外层循环的 break/continue 上下文。
 			LoopStackGuard loop_guard(em.loop_stack);
 			compile_program(em, fe->body, fn_scope, false);
+			// 局部名清单必须在编译【之后】回填：编译期间还会追加 for 循环变量、
+			// match 的 scrutinee/绑定临时量，以及循环/分支体内的赋值目标
+			// （collect_assignment_targets 只覆盖函数体顶层与 if 分支）。
+			// 漏掉它们的后果：这些名字运行期被 Environment_Store 落到模块 globals，
+			// 递归重入时子调用覆盖父调用（迭代器/循环变量被踩），递归失效。
+			em.current()->names = fn_scope.names;
+			em.current()->nlocals = static_cast<uint16_t>(fn_scope.names.size());
 			// 末尾补 RETURN_NONE
 			if (em.current()->code.empty() ||
 			    (em.current()->code.back().op != Op::RETURN &&
@@ -611,6 +615,8 @@ static void compile_match(Emitter& em, MatchExpression* m, Scope& scope,
 
 	// scrutinee 只求值一次
 	std::string tmp = em.new_temp("match");
+	// 临时量必须是本帧局部，否则会落到模块 globals，递归重入时互相覆盖。
+	scope.add(tmp);
 	compile_expr(em, m->scrutinee, scope);
 	em.emit(Op::STORE_VAR, static_cast<int32_t>(em.intern_name(tmp)));
 
@@ -711,6 +717,9 @@ static void compile_stmt(Emitter& em, Statement* s, Scope& scope, bool top_level
 					em.emit(Op::CALL, 1);
 				}
 				em.emit(Op::STORE_VAR, static_cast<int32_t>(em.intern_name(*id->name)));
+				// 函数体内任何位置的赋值目标都属于本帧局部（Python 语义）。
+				// 顶层 has_locals == false，赋值仍是模块全局，语义不变。
+				if (scope.has_locals) scope.add(*id->name);
 				// 顶层函数定义 @deco func f(){}：装饰器内嵌于 FunctionExpression，
 				// 值已由 FUNCTION_EXPRESSION 分支应用装饰器，此处同样登记绑定属性。
 				bool decorated = (as_deco_n > 0);
@@ -922,6 +931,9 @@ static void compile_stmt(Emitter& em, Statement* s, Scope& scope, bool top_level
 			// for var in iterable { body }
 			ForeachStatement* fs = static_cast<ForeachStatement*>(s);
 			std::string it_tmp = em.new_temp("iter"); // 迭代器临时变量（唯一名）
+			// 迭代器必须是本帧局部：否则递归时子调用会覆盖父循环的迭代器，
+			// 父循环随后取到已部分消费的迭代器 → 提前结束/条目丢失。
+			scope.add(it_tmp);
 			scope.add(*fs->var_name);
 
 			// setup: it = iterable.__iterator__()（返回全新迭代器；不可迭代抛 TypeError）
@@ -1093,12 +1105,14 @@ static void compile_class_body(Emitter& em, const std::string& name,
 		collect_assignment_targets(fe->body, targets);
 		for (const auto& t : targets) fn_scope.add(t);
 
-		em.current()->nlocals = static_cast<uint16_t>(fn_scope.names.size());
-		em.current()->names = fn_scope.names;
-
 		// 方法体是独立代码对象：不得继承外层循环的 break/continue 上下文。
 		LoopStackGuard loop_guard(em.loop_stack);
 		compile_program(em, fe->body, fn_scope, false);
+		// 局部名清单必须在编译【之后】回填（原因同 FUNCTION_EXPRESSION）：
+		// 编译期间追加的 for 变量、match 临时量、循环/分支体内赋值目标都要计入，
+		// 否则它们运行期落到模块 globals，递归重入时互相覆盖。
+		em.current()->names = fn_scope.names;
+		em.current()->nlocals = static_cast<uint16_t>(fn_scope.names.size());
 		if (em.current()->code.empty() ||
 		    (em.current()->code.back().op != Op::RETURN &&
 		     em.current()->code.back().op != Op::RETURN_NONE)) {
@@ -1143,8 +1157,6 @@ static void compile_class_body(Emitter& em, const std::string& name,
 			em.current()->nparams = 1;
 			em.current()->default_count = 0;
 			em.current()->param_kinds = {static_cast<uint8_t>(ParamKindCode::Required)};
-			em.current()->nlocals = 1;
-			em.current()->names = fn_scope.names;
 
 			// 依次发射 self.<name> = <expr>。
 			// 同为独立代码对象：不得继承外层循环上下文（默认值是表达式，
@@ -1156,6 +1168,11 @@ static void compile_class_body(Emitter& em, const std::string& name,
 				em.emit(Op::STORE_ATTR, static_cast<int32_t>(em.intern_name(iname)));
 			}
 			em.emit(Op::RETURN_NONE);
+
+			// 局部名清单在编译后回填：默认值表达式可能含 match（引入临时量），
+			// 那些名字同样必须是本帧局部。
+			em.current()->names = fn_scope.names;
+			em.current()->nlocals = static_cast<uint16_t>(fn_scope.names.size());
 
 			em.pop_code_object();
 

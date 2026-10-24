@@ -1,0 +1,38 @@
+// 递归函数内使用 match：scrutinee 临时量必须逐帧独立
+// （旧实现下 $tmp_N_match 是模块全局，递归调用会覆盖它 → 命中错误分支）
+import io
+import pycp
+
+func classify(n) {
+	if n <= 0 {
+		return "zero"
+	}
+	r = match n {
+		1 => "one"
+		2 => "two"
+		_ => "many"
+	}
+	inner = classify(n - 1)
+	return r + "/" + inner
+}
+
+// classify(3) = many / two / one / zero
+io.print("c0", classify(0))
+io.print("c1", classify(1))
+io.print("c2", classify(2))
+io.print("c3", classify(3))
+
+// match 的绑定名在递归中同样必须逐帧独立
+func bind_chain(n) {
+	if n <= 0 {
+		return "end"
+	}
+	r = match n {
+		v if v == 1 => "one"
+		other => "got" + pycp.String(other)
+	}
+	return r + "<" + bind_chain(n - 1)
+}
+io.print("bind3", bind_chain(3))
+
+io.print("MATCH_RECURSION PASS")
