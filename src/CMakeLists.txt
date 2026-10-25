@@ -230,6 +230,9 @@ set(PYCP_RUNTIME_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/vm/PycpModuleRunner.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/abi/PycpABI.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/abi/PycpNativeExt.cpp
+    # C++/pycp 互操作层（Owned/Ref 句柄、工厂、句柄运算符、ModuleRef）。
+    # 纯转发 PycpABI 自由函数，不含自有语义；头文件经 GLOB 自动进 SDK。
+    ${CMAKE_CURRENT_SOURCE_DIR}/abi/PycpInterop.cpp
 )
 
 # 头文件（供 IDE 展示；GLOB 以自动纳入新增文件）
@@ -391,4 +394,15 @@ if(BUILD_TEST)
     set_target_properties(pycp-hooks-test PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY ${OUTPUT_DIR}
     )
-endif()
+
+    # 互操作层自测（Owned/Ref 句柄、工厂、句柄运算符、ModuleRef、kwargs）。
+    # 只链接 PycpRuntime，不依赖前端：合成模块经 RegisterAotModule 提供。
+    add_executable(pycp-interop-test
+        ${CMAKE_CURRENT_SOURCE_DIR}/abi/PycpInteropSelfTest.cpp
+    )
+    target_include_directories(pycp-interop-test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(pycp-interop-test PRIVATE ${PYCP_RUNTIME_TARGET})
+    set_target_properties(pycp-interop-test PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY ${OUTPUT_DIR}
+    )
+    endif()

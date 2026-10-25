@@ -15,7 +15,7 @@ from pycp import Map, range
 import bytecode
 import sstream
 from util import S, join, cpp_string_literal, sanitize_identifier, sort_strings
-from util import map_has, sorted_map_keys, str_len, substr, find
+from util import map_has, sorted_map_keys, str_len, substr, find, list_has
 
 _CFG = bytecode.aot_config()
 FN_PREFIX = _CFG["aot_fn_prefix"]
@@ -160,8 +160,392 @@ func estimate_stack_depth(co) {
 	return max_depth + 8
 }
 
+// 函数形态分类（三分法，判据取编译期权威信息 CodeObject::free_names）：
+//   Native  —— C++ 扩展内置函数（PycpCFunction 容器形态），不经本发射器；
+//   Direct  —— free_names 为空：不捕获外层变量。captured 传 nullptr，
+//              不再把「定义时所在的整个 Environment 帧」留住（省内存与
+//              GC 压力），且为后续直调优化提供前提；
+//   Closure —— free_names 非空：经 BytecodeFunction 的 captured 链捕获，
+//              并由 Environment_KeepNames 保证外层槽位不被帧退出释放。
+// 空 free_names 即无捕获读取（PycpBytecode.cpp 的 free_names 定义为
+// 「只能经 captured 链或 globals 解析的名字」），故 Direct 语义等价。
+func is_direct_fn(co) {
+	return co.free_names.length() == 0
+}
+
+// MAKE_FUNCTION / 方法发射时传入 BytecodeFunction 的 captured 实参。
+func captured_arg(co) {
+	if (is_direct_fn(co)) {
+		return "nullptr"
+	}
+	return "env"
+}
+
+// 生成代码中的形态标注（便于人工核对与 --show-imports 对照）。
+func fn_kind_comment(co) {
+	if (is_direct_fn(co)) {
+		return "Direct (no capture)"
+	}
+	return "Closure (captures " + S(co.free_names.length()) + " name(s))"
+}
+
+// =============================================================
+// 直调优化的静态判据（三项全满足才发射直调；否则回退 Pycp::Call）
+// -------------------------------------------------------------
+//   1) 闭世界：模块集 = 入口 + import 闭包（load_set 已给出）。且只允许
+//      【同一模块内】的模块级函数——pycp_fn_N 是 static 符号，跨模块不可见。
+//   2) 不可变绑定：该全局名在模块顶层【无条件】定义一次
+//      （MAKE_FUNCTION + 紧随的 STORE_VAR，且位于首条控制流指令之前），
+//      闭包内无第二次 STORE_VAR。否则用户重绑定会改变语义。
+//   3) 未逃逸：用「来源标签栈模拟」判定——该名的每次 LOAD_VAR 都只以
+//      「被调者」身份被 CALL 消费；一旦作为实参、存入容器/属性、作默认值、
+//      被返回或被别名绑定，即判逃逸。
+// 另需调用点形参完全静态可知（个数精确匹配、无默认值、无 *args/**kwargs/裸 *），
+// 因为直调会绕过 Function::invoke 的 BindParams 绑定内核。
+// =============================================================
+func is_control_flow_op(op) {
+	if (op == "JUMP") { return True }
+	if (op == "JUMP_IF_FALSE") { return True }
+	if (op == "JUMP_IF_TRUE") { return True }
+	if (op == "BREAK") { return True }
+	if (op == "CONTINUE") { return True }
+	if (op == "FOR_ITER") { return True }
+	if (op == "MATCH_ERROR") { return True }
+	return False
+}
+
+// 形参签名是否完全静态已知（直调绕过绑定内核，故要求无默认值/无变参）。
+func call_signature_exact(co, nargs) {
+	if (co.nparams != nargs) { return False }
+	if (co.default_count != 0) { return False }
+	kinds = param_kinds_of(co)
+	for k in kinds {
+		if (k == 2) { return False }
+		if (k == 3) { return False }
+		if (k == 4) { return False }
+	}
+	return True
+}
+
+// =============================================================
+// 逃逸分析：以「来源标签」并行模拟操作数栈
+// -------------------------------------------------------------
+// 判定每个 LOAD_VAR 的名字是被当作【被调者】直接消费（= 直调候选点），
+// 还是作为值逃逸：传参 / 存入容器 / 存入属性 / 作默认值 / 被返回 / 被别名绑定。
+// 之所以需要栈模拟：`io.print(walk(os.cwd()))` 中 LOAD_VAR walk 之后紧跟的是
+// 实参求值序列，仅凭「下一条是否 CALL」会误判为逃逸。
+// 保守原则：遇到未显式处理的指令，一律把「见过的全部名字」判为逃逸。
+// =============================================================
+
+// 栈状态用 Map 承载（引用语义，辅助函数可改写）：
+//   st["d"] : 当前栈深；st[i] : 第 i 层的来源标签（None = 未跟踪）。
+func st_push(st, lb) {
+	st[st["d"]] = lb
+	st["d"] = st["d"] + 1
+}
+
+// 弹出 n 层，返回 List（res[0] 为栈顶）。
+func st_pop_n(st, n) {
+	res = []
+	for i in range(n) {
+		idx = st["d"] - 1 - i
+		if (idx >= 0) {
+			res.append(st[idx])
+		} else {
+			res.append(None)
+		}
+	}
+	nd = st["d"] - n
+	if (nd < 0) {
+		nd = 0
+	}
+	st["d"] = nd
+	return res
+}
+
+// 单个 CodeObject 的栈模拟，同时产出：
+//   escaped : Map[name -> True]  本函数内发生逃逸的名字；
+//   calls   : Map[pc -> name]   每个 CALL/CALL_KW 的被调者名字（None = 未知）。
+// 发射器用 calls 精确判断「该调用点的被调者是不是可直调的全局函数」——
+// 不能只看 CALL 的前一条指令：实参也会以 LOAD_VAR 压栈（如 walk(fpath) 中
+// CALL 前一条是 LOAD_VAR fpath，被调者 walk 在更早的位置）。
+func simulate_stack(module, co) {
+	bad = Map()
+	calls = Map()
+	seen = Map()
+	st = Map()
+	st["d"] = 0
+	ins_list = co.instructions
+	ins_len = ins_list.length()
+	for pc in range(ins_len) {
+		ins = ins_list[pc]
+		op = ins.op
+		operand = ins.operand
+		match op {
+			"LOAD_CONST" or "LOAD_NONE" or "LOAD_TRUE" or "LOAD_FALSE" or "LOAD_MODULE" => {
+				st_push(st, None)
+		}
+			"LOAD_VAR" => {
+				nm = module.symbols[operand]
+				seen[nm] = True
+				st_push(st, nm)
+		}
+			"DUP_TOP" => {
+				dup = None
+				if (st["d"] > 0) {
+					dup = st[st["d"] - 1]
+				}
+				st_push(st, dup)
+		}
+			"BINARY_ADD" or "BINARY_SUB" or "BINARY_MUL" or "BINARY_DIV" or "BINARY_POW" or "BINARY_LSHIFT" or "BINARY_RSHIFT" or "COMPARE_OP" or "CONTAINS_OP" or "GET_ITEM" => {
+				// 二元运算 / 比较 / 成员测试 / 下标：弹 2 压 1，结果是新对象。
+				st_pop_n(st, 2)
+				st_push(st, None)
+		}
+			"UNARY_NEG" or "UNARY_NOT" or "LOAD_ATTR" or "GET_ATTR" or "GET_ITER" or "FOR_ITER" => {
+				// 一元运算 / 取属性 / 取迭代器 / 迭代一步：弹 1 压 1。
+				st_pop_n(st, 1)
+				st_push(st, None)
+		}
+			"POP_TOP" or "JUMP_IF_FALSE" or "JUMP_IF_TRUE" => {
+				// 条件判断 / 丢弃：值被消费且不可观察，不算逃逸。
+				st_pop_n(st, 1)
+		}
+			"STORE_VAR" => {
+				// 存入变量 = 产生别名，可观察 => 逃逸。
+				popped = st_pop_n(st, 1)
+				if (popped[0] == None) {
+					// 未跟踪
+				} else {
+					bad[popped[0]] = True
+				}
+		}
+			"STORE_ATTR" => {
+				popped = st_pop_n(st, 2)
+				for lb in popped {
+					if (lb == None) {
+						// 未跟踪
+					} else {
+						bad[lb] = True
+					}
+				}
+		}
+			"SET_ITEM" => {
+				popped = st_pop_n(st, 3)
+				for lb in popped {
+					if (lb == None) {
+						// 未跟踪
+					} else {
+						bad[lb] = True
+					}
+				}
+		}
+			"BUILD_LIST" => {
+				popped = st_pop_n(st, operand)
+				for lb in popped {
+					if (lb == None) {
+						// 未跟踪
+					} else {
+						bad[lb] = True
+					}
+				}
+				st_push(st, None)
+		}
+			"BUILD_MAP" => {
+				popped = st_pop_n(st, 2 * operand)
+				for lb in popped {
+					if (lb == None) {
+						// 未跟踪
+					} else {
+						bad[lb] = True
+					}
+				}
+				st_push(st, None)
+		}
+			"CALL" => {
+				argc = operand
+				popped = st_pop_n(st, argc + 1)
+				// popped[argc] 为被调者槽；popped[0..argc-1] 为实参。
+				if (argc < popped.length()) {
+					calls[pc] = popped[argc]
+				}
+				for i in range(argc) {
+					lb = None
+					if (i < popped.length()) {
+						lb = popped[i]
+					}
+					if (lb == None) {
+						// 未跟踪
+					} else {
+						bad[lb] = True
+					}
+				}
+				st_push(st, None)
+		}
+			"CALL_KW" => {
+				npos = ins.arg_pos
+				nkw = ins.arg_kw
+				popped = st_pop_n(st, npos + 2 * nkw + 1)
+				// 自顶向下：[valN][nameN]...[val0][name0][pos...][callee]
+				// 保守处理：除最深的被调者槽外，其余被跟踪名字一律判逃逸。
+				last = popped.length() - 1
+				if (last >= 0) {
+					calls[pc] = popped[last]
+				}
+				for i in range(popped.length()) {
+					lb = popped[i]
+					if (lb == None) {
+						// 未跟踪
+					} else {
+						if (i == last) {
+							// 被调者槽：直调候选点，不算逃逸
+						} else {
+							bad[lb] = True
+						}
+					}
+				}
+				st_push(st, None)
+		}
+			"RETURN" => {
+				popped = st_pop_n(st, 1)
+				if (popped[0] == None) {
+					// 未跟踪
+				} else {
+					bad[popped[0]] = True
+				}
+		}
+			"JUMP" or "BREAK" or "MARK_BINDING" or "RETURN_NONE" or "HALT" or "MATCH_ERROR" => {
+				// 无栈效应：来源标签保持不变。
+				//   RETURN_NONE / HALT 直接结束，不弹栈；
+				//   MATCH_ERROR 抛 MatchError，同样不改栈。
+				// pycp 不允许空 match 分支（无 pass），故用自赋值占位。
+				operand = operand
+		}
+			"MAKE_FUNCTION" => {
+				nd = module.code_objects[operand].default_count
+				popped = st_pop_n(st, nd)
+				for lb in popped {
+					if (lb == None) {
+						// 未跟踪
+					} else {
+						bad[lb] = True
+					}
+				}
+				st_push(st, None)
+		}
+			_ => {
+				// 未显式处理的指令：栈效应未知，保守判「见过的全部名字」逃逸。
+				for sn in seen.keys() {
+					bad[sn] = True
+				}
+		}
+		}
+	}
+	res = Map()
+	res["escaped"] = bad
+	res["calls"] = calls
+	return res
+}
+
+// 全闭世界扫描：返回 Map{ ok: Map[name -> Map{code_idx, module}],
+//                        rejected: Map[name -> 原因] }。
+func analyze_direct_calls(modules_map) {
+	defs = Map()
+	def_mod = Map()
+	store_count = Map()
+	escaped = Map()
+
+	for mod_name in sorted_map_keys(modules_map) {
+		module = modules_map[mod_name]
+		cos = module.code_objects
+
+		// (a) 顶层无条件定义：MAKE_FUNCTION k + 紧随 STORE_VAR name，
+		//     且必须出现在首条控制流指令之前（保证定义一定被执行）。
+		if (cos.length() > 0) {
+			top = cos[0].instructions
+			limit = top.length()
+			// 注意：pycp 的 repeat 只接受简单标识符/字面量作次数，
+			// 不能写 repeat <expr>.length() as pc，故先取到局部变量。
+			top_len = top.length()
+			for pc in range(top_len) {
+				ins = top[pc]
+				if (is_control_flow_op(ins.op)) {
+					limit = pc
+					break
+				}
+			}
+			for pc in range(limit) {
+				ins = top[pc]
+				if (ins.op == "MAKE_FUNCTION") {
+					if (pc + 1 < limit) {
+						nxt = top[pc + 1]
+						if (nxt.op == "STORE_VAR") {
+							nm = module.symbols[nxt.operand]
+							defs[nm] = ins.operand
+							def_mod[nm] = mod_name
+						}
+					}
+				}
+			}
+		}
+
+		// (b) 绑定次数统计（重复绑定即不可直调）。
+		for co in cos {
+			ins_list = co.instructions
+			ins_len = ins_list.length()
+			for pc in range(ins_len) {
+				ins = ins_list[pc]
+				if (ins.op == "STORE_VAR") {
+					nm = module.symbols[ins.operand]
+					if (map_has(store_count, nm)) {
+						store_count[nm] = store_count[nm] + 1
+					} else {
+						store_count[nm] = 1
+					}
+				}
+			}
+			// (c) 逃逸：只认「作为值流出」的栈模拟结果。
+			//     注意：不能用 co.free_names 判逃逸——它表示「只能经 captured 链
+			//     或 globals 解析的名字」，顶层代码对象会包含它引用的所有全局名
+			//     （实测 os_walk 的 co0 free_names 就含 walk），直接拿来用会
+			//     把所有模块级函数都判成逃逸。真正的「被闭包捕获」只会发生在
+			//     嵌套函数里，而本优化仅覆盖【顶层定义】的函数（见 defs 扫描），
+			//     其名字只可能经 globals 解析，故不受捕获影响。
+			sim = simulate_stack(module, co)
+			for bn in sim["escaped"].keys() {
+				escaped[bn] = True
+			}
+		}
+	}
+
+	result = Map()
+	ok = Map()
+	rejected = Map()
+	for nm in defs.keys() {
+		if (map_has(store_count, nm)) {
+			if (store_count[nm] > 1) {
+				// 重复绑定：用户可能重绑定，放弃直调
+				rejected[nm] = "re-bound (STORE_VAR x" + S(store_count[nm]) + ")"
+			} elif (map_has(escaped, nm)) {
+				// 已逃逸：放弃直调
+				rejected[nm] = "escapes (captured / stored / passed as value)"
+			} else {
+				info = Map()
+				info["code_idx"] = defs[nm]
+				info["module"] = def_mod[nm]
+				ok[nm] = info
+			}
+		}
+	}
+	result["ok"] = ok
+	result["rejected"] = rejected
+	return result
+}
+
 // 单个 CodeObject -> 一个 native 函数体。
-func emit_function(module, co, co_idx) {
+//   direct_map      : 本模块内可直调的全局函数 Map[name -> code_idx]（空表示关闭直调）；
+//   static_builtins : 静态链入的内置扩展名 List（走链接期直连，跳过 ImportModule）。
+func emit_function(module, co, co_idx, direct_map, static_builtins) {
 	out = sstream.StringStream()
 	nlocals = co.nlocals
 	max_depth = estimate_stack_depth(co)
@@ -171,6 +555,14 @@ func emit_function(module, co, co_idx) {
 	imports = module.imports
 	linenos = co.linenos
 	ins_list = co.instructions
+	// 每个 CALL 的被调者来源（栈模拟）：用于判定直调，避免把「最后一个实参」
+	// 误当成被调者。关闭直调时不必计算（省一次扫描）。
+	call_map = Map()
+	if (direct_map != None) {
+		if (direct_map.keys().length() > 0) {
+			call_map = simulate_stack(module, co)["calls"]
+		}
+	}
 
 	out << "static Pycp::Object* " << FN_PREFIX << co_idx << "(Pycp::Object* self, Pycp::Object** argv, std::size_t argc) {\n"
 	out << "    std::shared_ptr<Pycp::BC::Environment> env = std::make_shared<Pycp::BC::Environment>();\n"
@@ -200,7 +592,7 @@ func emit_function(module, co, co_idx) {
 		out << "    }\n"
 	}
 
-	out << "    std::vector<Pycp::Object*> st;\n"
+	out << "    std::vector<PycpOwned> st;\n"
 	out << "    st.reserve(" << max_depth << ");\n"
 
 	// ---- 逐指令翻译 ----
@@ -217,31 +609,27 @@ func emit_function(module, co, co_idx) {
 
 		match op {
 			"LOAD_CONST" => {
-				out << "    st.push_back(g_c[" << operand << "]);\n"
-				out << "    Pycp::Incref(g_c[" << operand << "]);\n"
+				out << "    pycp_push(st, g_c[" << operand << "]);\n"
 		}
 			"LOAD_NONE" => {
-				out << "    st.push_back(Pycp::None::instance);\n"
-				out << "    Pycp::Incref(Pycp::None::instance);\n"
+				out << "    pycp_push(st, Pycp::None::instance);\n"
 		}
 			"LOAD_TRUE" => {
-				out << "    st.push_back(Pycp::Boolean::True());\n"
-				out << "    Pycp::Incref(Pycp::Boolean::True());\n"
+				out << "    pycp_push(st, Pycp::Boolean::True());\n"
 		}
 			"LOAD_FALSE" => {
-				out << "    st.push_back(Pycp::Boolean::False());\n"
-				out << "    Pycp::Incref(Pycp::Boolean::False());\n"
+				out << "    pycp_push(st, Pycp::Boolean::False());\n"
 		}
 			"LOAD_VAR" => {
 				name = symbols[operand]
 				out << "    { Pycp::Object* v = Pycp::Environment_Lookup(env.get(), " << cpp_string_literal(name) << ");\n"
 				out << "      if (v == nullptr) throw Pycp::NameError(" << cpp_string_literal(src) << ", " << lineno << ", \"name '" << name << "' is not defined\");\n"
-				out << "      st.push_back(v); Pycp::Incref(v); }\n"
+				out << "      pycp_push(st, v); }\n"
 		}
 			"STORE_VAR" => {
 				name = symbols[operand]
-				out << "    { Pycp::Object* v = st.back(); st.pop_back();\n"
-				out << "      Pycp::Environment_Store(env.get(), " << cpp_string_literal(name) << ", v); }\n"
+				out << "    { PycpOwned v = pycp_pop(st);\n"
+				out << "      Pycp::Environment_Store(env.get(), " << cpp_string_literal(name) << ", v.release()); }\n"
 		}
 			"MARK_BINDING" => {
 				name = symbols[operand]
@@ -249,52 +637,63 @@ func emit_function(module, co, co_idx) {
 		}
 			"LOAD_MODULE" => {
 				dep = imports[operand]
-				out << "    { std::string imp_diag;\n"
-				out << "      Pycp::Module* m = Pycp::ImportModule(" << cpp_string_literal(dep) << ", nullptr, &imp_diag);\n"
-				out << "      if (m == nullptr) throw Pycp::ImportError(" << cpp_string_literal(src) << ", " << lineno << ", \"No module named '\" + std::string(" << cpp_string_literal(dep) << ") + \"'.\" + imp_diag);\n"
-				out << "      Pycp::Incref(m); st.push_back(m); }\n"
+				// 每个导入点缓存一次 Module*：模块由 GC/注册表常驻，缓存裸指针安全；
+				// 循环体内的 io.print/os.listdir 不再反复走 ImportModule 探测。
+				out << "    { static Pycp::Module* s_m = nullptr;\n"
+				out << "      Pycp::Module* m = s_m;\n"
+				out << "      if (m == nullptr) {\n"
+				if (list_has(static_builtins, dep)) {
+					// 第二层直连：静态链入的内置扩展，链接期直接取模块
+					// （PycpModule_<name> 由扩展导出），完全跳过 ImportModule 的
+					// 四层查找（缓存/dlsym/cwd/脚本目录/可执行同级 stdlib）。
+					out << "        m = " << module_init_symbol(dep) << "();\n"
+					out << "        if (m == nullptr) throw Pycp::ImportError(" << cpp_string_literal(src) << ", " << lineno << ", \"No module named '\" + std::string(" << cpp_string_literal(dep) << ") + \"'.\");\n"
+				} else {
+					out << "        std::string imp_diag;\n"
+					out << "        m = Pycp::ImportModule(" << cpp_string_literal(dep) << ", nullptr, &imp_diag);\n"
+					out << "        if (m == nullptr) throw Pycp::ImportError(" << cpp_string_literal(src) << ", " << lineno << ", \"No module named '\" + std::string(" << cpp_string_literal(dep) << ") + \"'.\" + imp_diag);\n"
+				}
+				out << "        s_m = m;\n"
+				out << "      }\n"
+				out << "      pycp_push(st, m); }\n"
 		}
 			"GET_ATTR" => {
 				attr = symbols[operand]
-				out << "    { Pycp::Object* obj = st.back(); st.pop_back();\n"
+				out << "    { PycpOwned o = pycp_pop(st);\n"
 				out << "      Pycp::Object* v;\n"
-				out << "      try { v = Pycp::Module::GetAttr(static_cast<Pycp::Module*>(obj), " << cpp_string_literal(attr) << "); }\n"
+				out << "      try { v = Pycp::Module::GetAttr(static_cast<Pycp::Module*>(o.get()), " << cpp_string_literal(attr) << "); }\n"
 				out << "      catch (const Pycp::Exception& e) {\n"
 				out << "        if (e.file.empty()) throw Pycp::Exception(" << cpp_string_literal(src) << ", " << lineno << ", e.what());\n"
 				out << "        throw;\n"
 				out << "      }\n"
-				out << "      Pycp::Decref(obj);\n"
-				out << "      st.push_back(v); Pycp::Incref(v); }\n"
+				out << "      pycp_push(st, v); }\n"
 		}
 			"LOAD_ATTR" => {
 				attr = symbols[operand]
-				out << "    { Pycp::Object* obj = st.back(); st.pop_back();\n"
+				out << "    { PycpOwned o = pycp_pop(st);\n"
 				out << "      Pycp::Object* v;\n"
-				out << "      try { v = Pycp::GetAttr(obj, " << cpp_string_literal(attr) << "); }\n"
+				out << "      try { v = Pycp::GetAttr(o.get(), " << cpp_string_literal(attr) << "); }\n"
 				out << "      catch (const Pycp::Exception& e) {\n"
 				out << "        if (e.file.empty()) throw Pycp::Exception(" << cpp_string_literal(src) << ", " << lineno << ", e.what());\n"
 				out << "        throw;\n"
 				out << "      }\n"
-				out << "      Pycp::Decref(obj);\n"
-				out << "      st.push_back(v); }\n"
+				out << "      pycp_push_owned(st, v); }\n"
 		}
 			"STORE_ATTR" => {
 				attr = symbols[operand]
-				out << "    { Pycp::Object* value = st.back(); st.pop_back();\n"
-				out << "      Pycp::Object* obj = st.back(); st.pop_back();\n"
-				out << "      try { Pycp::SetAttr(obj, " << cpp_string_literal(attr) << ", value); }\n"
+				out << "    { PycpOwned value = pycp_pop(st);\n"
+				out << "      PycpOwned obj = pycp_pop(st);\n"
+				out << "      try { Pycp::SetAttr(obj.get(), " << cpp_string_literal(attr) << ", value.get()); }\n"
 				out << "      catch (const Pycp::Exception& e) {\n"
 				out << "        if (e.file.empty()) throw Pycp::Exception(" << cpp_string_literal(src) << ", " << lineno << ", e.what());\n"
 				out << "        throw;\n"
-				out << "      }\n"
-				out << "      Pycp::Decref(value);\n"
-				out << "      Pycp::Decref(obj); }\n"
+				out << "      } }\n"
 		}
 			"POP_TOP" => {
-				out << "    Pycp::Decref(st.back()); st.pop_back();\n"
+				out << "    st.pop_back();\n"
 		}
 			"DUP_TOP" => {
-				out << "    st.push_back(st.back()); Pycp::Incref(st.back());\n"
+				out << "    st.push_back(st.back());\n"
 		}
 			"BINARY_ADD" => {
 				out << emit_binary("Add")
@@ -318,42 +717,34 @@ func emit_function(module, co, co_idx) {
 				out << emit_binary("RShift")
 		}
 			"UNARY_NEG" => {
-				out << "    { Pycp::Object* v = st.back(); st.pop_back();\n"
-				out << "      Pycp::Object* res = v->__negation__();\n"
-				out << "      Pycp::Decref(v);\n"
-				out << "      st.push_back(res); }\n"
+				out << "    { PycpOwned v = pycp_pop(st);\n"
+				out << "      pycp_push_owned(st, v->__negation__()); }\n"
 		}
 			"UNARY_NOT" => {
-				out << "    { Pycp::Object* v = st.back(); st.pop_back();\n"
-				out << "      Pycp::Object* res = Pycp::Not(v);\n"
-				out << "      Pycp::Decref(v);\n"
-				out << "      st.push_back(res); }\n"
+				out << "    { PycpOwned v = pycp_pop(st);\n"
+				out << "      pycp_push_owned(st, Pycp::Not(v.get())); }\n"
 		}
 			"COMPARE_OP" => {
-				out << "    { Pycp::Object* rhs = st.back(); st.pop_back();\n"
-				out << "      Pycp::Object* lhs = st.back(); st.pop_back();\n"
-				out << "      Pycp::Object* res = Pycp::Compare(lhs, rhs, " << operand << ");\n"
-				out << "      Pycp::Decref(lhs); Pycp::Decref(rhs);\n"
-				out << "      st.push_back(res); }\n"
+				out << "    { PycpOwned rhs = pycp_pop(st);\n"
+				out << "      PycpOwned lhs = pycp_pop(st);\n"
+				out << "      pycp_push_owned(st, Pycp::Compare(lhs.get(), rhs.get(), " << operand << ")); }\n"
 		}
 			"CONTAINS_OP" => {
-				out << "    { Pycp::Object* container = st.back(); st.pop_back();\n"
-				out << "      Pycp::Object* value = st.back(); st.pop_back();\n"
-				out << "      Pycp::Object* res = Pycp::Contains(container, value);\n"
-				out << "      Pycp::Decref(container); Pycp::Decref(value);\n"
-				out << "      st.push_back(res); }\n"
+				out << "    { PycpOwned container = pycp_pop(st);\n"
+				out << "      PycpOwned value = pycp_pop(st);\n"
+				out << "      pycp_push_owned(st, Pycp::Contains(container.get(), value.get())); }\n"
 		}
 			"JUMP" => {
 				out << "    goto L_" << pc + operand << ";\n"
 		}
 			"JUMP_IF_FALSE" => {
-				out << "    { Pycp::Object* cond = st.back(); st.pop_back();\n"
-				out << "      bool f = Pycp::IsFalse(cond); Pycp::Decref(cond);\n"
+				out << "    { PycpOwned cond = pycp_pop(st);\n"
+				out << "      bool f = Pycp::IsFalse(cond.get());\n"
 				out << "      if (f) goto L_" << pc + operand << "; }\n"
 		}
 			"JUMP_IF_TRUE" => {
-				out << "    { Pycp::Object* cond = st.back(); st.pop_back();\n"
-				out << "      bool f = Pycp::IsFalse(cond); Pycp::Decref(cond);\n"
+				out << "    { PycpOwned cond = pycp_pop(st);\n"
+				out << "      bool f = Pycp::IsFalse(cond.get());\n"
 				out << "      if (!f) goto L_" << pc + operand << "; }\n"
 		}
 			"BREAK" => {
@@ -365,57 +756,53 @@ func emit_function(module, co, co_idx) {
 			"BUILD_LIST" => {
 				n = operand
 				if (n > 0) {
-					out << "    { Pycp::Object* elems[" << n << "];\n"
+					out << "    { PycpOwned elems[" << n << "];\n"
 					for i in range(n) {
-						out << "      elems[" << n - 1 - i << "] = st.back(); st.pop_back();\n"
+						out << "      elems[" << n - 1 - i << "] = pycp_pop(st);\n"
 					}
-					out << "      Pycp::List* l = Pycp::List::New();\n"
+					out << "      Pycp::Owned<Pycp::List> l(Pycp::List::New());\n"
 					for i in range(n) {
-						out << "      l->append(elems[" << i << "]); Pycp::Decref(elems[" << i << "]);\n"
+						out << "      l->append(elems[" << i << "].get());\n"
 					}
-					out << "      st.push_back(l); }\n"
+					out << "      st.push_back(std::move(l)); }\n"
 				} else {
-					out << "    { Pycp::List* l = Pycp::List::New();\n"
-					out << "      st.push_back(l); }\n"
+					out << "    { Pycp::Owned<Pycp::List> l(Pycp::List::New());\n"
+					out << "      st.push_back(std::move(l)); }\n"
 				}
 		}
 			"BUILD_MAP" => {
 				n = operand
 				if (n > 0) {
-					out << "    { Pycp::Object* ks[" << n << "]; Pycp::Object* vs[" << n << "];\n"
+					out << "    { PycpOwned ks[" << n << "]; PycpOwned vs[" << n << "];\n"
 					for i in range(n) {
-						out << "      vs[" << n - 1 - i << "] = st.back(); st.pop_back();\n"
-						out << "      ks[" << n - 1 - i << "] = st.back(); st.pop_back();\n"
+						out << "      vs[" << n - 1 - i << "] = pycp_pop(st);\n"
+						out << "      ks[" << n - 1 - i << "] = pycp_pop(st);\n"
 					}
-					out << "      Pycp::Map* m = Pycp::Map::New();\n"
+					out << "      Pycp::Owned<Pycp::Map> m(Pycp::Map::New());\n"
 					for i in range(n) {
-						out << "      m->__set_item__(ks[" << i << "], vs[" << i << "]);\n"
-						out << "      Pycp::Decref(ks[" << i << "]); Pycp::Decref(vs[" << i << "]);\n"
+						out << "      { Pycp::Object* r = m->__set_item__(ks[" << i << "].get(), vs[" << i << "].get()); if (r) Pycp::Decref(r); }\n"
 					}
-					out << "      st.push_back(m); }\n"
+					out << "      st.push_back(std::move(m)); }\n"
 				} else {
-					out << "    { Pycp::Map* m = Pycp::Map::New();\n"
-					out << "      st.push_back(m); }\n"
+					out << "    { Pycp::Owned<Pycp::Map> m(Pycp::Map::New());\n"
+					out << "      st.push_back(std::move(m)); }\n"
 				}
 		}
 			"GET_ITEM" => {
-				out << "    { Pycp::Object* key = st.back(); st.pop_back();\n"
-				out << "      Pycp::Object* obj = st.back(); st.pop_back();\n"
-				out << "      Pycp::Object* res = Pycp::GetItem(obj, key);\n"
-				out << "      st.push_back(res); Pycp::Incref(res);\n"
-				out << "      Pycp::Decref(obj); Pycp::Decref(key); }\n"
+				out << "    { PycpOwned key = pycp_pop(st);\n"
+				out << "      PycpOwned obj = pycp_pop(st);\n"
+				out << "      pycp_push(st, Pycp::GetItem(obj.get(), key.get())); }\n"
 		}
 			"SET_ITEM" => {
-				out << "    { Pycp::Object* value = st.back(); st.pop_back();\n"
-				out << "      Pycp::Object* key = st.back(); st.pop_back();\n"
-				out << "      Pycp::Object* obj = st.back(); st.pop_back();\n"
-				out << "      Pycp::Object* res = Pycp::SetItem(obj, key, value);\n"
-				out << "      Pycp::Decref(obj); Pycp::Decref(key); Pycp::Decref(value);\n"
+				out << "    { PycpOwned value = pycp_pop(st);\n"
+				out << "      PycpOwned key = pycp_pop(st);\n"
+				out << "      PycpOwned obj = pycp_pop(st);\n"
+				out << "      Pycp::Object* res = Pycp::SetItem(obj.get(), key.get(), value.get());\n"
 				out << "      if (res) Pycp::Decref(res); }\n"
 		}
 			"MAKE_FUNCTION" => {
 				mco = module.code_objects[operand]
-				out << "    { Pycp::BytecodeFunction* fn = new Pycp::BytecodeFunction(" << cpp_string_literal(mco.name) << ", " << FN_PREFIX << operand << ", env);\n"
+				out << "    { Pycp::BytecodeFunction* fn = new Pycp::BytecodeFunction(" << cpp_string_literal(mco.name) << ", " << FN_PREFIX << operand << ", " << captured_arg(mco) << ");  // " << fn_kind_comment(mco) << "\n"
 				out << "      Pycp::GC_Track(fn);\n"
 				out << "      " << param_info_call("fn", mco) << "\n"
 				free_names = mco.free_names
@@ -437,33 +824,72 @@ func emit_function(module, co, co_idx) {
 					out << "      { std::vector<Pycp::Object*> defs;\n"
 					out << "        const std::size_t nd = " << nd << ";\n"
 					out << "        const std::size_t db = st.size() - nd;\n"
-					out << "        for (std::size_t k = 0; k < nd; ++k) defs.push_back(st[db + k]);\n"
+					out << "        for (std::size_t k = 0; k < nd; ++k) defs.push_back(st[db + k].get());\n"
 					out << "        fn->set_defaults(defs);\n"
-					out << "        for (std::size_t k = 0; k < nd; ++k) { Pycp::Object* d = st.back(); st.pop_back(); if (d) Pycp::Decref(d); }\n"
-					out << "      }\n"
+					out << "        for (std::size_t k = 0; k < nd; ++k) st.pop_back(); }\n"
 				}
-				out << "      st.push_back(fn); }\n"
+				out << "      pycp_push_owned(st, fn); }\n"
 		}
 			"CALL" => {
 				nargs = operand
+				// ---- 直调判定（三项判据 + 调用点签名匹配）----
+				// 形态必须是「LOAD_VAR <name> 紧跟 CALL n」：说明被调值就是该全局名，
+				// 且没有局部变量遮蔽；否则走动态 Pycp::Call。
+				direct_idx = -1
+				// 用栈模拟给出的「被调者来源」，而非「CALL 的前一条指令」——
+				// 实参也会以 LOAD_VAR 压栈（walk(fpath) 中 CALL 前一条是 fpath）。
+				if (map_has(call_map, pc)) {
+					callee_name = call_map[pc]
+					if (callee_name != None) {
+						if (list_has(co.names, callee_name) == False) {
+							if (map_has(direct_map, callee_name)) {
+								ci = direct_map[callee_name]
+								cco = module.code_objects[ci]
+								// 只要求形参完全静态可知（直调绕过 BindParams）。
+								// 不要求 is_direct_fn：被调者是【顶层定义】，其
+								// 自由名只可能经 globals 解析，故 self 传 nullptr
+								// 与传顶层 env 语义等价（顶层 env 无 locals）。
+								if (call_signature_exact(cco, nargs)) {
+									direct_idx = ci
+								}
+							}
+						}
+					}
+				}
 				sz = nargs
 				if (sz == 0) {
 					sz = 1
 				}
-				out << "    { Pycp::Object* args[" << sz << "];\n"
-				out << "      for (std::size_t i = 0; i < " << nargs << "; ++i) { args[" << nargs << " - 1 - i] = st.back(); st.pop_back(); }\n"
-				out << "      Pycp::Object* callee = st.back(); st.pop_back();\n"
-				out << "      Pycp::Object* ret = nullptr;\n"
-				out << "      try {\n"
-				out << "      if (dynamic_cast<Pycp::Class*>(callee) != nullptr) {\n"
-				out << "        ret = static_cast<Pycp::Class*>(callee)->instantiate(args, " << nargs << ");\n"
-				out << "      } else {\n"
-				out << "        ret = Pycp::Call(callee, args, " << nargs << ");\n"
-				out << "      }\n"
-				out << "      } catch (...) { Pycp::RethrowWithPosition(" << cpp_string_literal(src) << ", " << lineno << "); }\n"
-				out << "      for (std::size_t i = 0; i < " << nargs << "; ++i) Pycp::Decref(args[i]);\n"
-				out << "      Pycp::Decref(callee);\n"
-				out << "      st.push_back(ret); }\n"
+				if (direct_idx >= 0) {
+					// 直调：省掉 Environment_Lookup 哈希 + Pycp::Call 虚分派 + BindParams。
+					// 栈布局自底向上为 [callee][arg0]...[argN-1]，故必须先弹实参
+					// （栈顶为最后一个实参），再弹被调者。
+					// 被调者是【顶层定义】的函数，self 传 nullptr 与传顶层 env 等价。
+					out << "    { PycpOwned args[" << sz << "];\n"
+					out << "      for (std::size_t i = 0; i < " << nargs << "; ++i) { args[" << nargs << " - 1 - i] = pycp_pop(st); }\n"
+					out << "      PycpOwned callee = pycp_pop(st); (void)callee;\n"
+					out << "      Pycp::Object* argv[" << sz << "];\n"
+					out << "      for (std::size_t i = 0; i < " << nargs << "; ++i) argv[i] = args[i].get();\n"
+					out << "      Pycp::Object* ret = nullptr;\n"
+					out << "      try { ret = " << FN_PREFIX << direct_idx << "(nullptr, argv, " << nargs << "); }\n"
+					out << "      catch (...) { Pycp::RethrowWithPosition(" << cpp_string_literal(src) << ", " << lineno << "); }\n"
+					out << "      pycp_push_owned(st, ret); }  // direct call -> " << callee_name << "\n"
+				} else {
+					out << "    { PycpOwned args[" << sz << "];\n"
+					out << "      for (std::size_t i = 0; i < " << nargs << "; ++i) { args[" << nargs << " - 1 - i] = pycp_pop(st); }\n"
+					out << "      PycpOwned callee = pycp_pop(st);\n"
+					out << "      Pycp::Object* argv[" << sz << "];\n"
+					out << "      for (std::size_t i = 0; i < " << nargs << "; ++i) argv[i] = args[i].get();\n"
+					out << "      Pycp::Object* ret = nullptr;\n"
+					out << "      try {\n"
+					out << "      if (dynamic_cast<Pycp::Class*>(callee.get()) != nullptr) {\n"
+					out << "        ret = static_cast<Pycp::Class*>(callee.get())->instantiate(argv, " << nargs << ");\n"
+					out << "      } else {\n"
+					out << "        ret = Pycp::Call(callee.get(), argv, " << nargs << ");\n"
+					out << "      }\n"
+					out << "      } catch (...) { Pycp::RethrowWithPosition(" << cpp_string_literal(src) << ", " << lineno << "); }\n"
+					out << "      pycp_push_owned(st, ret); }\n"
+				}
 		}
 			"CALL_KW" => {
 				npos = ins.arg_pos
@@ -472,58 +898,50 @@ func emit_function(module, co, co_idx) {
 				if (sz == 0) {
 					sz = 1
 				}
-				out << "    { Pycp::Object* args[" << sz << "];\n"
-				out << "      Pycp::Map* kwargs = Pycp::NewKwargs();\n"
+				out << "    { PycpOwned args[" << sz << "];\n"
+				out << "      PycpOwned kwargs = PycpOwned(Pycp::NewKwargs());\n"
 				for _ in range(nkw) {
-					out << "      { Pycp::Object* kval = st.back(); st.pop_back();\n"
-					out << "        Pycp::Object* kname = st.back(); st.pop_back();\n"
-					out << "        Pycp::KwargsSet(kwargs, kname, kval);\n"
-					out << "        if (kname != nullptr) Pycp::Decref(kname);\n"
-					out << "        if (kval != nullptr) Pycp::Decref(kval); }\n"
+					out << "      { PycpOwned kval = pycp_pop(st);\n"
+					out << "        PycpOwned kname = pycp_pop(st);\n"
+					out << "        Pycp::KwargsSet(static_cast<Pycp::Map*>(kwargs.get()), kname.get(), kval.get()); }\n"
 				}
-				out << "      for (std::size_t i = 0; i < " << npos << "; ++i) { args[" << npos << " - 1 - i] = st.back(); st.pop_back(); }\n"
-				out << "      Pycp::Object* callee = st.back(); st.pop_back();\n"
+				out << "      for (std::size_t i = 0; i < " << npos << "; ++i) { args[" << npos << " - 1 - i] = pycp_pop(st); }\n"
+				out << "      PycpOwned callee = pycp_pop(st);\n"
+				out << "      Pycp::Object* argv[" << sz << "];\n"
+				out << "      for (std::size_t i = 0; i < " << npos << "; ++i) argv[i] = args[i].get();\n"
 				out << "      Pycp::Object* ret = nullptr;\n"
 				out << "      try {\n"
-				args_expr = "args"
+				args_expr = "argv"
 				if (npos == 0) {
 					args_expr = "nullptr"
 				}
-				out << "        ret = Pycp::CallKw(callee, " << args_expr << ", " << npos << ", kwargs);\n"
+				out << "        ret = Pycp::CallKw(callee.get(), " << args_expr << ", " << npos << ", static_cast<Pycp::Map*>(kwargs.get()));\n"
 				out << "      } catch (...) { Pycp::RethrowWithPosition(" << cpp_string_literal(src) << ", " << lineno << "); }\n"
-				out << "      Pycp::Decref(kwargs);\n"
-				out << "      for (std::size_t i = 0; i < " << npos << "; ++i) Pycp::Decref(args[i]);\n"
-				out << "      Pycp::Decref(callee);\n"
-				out << "      st.push_back(ret); }\n"
+				out << "      pycp_push_owned(st, ret); }\n"
 		}
 			"MAKE_CLASS" => {
 				out << emit_make_class(module, operand, lineno)
 		}
 			"GET_ITER" => {
-				out << "    { Pycp::Object* obj = st.back(); st.pop_back();\n"
-				out << "      Pycp::Object* it = obj->__iterator__();\n"
-				out << "      Pycp::Decref(obj);\n"
-				out << "      st.push_back(it); }\n"
+				out << "    { PycpOwned obj = pycp_pop(st);\n"
+				out << "      pycp_push_owned(st, obj->__iterator__()); }\n"
 		}
 			"FOR_ITER" => {
-				out << "    { Pycp::Object* it = st.back(); st.pop_back();\n"
+				out << "    { PycpOwned it = pycp_pop(st);\n"
 				out << "      try {\n"
-				out << "        Pycp::Object* elem = it->__next__();\n"
-				out << "        Pycp::Decref(it);\n"
-				out << "        st.push_back(elem);\n"
+				out << "        pycp_push_owned(st, it->__next__());\n"
 				out << "      } catch (const Pycp::StopIteration&) {\n"
-				out << "        Pycp::Decref(it);\n"
 				out << "        goto L_" << pc + operand << ";\n"
 				out << "      }\n"
 				out << "    }\n"
 		}
 			"RETURN" => {
-				out << "    { Pycp::Object* ret = st.back(); st.pop_back();\n"
-				out << "      pycp_cleanup_env(env, st);\n"
-				out << "      return ret; }\n"
+				out << "    { PycpOwned ret = pycp_pop(st);\n"
+				out << "      pycp_release_frame(env);\n"
+				out << "      return ret.release(); }\n"
 		}
 			"RETURN_NONE" => {
-				out << "    pycp_cleanup_env(env, st);\n"
+				out << "    pycp_release_frame(env);\n"
 				out << "    return Pycp::None::instance;\n"
 		}
 			"MATCH_ERROR" => {
@@ -531,7 +949,7 @@ func emit_function(module, co, co_idx) {
 				out << "    throw Pycp::MatchError(\"match expression did not match any branch.\");\n"
 		}
 			"HALT" => {
-				out << "    pycp_cleanup_env(env, st);\n"
+				out << "    pycp_release_frame(env);\n"
 				out << "    return Pycp::None::instance;\n"
 		}
 			unknown_op => {
@@ -541,7 +959,7 @@ func emit_function(module, co, co_idx) {
 		}
 	}
 
-	out << "    pycp_cleanup_env(env, st);\n"
+	out << "    pycp_release_frame(env);\n"
 	out << "    return Pycp::None::instance;\n"
 	out << "}\n\n"
 	return out.str()
@@ -549,7 +967,7 @@ func emit_function(module, co, co_idx) {
 
 // 二元算术指令的发射片段。
 func emit_binary(fn) {
-	return "    { Pycp::Object* rhs = st.back(); st.pop_back();\n" + "      Pycp::Object* lhs = st.back(); st.pop_back();\n" + "      Pycp::Object* res = Pycp::" + fn + "(lhs, rhs);\n" + "      Pycp::Decref(lhs); Pycp::Decref(rhs);\n" + "      st.push_back(res); }\n"
+	return "    { PycpOwned rhs = pycp_pop(st);\n" + "      PycpOwned lhs = pycp_pop(st);\n" + "      pycp_push_owned(st, Pycp::" + fn + "(lhs.get(), rhs.get())); }\n"
 }
 
 // MAKE_CLASS 指令的发射片段。
@@ -640,7 +1058,7 @@ func emit_make_class(module, cidx, lineno) {
 				if (fk > 0) {
 					out << ", "
 				}
-				out << "st[deco_base + " << gi << "]"
+				out << "st[deco_base + " << gi << "].get()"
 				fk = fk + 1
 			}
 			out << "};\n"
@@ -670,12 +1088,12 @@ func emit_make_class(module, cidx, lineno) {
 			}
 		}
 		if (has_deco) {
-			out << "      Pycp::BytecodeFunction* mfn" << i << " = new Pycp::BytecodeFunction(" << cpp_string_literal(co.name) << ", " << FN_PREFIX << co_idx << ", env);\n"
+			out << "      Pycp::BytecodeFunction* mfn" << i << " = new Pycp::BytecodeFunction(" << cpp_string_literal(co.name) << ", " << FN_PREFIX << co_idx << ", " << captured_arg(co) << ");  // " << fn_kind_comment(co) << "\n"
 			out << "      Pycp::GC_Track(mfn" << i << ");\n"
 			out << "      mfn" << i << "->set_param_info(" << co.nparams << ", " << co.default_count << ");\n"
 			if (co.default_count > 0) {
 				out << "      { std::vector<Pycp::Object*> defs;\n"
-				out << "        for (std::size_t k = 0; k < " << co.default_count << "; ++k) defs.push_back(st[md_base + " << md_offsets[i] << " + k]);\n"
+				out << "        for (std::size_t k = 0; k < " << co.default_count << "; ++k) defs.push_back(st[md_base + " << md_offsets[i] << " + k].get());\n"
 				out << "        mfn" << i << "->set_defaults(defs);\n"
 				out << "      }\n"
 			}
@@ -685,7 +1103,7 @@ func emit_make_class(module, cidx, lineno) {
 				if (fk > 0) {
 					out << ", "
 				}
-				out << "st[deco_base + " << gi << "]"
+				out << "st[deco_base + " << gi << "].get()"
 				fk = fk + 1
 			}
 			out << "};\n"
@@ -696,12 +1114,12 @@ func emit_make_class(module, cidx, lineno) {
 			out << "        mfn2_" << i << "->set_owner_class(cls);\n"
 			out << "        Pycp::Decref(mfn2_" << i << "); }\n"
 		} else {
-			out << "      Pycp::BytecodeFunction* mfn" << i << " = new Pycp::BytecodeFunction(" << cpp_string_literal(co.name) << ", " << FN_PREFIX << co_idx << ", env);\n"
+			out << "      Pycp::BytecodeFunction* mfn" << i << " = new Pycp::BytecodeFunction(" << cpp_string_literal(co.name) << ", " << FN_PREFIX << co_idx << ", " << captured_arg(co) << ");  // " << fn_kind_comment(co) << "\n"
 			out << "      Pycp::GC_Track(mfn" << i << ");\n"
 			out << "      " << param_info_call("mfn" + S(i), co) << "\n"
 			if (co.default_count > 0) {
 				out << "      { std::vector<Pycp::Object*> defs;\n"
-				out << "        for (std::size_t k = 0; k < " << co.default_count << "; ++k) defs.push_back(st[md_base + " << md_offsets[i] << " + k]);\n"
+				out << "        for (std::size_t k = 0; k < " << co.default_count << "; ++k) defs.push_back(st[md_base + " << md_offsets[i] << " + k].get());\n"
 				out << "        mfn" << i << "->set_defaults(defs);\n"
 				out << "      }\n"
 			}
@@ -712,12 +1130,12 @@ func emit_make_class(module, cidx, lineno) {
 		i = i + 1
 	}
 
-	// 弹出装饰器段与方法默认值段。
-	out << "      for (std::size_t d = 0; d < " << deco_count << "; ++d) { Pycp::Object* deco = st.back(); st.pop_back(); if (deco) Pycp::Decref(deco); }\n"
+	// 弹出装饰器段与方法默认值段（Owned 析构即释放）。
+	out << "      for (std::size_t d = 0; d < " << deco_count << "; ++d) st.pop_back();\n"
 	if (md_total > 0) {
-		out << "      for (std::size_t d = 0; d < " << md_total << "; ++d) { Pycp::Object* dv = st.back(); st.pop_back(); if (dv) Pycp::Decref(dv); }\n"
+		out << "      for (std::size_t d = 0; d < " << md_total << "; ++d) st.pop_back();\n"
 	}
-	out << "      st.push_back(cls); }\n"
+	out << "      pycp_push_owned(st, cls); }\n"
 	return out.str()
 }
 
@@ -745,7 +1163,7 @@ func resolve_deps(modules_map, mod) {
 }
 
 // 单个模块 -> .cpp 内容。
-func emit_module_cpp(module, modname, is_entry, entry_name, deps, kinds, program_entry, library_package_entry, is_package_module, reg_id, default_kind) {
+func emit_module_cpp(module, modname, is_entry, entry_name, deps, kinds, program_entry, library_package_entry, is_package_module, reg_id, default_kind, direct_map, static_builtins) {
 	code_objects = module.code_objects
 	if (code_objects.length() == 0) {
 		return "#error \"AOT: empty module (no code objects).\"\n"
@@ -781,6 +1199,7 @@ func emit_module_cpp(module, modname, is_entry, entry_name, deps, kinds, program
 	out << "#include \"object/PycpFixedList.hpp\"\n"
 	out << "#include \"vm/PycpBytecodeVM.hpp\"\n"
 	out << "#include \"abi/PycpNativeExt.hpp\"\n"
+	out << "#include \"abi/PycpInterop.hpp\"   // Owned/Ref 句柄：操作数栈 RAII 化\n"
 	out << "#include \"object/PycpException.hpp\"\n"
 	out << "#include \"object/PycpExtension.hpp\"\n"
 	out << "#include <vector>\n"
@@ -789,6 +1208,25 @@ func emit_module_cpp(module, modname, is_entry, entry_name, deps, kinds, program
 	out << "#include <memory>\n"
 	out << "#include <iostream>\n"
 	out << "#include <cstddef>\n\n"
+
+	// ---- 静态内置扩展的链接期句柄（第二层直连）----
+	// 只声明本模块实际 import 的静态内置扩展；LOAD_MODULE 将直接调用
+	// PycpModule_<name>() 取模块，跳过 ImportModule 的四层探测。
+	if (static_builtins.length() > 0) {
+		mimp = module.imports
+		declared = 0
+		for sb in static_builtins {
+			if (list_has(mimp, sb)) {
+				out << "// Link-time handle: statically linked builtin extension '" << sb << "'.\n"
+				out << "extern \"C\" Pycp::Module* " << module_init_symbol(sb) << "();\n"
+				declared = declared + 1
+			}
+		}
+		if (declared > 0) {
+			out << "\n"
+		}
+	}
+
 
 	// ---- 全局状态 ----
 	pool = module.const_pool
@@ -803,11 +1241,33 @@ func emit_module_cpp(module, modname, is_entry, entry_name, deps, kinds, program
 	out << "// Pointer to this module's namespace (Module::get_namespace())\n"
 	out << "static std::unordered_map<std::string, Pycp::Object*>* g_mod_ns = nullptr;\n\n"
 
-	// ---- 辅助函数：环境/栈清理 ----
-	out << "static void pycp_cleanup_env(std::shared_ptr<Pycp::BC::Environment>& env, std::vector<Pycp::Object*>& st) {\n"
+	// ---- 操作数栈：RAII 句柄 + 压入/弹出辅助 ----
+	// 栈元素统一为 Owned 句柄（PycpInterop.hpp）：push/pop 自动维护引用计数，
+	// 异常路径（throw）亦能正确释放，消除手写 Incref/Decref 的失衡风险。
+	//   pycp_push        : p 为 Borrowed（常量池 / Environment_Lookup / GetAttr）
+	//                      —— 先 Incref 再入栈，栈持有独立一份引用。
+	//   pycp_push_owned  : p 为 Owned（工厂/运算/调用返回值）—— 直接转交所有权，
+	//                      不额外 Incref。
+	//   pycp_pop         : 弹出栈顶并把所有权交还调用方（Owned 析构即 Decref）。
+	out << "// Operand stack: Owned handles keep push/pop reference-count safe,\n"
+	out << "// including on exception paths.\n"
+	out << "using PycpOwned = Pycp::Owned<Pycp::Object>;\n"
+	out << "static inline void pycp_push(std::vector<PycpOwned>& st, Pycp::Object* p) {\n"
+	out << "    if (p != nullptr) Pycp::Incref(p);\n"
+	out << "    st.emplace_back(p);\n"
+	out << "}\n"
+	out << "static inline void pycp_push_owned(std::vector<PycpOwned>& st, Pycp::Object* p) {\n"
+	out << "    st.emplace_back(p);\n"
+	out << "}\n"
+	out << "static inline PycpOwned pycp_pop(std::vector<PycpOwned>& st) {\n"
+	out << "    PycpOwned v = std::move(st.back());\n"
+	out << "    st.pop_back();\n"
+	out << "    return v;\n"
+	out << "}\n\n"
+
+	// ---- 辅助函数：帧释放（栈由 Owned 析构自动清理） ----
+	out << "static void pycp_release_frame(std::shared_ptr<Pycp::BC::Environment>& env) {\n"
 	out << "    Pycp::Environment_ReleaseFrame(env.get());\n"
-	out << "    for (Pycp::Object* v : st) Pycp::Decref(v);\n"
-	out << "    st.clear();\n"
 	out << "}\n\n"
 
 	// ---- 前向声明 ----
@@ -820,11 +1280,11 @@ func emit_module_cpp(module, modname, is_entry, entry_name, deps, kinds, program
 	// ---- 各代码对象翻译（先 1..n-1，再顶层 0）----
 	for ci in range(nco) {
 		if (ci >= 1) {
-			part = emit_function(module, code_objects[ci], ci)
+			part = emit_function(module, code_objects[ci], ci, direct_map, static_builtins)
 			out << part
 		}
 	}
-	out << emit_function(module, code_objects[0], 0)
+	out << emit_function(module, code_objects[0], 0, direct_map, static_builtins)
 
 	// ---- 常量池预构造 ----
 	out << "static void pycp_init_consts() {\n"
@@ -1009,8 +1469,18 @@ func is_shared_dep(kinds, default_kind, dep) {
 }
 
 // 全模块 -> Map[模块名 -> .cpp 源码]（按模块名升序，注册器编号可复现）。
-func emit_all(modules_map, entry_name, kinds, default_kind, program_entry, library_package_entry, package_names) {
+//   enable_direct_calls : 是否启用直调优化（--aot-direct-calls）。关闭时
+//                         direct_map 为空，全部调用走 Pycp::Call（旧行为）。
+func emit_all(modules_map, entry_name, kinds, default_kind, program_entry, library_package_entry, package_names, enable_direct_calls, static_builtins) {
 	result = Map()
+	// 直调判据在【整个闭世界】上一次性扫描，再按定义所在模块分发：
+	// pycp_fn_N 是 static 符号，只有定义模块内的调用点可直调。
+	direct_all = Map()
+	direct_ok = Map()
+	if (enable_direct_calls == True) {
+		direct_all = analyze_direct_calls(modules_map)
+		direct_ok = direct_all["ok"]
+	}
 	names = sorted_map_keys(modules_map)
 	reg_id = 0
 	for name in names {
@@ -1027,8 +1497,16 @@ func emit_all(modules_map, entry_name, kinds, default_kind, program_entry, libra
 				}
 			}
 		}
+		// 本模块可直调的全局函数：name -> code_idx
+		direct_map = Map()
+		for dn in direct_ok.keys() {
+			info = direct_ok[dn]
+			if (info["module"] == name) {
+				direct_map[dn] = info["code_idx"]
+			}
+		}
 		deps = resolve_deps(modules_map, mod)
-		result[name] = emit_module_cpp(mod, name, is_entry, ENTRY_FN_NAME, deps, kinds, program_entry, library_package_entry, is_pkg, reg_id, default_kind)
+		result[name] = emit_module_cpp(mod, name, is_entry, ENTRY_FN_NAME, deps, kinds, program_entry, library_package_entry, is_pkg, reg_id, default_kind, direct_map, static_builtins)
 		reg_id = reg_id + 1
 	}
 	return result

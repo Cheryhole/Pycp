@@ -173,6 +173,44 @@ cd hello && cmake -S . -B build && cmake --build build
 - 全静态自包含：`--compile-runtime=static --compile-modules=static`。
 - 被 ≥2 个链接目标引用的 `static` 模块会自动提升为 `shared`（`--compile-runtime=static` 与任何动态模块组合直接报错）。
 
+### C++ 与脚本对象互操作
+
+`include/abi/PycpInterop.hpp` 提供一层增量互操作 API（不改动既有 `Object` / `Module` / `Function` 签名）：
+
+```cpp
+#include "abi/PycpInterop.hpp"
+
+// 所有权句柄：唯一致力于把「手写 Incref/Decref」换成 RAII。
+Pycp::Owned<Pycp::Object> n = Pycp::make_integer(42);
+Pycp::Owned<Pycp::Object> s = Pycp::make_string("hi");
+Pycp::Owned<Pycp::Object> l = Pycp::make_list({n.get(), s.get()});
+
+// 句柄运算符：一律转发 ABI 自由函数（Add/Sub/Compare/GetItem/Call/Contains），
+// 保证 C++ 侧、AOT 产物、解释器三者语义一致。
+Pycp::Owned<Pycp::Object> m = n + n;      // -> Pycp::Add
+Pycp::Owned<Pycp::Object> e = n == n;     // -> Pycp::Compare(..., kEq)
+Pycp::Owned<Pycp::Object> it = l[Pycp::make_integer(0).get()];
+
+// 模块代理：懒加载 + 每调用点缓存，语法上直接调用。
+PYCP_IMPORT(io);
+io.call("print", s.get());
+Pycp::Owned<Pycp::Object> v = io.attr("some_value");   // 对象导入（变量/常量/类型/函数）
+```
+
+**为什么不在 `Object` 上重载运算符**：全仓（VM / AOT / 扩展）一律传裸 `Object*`，成员运算符对指针不生效；且 `operator==` 会与 `ptr == nullptr` 惯用法冲突，`operator bool` 会改变 `if (obj)` 语义，`Compare` 的身份短路 / 数值提升 / 特例策略也必须保持单点。因此运算符只放在 `Owned`/`Ref` 句柄上，并 100% 转发 ABI 自由函数；脚本侧的自定义类仍经 ABI → `Instance` → 类内魔术方法，行为不变。
+
+**AOT 生成侧的函数分类与开关**：
+
+| 形态 | 判据 | 运行时载体 | 调用方式 |
+|---|---|---|---|
+| Native | C++ 扩展内置 | `Function`（容器形态 `PycpCFunction`） | `Function::invoke` / `Pycp::Call` |
+| Direct | 无捕获（`free_names` 为空） | `BytecodeFunction`，`captured = nullptr` | 可直调；否则 `Pycp::Call` |
+| Closure | 捕获外层变量 | `BytecodeFunction` + `Environment` 捕获链 | `Pycp::Call` |
+
+- `--aot-direct-calls=on`：对「顶层定义、未被重绑定、未逃逸、形参完全静态可知」的模块级函数发射直接 C++ 调用（省掉 `Environment_Lookup` 哈希 + `Call` 虚分派 + `BindParams`）。判据不满足即自动回退 `Pycp::Call`，默认关闭。
+- `--aot-static-import=on`（默认）：静态链入的内置扩展通过 `extern "C" PycpModule_<name>()` 链接期直接取模块，跳过 `ImportModule` 的四层探测。
+- `--show-imports` 会同时打印直调判据明细（`direct` / `rejected` 及原因），便于人工核对。
+
 ## 项目结构
 
 ```

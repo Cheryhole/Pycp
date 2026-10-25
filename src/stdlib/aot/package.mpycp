@@ -25,7 +25,7 @@ from util import S, sorted_map_keys, map_has, list_has, starts_with, str_len, su
 from util import sanitize_identifier, cpp_string_literal
 from sdk import locate
 from plan import build_plan
-from emit import emit_all, resolve_deps
+from emit import emit_all, resolve_deps, analyze_direct_calls
 from project import emit_cmake
 
 moduletools.as_program()
@@ -172,6 +172,14 @@ func print_help() {
 	io.print("  --compile-modules=shared|static       global kind of translated modules")
 	io.print("                                        (default shared).")
 	io.print("  --compile-module:<name>=shared|static per-module override.")
+	io.print("  --aot-direct-calls=on|off             emit direct C++ calls for module-level")
+	io.print("                                        functions proven non-capturing,")
+	io.print("                                        never re-bound and non-escaping")
+	io.print("                                        (default off).")
+	io.print("  --aot-static-import=on|off            use link-time module handles for")
+	io.print("                                        statically linked builtin extensions,")
+	io.print("                                        skipping ImportModule probing")
+	io.print("                                        (default on).")
 	io.print("  --show-imports                        print the import resolution")
 	io.print("                                        manifest and per-module link-kind table.")
 	io.print("  -h, --help                            show this help and exit.")
@@ -218,6 +226,8 @@ func main(argv) {
 	default_kind = "shared"
 	overrides = Map()
 	show_imports = False
+	direct_calls = False
+	static_import = True
 	argc = argv.length()
 	for ai in range(argc) {
 		if (ai >= 3) {
@@ -238,6 +248,14 @@ func main(argv) {
 				}
 				"--show-imports" => {
 					show_imports = True
+				}
+				v if starts_with(v, "--aot-direct-calls=") => {
+					// "--aot-direct-calls=" 长度 19，取值从下标 19 开始。
+					direct_calls = (substr(v, 19, str_len(v)) == "on")
+				}
+				v if starts_with(v, "--aot-static-import=") => {
+					// "--aot-static-import=" 长度 20。
+					static_import = (substr(v, 20, str_len(v)) == "on")
 				}
 				// 其它参数忽略（原 if 链无 else）。
 				_ => 0
@@ -406,7 +424,13 @@ func main(argv) {
 	}
 
 	// 8) 逐模块翻译字节码 -> C++ 源码。
-	sources = emit_all(modules_map, entry_name, kinds, default_kind, program_entry, library_package_entry, pkgs)
+	// 第二层直连名单：静态链入的内置扩展。关闭 --aot-static-import 时传空表，
+	// 生成的代码回退为 ImportModule（仍可行，只是多一层运行时探测）。
+	direct_static = builtin_static
+	if (static_import == False) {
+		direct_static = List()
+	}
+	sources = emit_all(modules_map, entry_name, kinds, default_kind, program_entry, library_package_entry, pkgs, direct_calls, direct_static)
 
 	// 8b) 静态内置扩展：追加链接拉入 / 注册桩源。
 	aux_sources = List()
@@ -508,6 +532,20 @@ func main(argv) {
 			io.print("unresolved  " + on)
 		}
 		io.print("Module kinds (" + S(cmake_modules.length()) + "):")
+		// 直调判据明细：列出可直调 / 不可直调的模块级函数及原因，便于人工核对。
+		if (direct_calls == True) {
+			io.print("Direct calls (enabled):")
+			direct_all = analyze_direct_calls(modules_map)
+			for dn in sorted_map_keys(direct_all["ok"]) {
+				info = direct_all["ok"][dn]
+				io.print("  direct  " + dn + "  -> " + info["module"] + " pycp_fn_" + S(info["code_idx"]))
+			}
+			for dn in sorted_map_keys(direct_all["rejected"]) {
+				io.print("  rejected  " + dn + "  " + direct_all["rejected"][dn])
+			}
+		} else {
+			io.print("Direct calls (disabled)")
+		}
 		for mt in cmake_modules {
 			reason = mt["reason"]
 			if (reason == None) {
