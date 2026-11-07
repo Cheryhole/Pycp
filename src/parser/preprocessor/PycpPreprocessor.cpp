@@ -17,6 +17,7 @@
 // 由 PycpParser.y 的 parsef 与 PycpMain.cpp 的 -p/--preprocess 分支调用。
 
 #include "parser/preprocessor/PycpPreprocessor.hpp"
+#include "object/PycpDiagnostics.hpp"
 
 #include <cctype>
 #include <cstdio>
@@ -55,9 +56,8 @@ bool IsValidMacroName(const std::string& name) {
 
 void ReportDirectiveError(Context& ctx, const std::string& msg) {
     ctx.error = true;
-    std::cerr << "File \"" << (ctx.source_path ? *ctx.source_path : "") << "\", line "
-              << ctx.line << "\n";
-    std::cerr << msg << "\n";
+    const std::string path = ctx.source_path ? *ctx.source_path : "";
+    std::cerr << ::Pycp::Diag::FormatLocation(path, ctx.line, -1) << msg << "\n";
 }
 
 // 消息插值：扫描 text 中的 #{...} 与 \#{...}。
@@ -130,22 +130,25 @@ std::string ResolveIncludePath(const std::string& path,
 bool ExpandFileInto(const std::string& path, Context& ctx, std::string& out) {
     const std::string resolved = ResolveIncludePath(path, ctx.source_path
         ? *ctx.source_path : std::string());
+    const std::string diag_path = ctx.source_path ? *ctx.source_path : "";
     if (ctx.expanding->count(resolved)) {
         // 已在展开链中：防止递归环。
-        std::cerr << "File \"" << (ctx.source_path ? *ctx.source_path : "") << "\", line "
-                  << ctx.line << "\n";
-        std::cerr << "expand: circular include detected for file: " << resolved << "\n";
+        std::cerr << ::Pycp::Diag::FormatLocation(diag_path, ctx.line, -1)
+                  << "expand: circular include detected for file: " << resolved << "\n";
         return false;
     }
     std::ifstream f(resolved, std::ios::binary);
     if (!f) {
-        std::cerr << "File \"" << (ctx.source_path ? *ctx.source_path : "") << "\", line "
-                  << ctx.line << "\n";
-        std::cerr << "expand: file not found: " << resolved << "\n";
+        std::cerr << ::Pycp::Diag::FormatLocation(diag_path, ctx.line, -1)
+                  << "expand: file not found: " << resolved << "\n";
         return false;
     }
     std::string content((std::istreambuf_iterator<char>(f)),
                         std::istreambuf_iterator<char>());
+
+    // 登记被包含文件的原始源码；行指令会把诊断路径改写为该文件，
+    // 缓存需能按此路径命中，否则回退两行格式。
+    ::Pycp::Diag::RegisterSource(resolved, content);
 
     // 递归预处理该文件内容（独立的条件栈 / 元数据上下文，但共享替换表与宏表）。
     std::set<std::string> child_expanding = *ctx.expanding;

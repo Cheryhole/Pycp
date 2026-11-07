@@ -15,13 +15,18 @@ class Object;
 //
 // 所有 Pycp 抛出的错误均继承自 Exception。Exception 除携带错误
 // 描述（msg）外，可选携带出错文件路径（file）与行号（lineno），
-// 用于按如下两行格式输出：
+// 用于按 Python 风格输出：
 //
 //   File "<file>", line <lineno>
+//       <出错行源码原文>
+//       ^
 //   <error>
 //
 // 其中 <file> 为出错文件路径，<lineno> 为行号，<error> 为具体描述。
-// what() 仅返回错误描述（不带任何前缀），format() 负责拼装两行格式。
+// what() 仅返回错误描述（不带任何前缀）；format() 负责拼装位置块
+// （实现见 PycpDiagnostics.cpp，与编译期报错共用 Diag::FormatLocation）。
+// 源码不可得（AOT 独立进程 / .cpycp / 原生模块）时自动回退为两行格式；
+// what() 为空时返回空串（错误已由解析层直接打印，不重复输出）。
 // =============================================================
 // 标记 PYCP_API：Windows shared 运行时下导出，保证跨 DLL 抛出/捕获异常时
 // RTTI 一致（MSVC 跨 DLL catch 自定义异常类型须该类导出）。
@@ -29,6 +34,9 @@ class PYCP_API Exception : public std::runtime_error{
 	public:
 		std::string file;   // 出错文件路径（空表示无位置信息）
 		int lineno = -1;    // 出错行号（-1 表示未知）
+		// 是否显示位置块。文件级错误（如 FileNotFoundError）置 false：
+		// 它们没有「出错行源码」可回显，且不应被调用点位置污染文案。
+		bool show_location = true;
 
 		explicit Exception(const std::string& msg)
 				: std::runtime_error(msg) {}
@@ -36,12 +44,10 @@ class PYCP_API Exception : public std::runtime_error{
 		Exception(const std::string& file_, int lineno_, const std::string& msg)
 				: std::runtime_error(msg), file(file_), lineno(lineno_) {}
 
-		// 输出两行格式；无文件路径时仅输出错误描述。
-		std::string format() const {
-			if (file.empty()) return what();
-			return "File \"" + file + "\", line " + std::to_string(lineno) + "\n" + what();
-		}
-};
+		// 输出 Python 风格位置块 + 错误描述；空消息返回空串（不重复输出）。
+		// 实现位于 PycpDiagnostics.cpp，与编译期报错共用同一格式化入口。
+		std::string format() const;
+		};
 
 // 类型错误：对不支持的类型的对象执行运算、调用非可调用对象等
 class TypeError : public Exception {
@@ -170,6 +176,18 @@ class IOError : public Exception {
 		IOError(const std::string& file_, int lineno_, const std::string
 & msg)
 				: Exception(file_, lineno_, "IOError: " + msg) {}
+};
+
+// 文件不存在 / 不可读：入口 .pycp 打不开、预处理 # expand 目标缺失等。
+// 对齐 Python 的 FileNotFoundError 文案（不带位置，因为无源码行可回显）。
+class FileNotFoundError : public Exception {
+	public:
+		explicit FileNotFoundError(const std::string& msg)
+				: Exception("FileNotFoundError: " + msg) { show_location = false; }
+		FileNotFoundError(const std::string& file_, int lineno_, const std::string& msg)
+				: Exception(file_, lineno_, "FileNotFoundError: " + msg) {
+			show_location = false;
+		}
 };
 
 } // namespace Pycp

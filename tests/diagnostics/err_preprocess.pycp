@@ -1,0 +1,3 @@
+import io
+# expand NO_SUCH_INCLUDE
+io.print("hi")

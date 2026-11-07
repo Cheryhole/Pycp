@@ -2,6 +2,7 @@
 #include "codegen/PycpCodegen.hpp"
 #include "parser/PycpAstNode.hpp"
 #include "object/PycpException.hpp"
+#include "object/PycpDiagnostics.hpp"
 #include "object/PycpConfig.hpp"
 
 #include <fstream>
@@ -74,6 +75,9 @@ BC::Module ModuleLoader::compile_string(const std::string& src,
 	// 重置上一次 REPL 行的错误计数与源路径，避免沿用旧状态。
 	Pycp_parse_error_count = 0;
 	g_current_source_path = name;
+
+	// REPL 输入同样登记源码，使运行期异常能回显出错行。
+	Pycp::Diag::RegisterSource(name, src);
 
 	Pycp::Ast::Node* ast = parse(src);
 	if (ast == nullptr || Pycp_parse_error_count > 0) {

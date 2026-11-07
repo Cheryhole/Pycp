@@ -4,6 +4,7 @@
 #include "parser/PycpAstNode.hpp"
 #include "PycpParser.hpp"
 #include "parser/escape_handler.hpp"
+#include "object/PycpDiagnostics.hpp"
 
 using namespace Pycp::Ast;
 
@@ -121,8 +122,7 @@ of       { brk_expr_ctx = 1; return KW_OF; }
 		Pycplval.text = new std::string(
 			std::to_string(std::stoll(Pycptext, nullptr, 16)));
 	} catch (const std::out_of_range&) {
-		std::cerr << "File \"" << g_current_source_path
-		          << "\", line " << Pycplineno << "\n"
+		std::cerr << Pycp::Diag::FormatLocation(g_current_source_path, Pycplineno, -1)
 		          << "Hexadecimal integer literal out of range: "
 		          << Pycptext << std::endl;
 		g_lexer_error = true;
@@ -185,7 +185,7 @@ of       { brk_expr_ctx = 1; return KW_OF; }
 <COMMENT>"*"+[^*/]	{ /* 吞掉块注释内的星号序列 */ }
 <COMMENT>"*"+	{ /* 吞掉注释结尾前的星号 */ }
 <COMMENT><<EOF>>	{
-	std::cerr << "File \"" << g_current_source_path << "\", line " << Pycplineno << "\nUnterminated comment." << std::endl;
+	std::cerr << Pycp::Diag::FormatLocation(g_current_source_path, Pycplineno, -1) << "Unterminated comment." << std::endl;
 	g_lexer_error = true;
 	return 0;
 }
@@ -272,8 +272,7 @@ of       { brk_expr_ctx = 1; return KW_OF; }
 }
 
 <STRING>\n {
-	std::cerr << "File \"" << g_current_source_path 
-		<< "\", line " << Pycplineno << "\nUnterminated string." << std::endl;
+	std::cerr << Pycp::Diag::FormatLocation(g_current_source_path, Pycplineno, -1) << "Unterminated string." << std::endl;
 	g_lexer_error = true;
 	return 0;
 }
@@ -284,8 +283,7 @@ of       { brk_expr_ctx = 1; return KW_OF; }
 
 [ \t]     { /* 忽略水平空白字符 */ }
 .        { 
-	std::cerr << "File \"" << g_current_source_path 
-		<< "\", line " << Pycplineno << "\nUnexpected character: " << Pycptext << std::endl;
+	std::cerr << Pycp::Diag::FormatLocation(g_current_source_path, Pycplineno, -1) << "Unexpected character: " << Pycptext << std::endl;
 	g_lexer_error = true;
 	return 0;
 }

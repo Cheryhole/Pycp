@@ -7,6 +7,8 @@
 #include "parser/PycpAstNode.hpp"
 #include "PycpLexer.hpp"
 #include "parser/preprocessor/PycpPreprocessor.hpp"
+#include "object/PycpDiagnostics.hpp"
+#include "object/PycpException.hpp"
 
 using namespace Pycp::Ast;
 
@@ -31,14 +33,13 @@ extern void Pycp_delete_buffer(YY_BUFFER_STATE);
 // 使后续 ModuleLoader 抛出空消息异常中止编译（错误内容已在此直接输出）。
 extern int Pycp_parse_error_count;
 
-// 报语法错误：与 Python 一致在【解析期】报为 SyntaxError，输出两行格式
-// File "<file>", line N[, column M]  +  SyntaxError: <msg>，并递增错误计数
-// 使编译中止。不回显源码行（lexer/parser 未保留原始行文本），故无 caret 指示。
+// 报语法错误：与 Python 一致在【解析期】报为 SyntaxError，输出
+// File "<file>", line N + 源码行 + caret + SyntaxError: <msg>，并递增错误计数
+// 使编译中止。源码行由 Diag 缓存提供（parsef 已登记），未登记时自动回退。
 static void report_syntax_error(int line, const std::string& msg, int column) {
 	++Pycp_parse_error_count;
-	std::cerr << "File \"" << g_current_source_path << "\", line " << line;
-	if (column >= 0) std::cerr << ", column " << column;
-	std::cerr << "\nSyntaxError: " << msg << std::endl;
+	std::cerr << Pycp::Diag::FormatLocation(g_current_source_path, line, column)
+	          << "SyntaxError: " << msg << std::endl;
 }
 
 // 构建函数表达式节点：把解析期收集的 Param* 列表折叠为按值持有的
@@ -1490,8 +1491,9 @@ void Pycperror(Node*& _, const char *s) {
 	if (std::strcmp(s, "syntax error") == 0) {
 		s = "SyntaxError: invalid syntax";
 	}
-	// 两行格式：File "<file>", line <lineno>\n<error>
-	std::cerr << "File \"" << g_current_source_path << "\", line " << Pycplineno << "\n" << s << std::endl;
+	// Python 风格位置块（File 行 + 源码行 + caret）+ 错误文案。
+	std::cerr << Pycp::Diag::FormatLocation(g_current_source_path, Pycplineno, -1)
+	          << s << std::endl;
 }
 
 Node* parse(const std::string& text){
@@ -1517,10 +1519,20 @@ Node* parsef(const std::string& path){
 	g_current_source_path = path;
 
 	std::ifstream file(path);
+	if (!file) {
+		// 文件不存在 / 不可读：明确报错，避免空文本被解析成
+		// `SyntaxError: invalid syntax`（曾出现在 pycp -m aot 入口路径）。
+		throw Pycp::FileNotFoundError(
+			"No such file or directory: '" + path + "'");
+	}
 	std::string text((std::istreambuf_iterator<char>(file)),
 					 std::istreambuf_iterator<char>());
 
 	file.close();
+
+	// 登记【原始】源码文本供诊断回显。必须登记原始文本而非预处理产物：
+	// 预处理会插入行指令改写行号与文件名，回显需按原始物理行号。
+	Pycp::Diag::RegisterSource(path, text);
 
 	// 文本层预处理（# replace / # define / 行指令保留）：
 	// 失败时错误已按 "File \"<path>\", line <n>" 两行格式输出，返回 nullptr 中止。

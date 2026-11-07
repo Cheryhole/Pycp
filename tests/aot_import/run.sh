@@ -86,15 +86,23 @@ check() {
 }
 
 # --- 场景 1：两个 .gen.cpp 一起直接链接 ---
+# --aot-static-import 默认开启时会生成注册桩（extern "C" PycpModule_<name>
+# 指向全部内置扩展），故把全部 libPycpExt_*.a 与桩一起链接；静态库按需
+# 拉取成员，不会造成重复定义。
+BUILTIN_STATIC="$(find "$DIST/lib" -name 'libPycpExt_*.a' | sort | tr '\n' ' ')"
+REG_STUB=""
+if [[ -f a_entry/__pycp_builtin_reg.gen.cpp ]]; then
+	REG_STUB="a_entry/__pycp_builtin_reg.gen.cpp"
+fi
 g++ $CXXFLAGS a_entry/__pycp_main.gen.cpp a_entry/b_dep.gen.cpp \
-	$LDFLAGS -o aot_direct 2>&1 | head -5
+	$REG_STUB $BUILTIN_STATIC $LDFLAGS -o aot_direct 2>&1 | head -5
 check "多个 .gen.cpp 直接链接后 import" "aot_direct"
 
 # --- 场景 2：依赖模块编为静态库再链接（不加 --whole-archive）---
 g++ $CXXFLAGS -c a_entry/b_dep.gen.cpp -o b_dep.o 2>&1 | head -5 &&
 	ar rcs libb_dep.a b_dep.o
 g++ $CXXFLAGS a_entry/__pycp_main.gen.cpp -L. -lb_dep \
-	$LDFLAGS -o aot_static 2>&1 | head -5
+	$REG_STUB $BUILTIN_STATIC $LDFLAGS -o aot_static 2>&1 | head -5
 check "依赖编为静态库后 import（无 --whole-archive）" "aot_static"
 
 # --- 新增场景 3：用生成的 CMakeLists.txt 构建并运行 ---

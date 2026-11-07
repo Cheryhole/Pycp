@@ -1274,7 +1274,11 @@ Object* VM::execute(CodeObject* co,
 		// （如除零、类型错误），补充当前位置后重抛。底层异常的类别标签
 		// （如 "ValueError: "）已内嵌在 what() 中，故原样保留。
 		if (e.file.empty()) {
-			throw Exception(cur_file(), cur_line(), e.what());
+			Exception ne(cur_file(), cur_line(), e.what());
+			// 保留「不显示位置块」标记（如 FileNotFoundError），否则
+			// 重构出的基类 Exception 会回显调用点源码行，污染文件级错误。
+			ne.show_location = e.show_location;
+			throw ne;
 		}
 		throw;
 	}

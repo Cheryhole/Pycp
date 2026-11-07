@@ -220,6 +220,7 @@ set(PYCP_RUNTIME_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/object/PycpIterator.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/object/PycpRange.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/object/PycpStringStream.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/object/PycpDiagnostics.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/object/PycpMagic.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/object/PycpExtension.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/object/PycpFile.cpp
