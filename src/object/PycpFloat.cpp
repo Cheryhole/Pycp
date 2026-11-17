@@ -206,15 +206,14 @@ Object* Float::__power__(Object* other){
 	return New<Float>(std::pow(this->_value, r));
 }
 
-// 比较运算：仅支持数值族（Integer/Boolean/Float）。返回小整数池
-// Integer 0/1（PERMANENT，由 ABI Compare 返回给 VM，栈持有引用但无需
-// 额外 Decref——池对象常驻）。
+// 比较运算：仅支持数值族（Integer/Boolean/Float）。返回 Owned
+// Boolean（True/False）。
 Object* Float::__less_than__(Object* other){
 	double r;
 	if (!float_operand(other, &r)){
 		throw TypeError("Unsupported to compare.");
 	}
-	return this->_value < r ? Integer::instances[1] : Integer::instances[0];
+	return this->_value < r ? Boolean::True() : Boolean::False();
 }
 
 Object* Float::__less_equal__(Object* other){
@@ -222,7 +221,7 @@ Object* Float::__less_equal__(Object* other){
 	if (!float_operand(other, &r)){
 		throw TypeError("Unsupported to compare.");
 	}
-	return this->_value <= r ? Integer::instances[1] : Integer::instances[0];
+	return this->_value <= r ? Boolean::True() : Boolean::False();
 }
 
 Object* Float::__equal__(Object* other){
@@ -248,7 +247,7 @@ Object* Float::__greater_than__(Object* other){
 	if (!float_operand(other, &r)){
 		throw TypeError("Unsupported to compare.");
 	}
-	return this->_value > r ? Integer::instances[1] : Integer::instances[0];
+	return this->_value > r ? Boolean::True() : Boolean::False();
 }
 
 Object* Float::__greater_equal__(Object* other){
@@ -256,7 +255,7 @@ Object* Float::__greater_equal__(Object* other){
 	if (!float_operand(other, &r)){
 		throw TypeError("Unsupported to compare.");
 	}
-	return this->_value >= r ? Integer::instances[1] : Integer::instances[0];
+	return this->_value >= r ? Boolean::True() : Boolean::False();
 }
 
 // Float 全部方法的方法表（一元/算术/比较等魔术方法，native 为 nullptr）。

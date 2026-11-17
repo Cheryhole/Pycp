@@ -86,6 +86,11 @@ int64_t Integer::get_value() const{
 }
 
 Object* Integer::FromLong(long long value){
+	// 小整数池命中：返回 PERMANENT 单例，避免每次运算都 New<Integer>。
+	// 池对象由 Initialize 创建并 GC_AddRoot，Refcount 由 Decref 复位为 1。
+	if (value >= 0 && value < PYCP_INTEGER_INSTANCES && instances[value] != nullptr) {
+		return instances[value];
+	}
 	return New<Integer>(static_cast<int64_t>(value));
 }
 
@@ -268,14 +273,13 @@ Object* Integer::__right_shift__(Object* other){
 	return New<Integer>(static_cast<int64_t>(r));
 }
 
-// 比较运算符：支持数值族（Integer/Boolean/Float/Decimal）。返回小整数池
-// Integer 0/1（PERMANENT，由 ABI Compare 返回给 VM，栈持有引用但无需
-// 额外 Decref——池对象常驻）。
+// 比较运算符：支持数值族（Integer/Boolean/Float/Decimal）。返回 Owned
+// Boolean（True/False），与相等/不等及 ABI Compare 的结果类型一致。
 Object* Integer::__less_than__(Object* other){
 	if (other == nullptr) throw TypeError("Unsupported to compare.");
 	if (Float* f = as_float(other)){
 		return static_cast<double>(this->_value) < f->get_value()
-			? instances[1] : instances[0];
+			? Boolean::True() : Boolean::False();
 	}
 	if (Decimal* d = as_decimal(other)){
 		return int_op_decimal(this->_value, d, &Decimal::__less_than__);
@@ -284,14 +288,14 @@ Object* Integer::__less_than__(Object* other){
 		throw TypeError("Unsupported to compare.");
 	}
 	return this->_value < static_cast<Integer*>(other)->_value
-		? instances[1] : instances[0];
+		? Boolean::True() : Boolean::False();
 }
 
 Object* Integer::__less_equal__(Object* other){
 	if (other == nullptr) throw TypeError("Unsupported to compare.");
 	if (Float* f = as_float(other)){
 		return static_cast<double>(this->_value) <= f->get_value()
-			? instances[1] : instances[0];
+			? Boolean::True() : Boolean::False();
 	}
 	if (Decimal* d = as_decimal(other)){
 		return int_op_decimal(this->_value, d, &Decimal::__less_equal__);
@@ -300,7 +304,7 @@ Object* Integer::__less_equal__(Object* other){
 		throw TypeError("Unsupported to compare.");
 	}
 	return this->_value <= static_cast<Integer*>(other)->_value
-		? instances[1] : instances[0];
+		? Boolean::True() : Boolean::False();
 }
 
 Object* Integer::__equal__(Object* other){
@@ -348,7 +352,7 @@ Object* Integer::__greater_than__(Object* other){
 	if (other == nullptr) throw TypeError("Unsupported to compare.");
 	if (Float* f = as_float(other)){
 		return static_cast<double>(this->_value) > f->get_value()
-			? instances[1] : instances[0];
+			? Boolean::True() : Boolean::False();
 	}
 	if (Decimal* d = as_decimal(other)){
 		return int_op_decimal(this->_value, d, &Decimal::__greater_than__);
@@ -357,14 +361,14 @@ Object* Integer::__greater_than__(Object* other){
 		throw TypeError("Unsupported to compare.");
 	}
 	return this->_value > static_cast<Integer*>(other)->_value
-		? instances[1] : instances[0];
+		? Boolean::True() : Boolean::False();
 }
 
 Object* Integer::__greater_equal__(Object* other){
 	if (other == nullptr) throw TypeError("Unsupported to compare.");
 	if (Float* f = as_float(other)){
 		return static_cast<double>(this->_value) >= f->get_value()
-			? instances[1] : instances[0];
+			? Boolean::True() : Boolean::False();
 	}
 	if (Decimal* d = as_decimal(other)){
 		return int_op_decimal(this->_value, d, &Decimal::__greater_equal__);
@@ -373,7 +377,7 @@ Object* Integer::__greater_equal__(Object* other){
 		throw TypeError("Unsupported to compare.");
 	}
 	return this->_value >= static_cast<Integer*>(other)->_value
-		? instances[1] : instances[0];
+		? Boolean::True() : Boolean::False();
 }
 
 // Integer 全部方法的方法表（一元/算术/比较等魔术方法，native 为 nullptr）。

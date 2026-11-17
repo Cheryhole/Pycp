@@ -88,7 +88,7 @@ check_ok "<< 返回自身，支持链式" chaining.pycp \
 
 echo "== 3) 多类型右值 =="
 check_ok "任意对象经 __string__ 入流" types.pycp \
-	"builtin True|1.5|[1, 2]|s|" "user P(7)!P(0)" "map_len 1" \
+	"builtin True|1.5|[1, 2]|s|" "user P(7)!P(0)" "map_len True" \
 	"utf8 中文abc 9" "TYPES PASS"
 
 echo "== 4) clear() =="

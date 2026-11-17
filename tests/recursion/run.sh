@@ -120,7 +120,7 @@ check_ok "两函数循环体内同名变量交叉调用互不影响" local_isola
 
 echo "== 7) 作用域规则（读全局 / 重绑同名 / 容器改全局） =="
 check_ok "只读全局与容器改全局" scope_global_read.pycp \
-	"read_global 1 0" "container 3" "rec_read 4" "SCOPE_GLOBAL PASS"
+	"read_global True False" "container 3" "rec_read 4" "SCOPE_GLOBAL PASS"
 check_reject "函数内重绑同名全局 → NameError" err_global_rebind.pycp \
 	"NameError" "name 'total' is not defined"
 

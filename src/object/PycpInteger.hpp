@@ -1,7 +1,11 @@
 #ifndef PYCP_INTEGER_HPP
 #define PYCP_INTEGER_HPP
 
-#define PYCP_INTEGER_INSTANCES 100
+// 小整数池：缓存 [0, PYCP_INTEGER_INSTANCES) 的 Integer 对象。
+// instances[0] == 0、instances[1] == 1 的索引映射是全仓约定（Boolean /
+// Float / Decimal / File / None 等直接取这两个槽），不可改变；扩大池只需
+// 增大上界。FromLong 命中池可显著降低整数密集循环的装箱开销。
+#define PYCP_INTEGER_INSTANCES 257
 
 #include "object/PycpObject.hpp"
 #include "object/PycpMethodTable.hpp"   // MethodEntry / MethodTableFn
@@ -44,7 +48,7 @@ class PYCP_API Integer : public Object{
 		Object* __left_shift__(Object*) override;
 		Object* __right_shift__(Object*) override;
 
-		// 比较运算符：仅支持同类型 Integer，返回小整数池 Integer 0/1（PERMANENT）。
+		// 比较运算符：仅支持同类型 Integer，返回 Owned Boolean。
 		Object* __less_than__(Object*) override;
 		Object* __less_equal__(Object*) override;
 		Object* __equal__(Object*) override;
@@ -73,9 +77,9 @@ template <> struct TypeTraits<Integer> {
 
 } // namespace Pycp
 
-// 对象相等判定辅助：调用 a->__equal__(b)，读取返回的 Integer 0/1 后释放该
-// 临时结果（避免每次比较泄漏一个 Integer 对象）。放在 Integer 完整类型可见
-// 处定义，调用方无需手动 Decref。
+// 对象相等判定辅助：调用 a->__equal__(b)，读取返回的 Boolean 0/1 后释放该
+// 临时结果（避免每次比较泄漏一个 Boolean/Integer 对象）。放在 Integer 完整
+// 类型可见处定义，调用方无需手动 Decref。
 inline bool Pycp::object_equal(Pycp::Object* a, Pycp::Object* b) {
 	Pycp::Object* r = a->__equal__(b);
 	int64_t v = static_cast<Pycp::Integer*>(r)->get_value();

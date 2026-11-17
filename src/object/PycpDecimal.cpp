@@ -377,7 +377,7 @@ Object* Decimal::__power__(Object* other){
 }
 
 // ------------------------------------------------------------
-// 比较运算（返回小整数池 Integer 0/1，PERMANENT）
+// 比较运算（返回 Owned Boolean）
 // ------------------------------------------------------------
 Object* Decimal::__less_than__(Object* other){
 	const mpd_t* d; int64_t i;
@@ -387,11 +387,11 @@ Object* Decimal::__less_than__(Object* other){
 			mpd_t* b = dec_from_i64(i);
 			bool r = dec_compare(this->_value, b) < 0;
 			dec_free(b);
-			return r ? Integer::instances[1] : Integer::instances[0];
+			return r ? Boolean::True() : Boolean::False();
 		}
 		case DecRhs::kFloat:
 			return this->to_double() < static_cast<Float*>(other)->get_value()
-				? Integer::instances[1] : Integer::instances[0];
+				? Boolean::True() : Boolean::False();
 		default:
 			throw TypeError("Unsupported to compare.");
 	}
@@ -405,11 +405,11 @@ Object* Decimal::__less_equal__(Object* other){
 			mpd_t* b = dec_from_i64(i);
 			bool r = dec_compare(this->_value, b) <= 0;
 			dec_free(b);
-			return r ? Integer::instances[1] : Integer::instances[0];
+			return r ? Boolean::True() : Boolean::False();
 		}
 		case DecRhs::kFloat:
 			return this->to_double() <= static_cast<Float*>(other)->get_value()
-				? Integer::instances[1] : Integer::instances[0];
+				? Boolean::True() : Boolean::False();
 		default:
 			throw TypeError("Unsupported to compare.");
 	}
@@ -470,11 +470,11 @@ Object* Decimal::__greater_than__(Object* other){
 			mpd_t* b = dec_from_i64(i);
 			bool r = dec_compare(this->_value, b) > 0;
 			dec_free(b);
-			return r ? Integer::instances[1] : Integer::instances[0];
+			return r ? Boolean::True() : Boolean::False();
 		}
 		case DecRhs::kFloat:
 			return this->to_double() > static_cast<Float*>(other)->get_value()
-				? Integer::instances[1] : Integer::instances[0];
+				? Boolean::True() : Boolean::False();
 		default:
 			throw TypeError("Unsupported to compare.");
 	}
@@ -488,11 +488,11 @@ Object* Decimal::__greater_equal__(Object* other){
 			mpd_t* b = dec_from_i64(i);
 			bool r = dec_compare(this->_value, b) >= 0;
 			dec_free(b);
-			return r ? Integer::instances[1] : Integer::instances[0];
+			return r ? Boolean::True() : Boolean::False();
 		}
 		case DecRhs::kFloat:
 			return this->to_double() >= static_cast<Float*>(other)->get_value()
-				? Integer::instances[1] : Integer::instances[0];
+				? Boolean::True() : Boolean::False();
 		default:
 			throw TypeError("Unsupported to compare.");
 	}

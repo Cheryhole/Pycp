@@ -116,8 +116,8 @@ PYCP_API Object* LShift(Object* lhs, Object* rhs);
 PYCP_API Object* RShift(Object* lhs, Object* rhs);
 
 // 比较：op 取值 0~5（LT/LE/EQ/NE/GT/GE），内部按 op 分发到对应比较虚函数。
-// 返回小整数池对象 Integer 0/1（PERMANENT，无需 Decref）。
-// 异类型时 EQ→0、NE→1、其余抛 TypeError（与 VM COMPARE_OP 语义一致）。
+// 返回 Owned Boolean（True/False）。
+// 异类型时 EQ→False、NE→True，其余抛 TypeError（与 VM COMPARE_OP 语义一致）。
 PYCP_API Object* Compare(Object* lhs, Object* rhs, int op);
 
 // 成员测试（`in` 运算符）：转调 container->__contains__(value)，返回 Owned

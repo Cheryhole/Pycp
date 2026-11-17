@@ -42,8 +42,7 @@ class PYCP_API Float : public Object{
 		Object* __division__(Object*) override;
 		Object* __power__(Object*) override;
 
-		// 比较运算符：支持 Integer 与 Float（自动提升），返回小整数池
-		// Integer 0/1（PERMANENT）。
+		// 比较运算符：支持 Integer 与 Float（自动提升），返回 Owned Boolean。
 		Object* __less_than__(Object*) override;
 		Object* __less_equal__(Object*) override;
 		Object* __equal__(Object*) override;

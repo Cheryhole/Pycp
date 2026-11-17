@@ -72,13 +72,13 @@ check_reject() {
 echo "== 1) 基础语义与左结合 =="
 check_ok "<< / >> 基础与链式" basic.pycp \
 	"lshift True True True" "rshift True True True" "roundtrip True" \
-	"chain_l True" "chain_r True" "mixed True True" "cmp 1 1" \
-	"logic 1" "BASIC PASS"
+	"chain_l True" "chain_r True" "mixed True True" "cmp True True" \
+	"logic True" "BASIC PASS"
 
 echo "== 2) 优先级（低于 +/-、高于比较） =="
 check_ok "<< / >> 优先级" precedence.pycp \
 	"add_binds_tighter True" "shift_left_of_add True" "sub_binds_tighter True" \
-	"shift_takes_wide_rhs True" "above_comparison 1" "with_in True" \
+	"shift_takes_wide_rhs True" "above_comparison True" "with_in True" \
 	"with_not True" "mul_binds_tighter True" "shift_left_of_div True" "PRECEDENCE PASS"
 
 echo "== 3) 负左操作数 =="
@@ -90,7 +90,7 @@ echo "== 4) 宽移位（>= 64） =="
 check_ok "宽移位饱和行为" wide.pycp \
 	"wide_l_pos True True True" "wide_l_neg True True True" \
 	"wide_r_pos True True" "wide_r_neg True True True" \
-	"boundary63 1 True" "boundary64 True" "WIDE PASS"
+	"boundary63 True True" "boundary64 True" "WIDE PASS"
 
 echo "== 5) 错误路径 =="
 check_reject "负移位数 → ValueError" err_negative_count.pycp \

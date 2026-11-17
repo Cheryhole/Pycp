@@ -67,7 +67,7 @@ enum class Op : uint8_t {
 	UNARY_NOT   = 0x16,  // a -> Boolean(!IsFalse(a))（逻辑取反 not / !）
 
 	// ---- 比较（操作数: 子操作码 CompareOp）----
-	COMPARE_OP  = 0x20,  // a b -> Integer(0/1)
+	COMPARE_OP  = 0x20,  // a b -> Boolean(True/False)
 	// 成员测试：value container -> Boolean(container.__contains__(value)，
 	// 无 __contains__ 时可迭代回退遍历，皆无抛 TypeError)。
 	CONTAINS_OP = 0x21,

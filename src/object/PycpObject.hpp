@@ -20,6 +20,7 @@ enum class GCFlag : uint32_t{
 	NONE    = 0,
 	MARKED  = 1u << 0,  // 标记-清除阶段：可达
 	PERMANENT = 1u << 1, // 常驻对象（如小整数池），GC 永不回收
+	TRACKED = 1u << 2,  // 对象当前在 g_tracked 中（Decref 快速路径用）
 };
 
 inline GCFlag operator|(GCFlag a, GCFlag b){
@@ -233,7 +234,7 @@ class PYCP_API Object{
 		virtual Object* __left_shift__(Object*);
 		virtual Object* __right_shift__(Object*);
 
-		// 比较运算：返回 Integer 0/1（小整数池对象）。
+		// 比较运算：返回 Owned Boolean（True/False）。
 		// 与 __addition__ 等一致，由 ABI 的 Compare 按操作符分发。
 		virtual Object* __less_than__(Object*);
 		virtual Object* __less_equal__(Object*);
@@ -375,7 +376,7 @@ class Class;
 
 // 引用计数操作（C-ABI 别名 PYCP_Incref/PYCP_Decref），声明于 PycpGC.hpp。
 void Decref(Object* obj);
-// 对象相等判定辅助：调用 a->__equal__(b)，读取返回 Integer 0/1 后释放临时结果。
+// 对象相等判定辅助：调用 a->__equal__(b)，读取返回 Boolean 后释放临时结果。
 // 完整内联定义见 PycpInteger.hpp（依赖 Integer 完整类型）。
 bool object_equal(Object* a, Object* b);
 
