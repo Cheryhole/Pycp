@@ -1,0 +1,15 @@
+// 真值陷阱：Owned::operator== 返回对象而非 bool，explicit operator bool
+// 只表示「非空」，若把 (a == b) 直接用于 C++ if 会恒真。
+import io
+
+if 1 < 2 {
+	io.print("lt yes")
+}
+if 1 == 2 {
+	io.print("eq yes")
+}
+else {
+	io.print("eq no")
+}
+io.print("cmp", 1 == 2, 2 > 1)
+io.print("logic", (1 and 2) == 2, (0 or 3) == 3)

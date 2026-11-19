@@ -8,6 +8,7 @@
 #include "abi/PycpABI.hpp"
 #include "object/PycpClass.hpp"
 #include "object/PycpExtension.hpp" // 扩展唯一对外头（导出宏 + set_* + 参数规范框架）
+#include "object/PycpModuleNativeRegistry.hpp"
 
 namespace Pycp {
 
@@ -62,6 +63,10 @@ Module* make_classtools_module() {
 	// super：运行时函数，返回父类 Class（thread_local self 上下文）。
 	mod->set_function("super", _builtin_super);
 
+	RegisterModuleNativeFunctions(MODULE_NAME, {
+	    {"super", _builtin_super},
+	    {"private", CommonPrivate}, {"public", CommonPublic}, {"readonly", CommonReadonly},
+	});
 	return mod;
 }
 

@@ -89,6 +89,10 @@ std::string format_bind_error(const std::string& name, const BindError& err) {
 
 } // anonymous namespace
 
+std::string FormatNativeBindError(const std::string& name, const BindError& err) {
+	return format_bind_error(name, err);
+}
+
 // =============================================================
 // 常驻空容器
 // =============================================================
@@ -96,7 +100,7 @@ FixedList* EmptyArgs() {
 	static FixedList* empty = [] {
 		FixedList* f = FixedList::New(std::vector<Object*>{});
 		Incref(f);
-		GC_AddRoot(f);
+		GC::AddRoot(f);
 		return f;
 	}();
 	return empty;
@@ -106,7 +110,7 @@ Map* EmptyKwargs() {
 	static Map* empty = [] {
 		Map* m = Map::New();
 		Incref(m);
-		GC_AddRoot(m);
+		GC::AddRoot(m);
 		return m;
 	}();
 	return empty;
@@ -364,7 +368,7 @@ bool ArgResult::given(const char* name) const {
 // =============================================================
 // CompileArgs：校验 + 预计算（一次性）
 // =============================================================
-ArgTable CompileArgs(const char* fn_name, std::initializer_list<ArgSpec> specs) {
+ArgTable CompileArgsImpl(const char* fn_name, const ArgSpec* specs, std::size_t count) {
 	ArgTable t;
 	t.name_ = (fn_name != nullptr) ? fn_name : "";
 
@@ -376,7 +380,8 @@ ArgTable CompileArgs(const char* fn_name, std::initializer_list<ArgSpec> specs) 
 	std::size_t required = 0;     // 位置必填个数
 	std::size_t optional = 0;     // 位置可选个数
 
-	for (const ArgSpec& s : specs) {
+	for (std::size_t si = 0; si < count; ++si) {
+		const ArgSpec& s = specs[si];
 		// 1) 名字合法性
 		if (!is_valid_param_name(s.name)) {
 			throw ValueError(std::string("invalid parameter name '") +
@@ -483,34 +488,58 @@ ArgTable CompileArgs(const char* fn_name, std::initializer_list<ArgSpec> specs) 
 		                         (s.kind == ArgKind::Keyword);
 		if (has_default && s.default_value != nullptr) {
 			Incref(s.default_value);
-			GC_AddRoot(s.default_value);
+			GC::AddRoot(s.default_value);
 		}
 	}
 	return t;
 }
 
+ArgTable CompileArgs(const char* fn_name, std::initializer_list<ArgSpec> specs) {
+	return CompileArgsImpl(fn_name, specs.begin(), specs.size());
+}
+
+ArgTable CompileArgs(const char* fn_name, const std::vector<ArgSpec>& specs) {
+	return CompileArgsImpl(fn_name, specs.data(), specs.size());
+}
+
 // =============================================================
 // ArgTable::Bind
 // =============================================================
-ArgResult ArgTable::Bind(FixedList* args, Map* kwargs) const {
+bool ArgTable::TryBind(FixedList* args, Map* kwargs,
+                       ArgResult& out, BindError& err) const {
 	const std::size_t n = (args != nullptr) ? args->size() : 0;
 
-	// 统一内核完成全部绑定：位置填充 -> *args 收集 -> 关键字分拣 ->
-	// 默认值填充 -> 缺参检查（关键字-only 由内核按位置隐含判定）。
 	BoundArgs bound;
-	BindError err;
 	if (!BindParams(specs_.data(), specs_.size(),
 	                (n > 0) ? args->data() : nullptr, n,
 	                kwargs, bound, err)) {
-		throw TypeError(format_bind_error(name_, err));
+		return false;
 	}
 
-	ArgResult r;
-	r.owner_  = this;
-	r.values_ = std::move(bound.slots);
-	r.given_  = std::move(bound.given);
-	r.owned_  = std::move(bound.owned);
+	out = ArgResult{};
+	out.owner_  = this;
+	out.values_ = std::move(bound.slots);
+	out.given_  = std::move(bound.given);
+	out.owned_  = std::move(bound.owned);
 	bound.owned.clear();   // 所有权已转移，避免 bound 析构时重复释放
+	return true;
+}
+
+ArgResult ArgTable::Bind(FixedList* args, Map* kwargs) const {
+	ArgResult r;
+	BindError err;
+	if (!TryBind(args, kwargs, r, err)) {
+		throw TypeError(format_bind_error(name_, err));
+	}
+	return r;
+}
+
+ArgResult ArgTable::BindLanguage(FixedList* args, Map* kwargs) const {
+	ArgResult r;
+	BindError err;
+	if (!TryBind(args, kwargs, r, err)) {
+		throw TypeError(FormatLanguageBindError(name_, err));
+	}
 	return r;
 }
 

@@ -33,6 +33,8 @@ struct AccessAttrs {
 	bool readonly = false;
 };
 
+class Function;   // AOT 两态函数对象（见 PycpFunction.hpp）
+
 class PYCP_API Module : public Object {
 private:
 	std::string name_;   // 模块名（不含 .pycp 后缀）
@@ -102,6 +104,9 @@ public:
 	//                   先作为元信息登记）。参数个数 / 名字 / 默认值由函数
 	//                   内部经 Extension::CompileArgs 的规范表自行声明与校验。
 	void set_function(const char* name, PycpCFunction fn, bool with_keywords = false);
+	// 绑定已构造的函数对象（Adopt：命名空间接管引用）。
+	// 用于 AOT 生成的 Plain/Keyword 两态函数（flags 已写在 Function 上）。
+	void set_function(const char* name, Function* fn);
 
 	// 绑定普通变量（可被脚本层重新赋值覆盖）。
 	void set_variable(const char* name, Object* value);

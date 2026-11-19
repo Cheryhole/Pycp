@@ -70,7 +70,7 @@ void Decref(Object* obj){
 		return;
 	}
 
-	GC_Untrack(obj);
+	GC::Untrack(obj);
 	delete obj;
 }
 
@@ -78,28 +78,31 @@ void Decref(Object* obj){
 // 分配登记 / 注销
 // =============================================================
 
-void GC_Track(Object* obj){
+void GC::Track(Object* obj){
 	if (obj == nullptr) return;
 	obj->_set_refcount(1);  // 创建即 Owned（refcount = 1）
-	obj->_set_gc_flags(GCFlag::NONE);
+	obj->_set_gc_flags(GCFlag::NONE | GCFlag::TRACKED);
 	g_tracked.insert(obj);
 }
 
-void GC_Untrack(Object* obj){
+void GC::Untrack(Object* obj){
 	if (obj == nullptr) return;
 	g_tracked.erase(obj);
+	// 同步标志：Decref 仍以 g_tracked 为准（悬垂指针不能读对象字段），
+	// 此位供 GC 遍历/调试与未来快速路径使用。
+	obj->_set_gc_flags(obj->_gc_flags() & ~GCFlag::TRACKED);
 }
 
 // =============================================================
 // root 管理
 // =============================================================
 
-void GC_AddRoot(Object* obj){
+void GC::AddRoot(Object* obj){
 	if (obj == nullptr) return;
 	g_roots.insert(obj);
 }
 
-void GC_RemoveRoot(Object* obj){
+void GC::RemoveRoot(Object* obj){
 	if (obj == nullptr) return;
 	g_roots.erase(obj);
 }
@@ -108,7 +111,7 @@ void GC_RemoveRoot(Object* obj){
 // 标记-清除兜底回收
 // =============================================================
 
-void GC_Collect(){
+void GC::Collect(){
 	// 1. 清除所有对象的 MARKED 位（保留 PERMANENT）
 	for (Object* o : g_tracked){
 		o->_clear_mark();
@@ -138,12 +141,12 @@ void GC_Collect(){
 		// 对象共享的子对象），其已从 g_tracked 移除，此处跳过，避免对同一
 		// 内存二次 delete（否则 corrupted double-linked list / double free）。
 		if (g_tracked.count(o) == 0) continue;
-		GC_Untrack(o);
+		GC::Untrack(o);
 		delete o;
 	}
 }
 
-std::size_t GC_LiveCount(){
+std::size_t GC::LiveCount(){
 	return g_tracked.size();
 }
 

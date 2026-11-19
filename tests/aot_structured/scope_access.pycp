@@ -1,0 +1,17 @@
+// self["x"]：模块自由变量读取 + 顶层循环内的模块变量写入
+import io
+
+base = 10
+
+func add(x) {
+	return base + x
+}
+
+io.print("read_global", add(5))
+
+counter = 0
+loop if counter < 3 {
+	counter = counter + 1
+}
+io.print("module_write", counter)
+io.print("SCOPE PASS")

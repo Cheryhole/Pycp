@@ -87,7 +87,7 @@ int64_t Integer::get_value() const{
 
 Object* Integer::FromLong(long long value){
 	// 小整数池命中：返回 PERMANENT 单例，避免每次运算都 New<Integer>。
-	// 池对象由 Initialize 创建并 GC_AddRoot，Refcount 由 Decref 复位为 1。
+	// 池对象由 Initialize 创建并 GC::AddRoot，Refcount 由 Decref 复位为 1。
 	if (value >= 0 && value < PYCP_INTEGER_INSTANCES && instances[value] != nullptr) {
 		return instances[value];
 	}
@@ -432,14 +432,14 @@ void Integer::Initialize(){
 		// 小整数池为常驻对象，永不参与回收
 		Integer::instances[i]->_set_gc_flags(
 			Integer::instances[i]->_gc_flags() | GCFlag::PERMANENT);
-		GC_AddRoot(Integer::instances[i]);
+		GC::AddRoot(Integer::instances[i]);
 	}
 }
 
 void Integer::Finalize(){
 	for (int i = 0; i < PYCP_INTEGER_INSTANCES; i++){
 		if (Integer::instances[i] != nullptr){
-			GC_RemoveRoot(Integer::instances[i]);
+			GC::RemoveRoot(Integer::instances[i]);
 			Integer::instances[i]->_set_gc_flags(
 				Integer::instances[i]->_gc_flags() | GCFlag::NONE);
 			Decref(Integer::instances[i]);

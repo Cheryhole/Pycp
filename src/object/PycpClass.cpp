@@ -54,11 +54,11 @@ void RegisterTypeClass(const std::string& type_name, Class* cls) {
 	auto it = g_type_classes.find(type_name);
 	if (it != g_type_classes.end() && it->second != nullptr) {
 		// 后注册覆盖先前的同名条目（可能为惰性合成类）。
-		GC_RemoveRoot(it->second);
+		GC::RemoveRoot(it->second);
 		Decref(it->second);
 	}
 	Incref(cls);
-	GC_AddRoot(cls);
+	GC::AddRoot(cls);
 	g_type_classes[type_name] = cls;
 }
 
@@ -69,7 +69,7 @@ Class* LookupTypeClass(const std::string& type_name) {
 	// 未登记：惰性合成一个普通 Class（名=类型名，如 None/Function/Module）。
 	// 合成类无构造回调，仅为 typeof/__class__ 提供类对象标识。
 	Class* c = Class::New(type_name);
-	GC_AddRoot(c);
+	GC::AddRoot(c);
 	g_type_classes[type_name] = c;   // 持有 root，不额外 Incref
 	return c;                        // Borrowed
 }
@@ -78,11 +78,11 @@ void RegisterObjectClass(Class* cls) {
 	if (cls == nullptr) return;
 	std::lock_guard<std::mutex> lock(g_type_reg_mutex);
 	if (g_object_class != nullptr) {
-		GC_RemoveRoot(g_object_class);
+		GC::RemoveRoot(g_object_class);
 		Decref(g_object_class);
 	}
 	Incref(cls);
-	GC_AddRoot(cls);
+	GC::AddRoot(cls);
 	g_object_class = cls;
 }
 

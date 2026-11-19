@@ -14,6 +14,7 @@
 #include "object/PycpException.hpp"
 #include "object/PycpConfig.hpp"
 #include "object/PycpExtension.hpp" // 扩展唯一对外头（导出宏 + set_* + 参数规范框架）
+#include "object/PycpModuleNativeRegistry.hpp"
 
 namespace Pycp {
 
@@ -254,6 +255,11 @@ Module* make_moduletools_module() {
 	mod->set_type("Project", _project_ctor, /*initialize=*/nullptr,
 	              /*table=*/nullptr);
 
+	RegisterModuleNativeFunctions(MODULE_NAME, {
+	    {"this", _moduletools_this}, {"as_program", _as_program},
+	    {"as_library", _as_library}, {"role", _role},
+	    {"is_program", _is_program}, {"is_library", _is_library},
+	});
 	return mod;
 }
 

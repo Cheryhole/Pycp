@@ -1,0 +1,10 @@
+// 关键字参数签名 + 默认值（常量池）+ self 作用域共存
+import io
+
+func f(a, b = 2) {
+	return a + b
+}
+
+io.print("kw_call", f(1, b = 5))
+io.print("kw_default", f(1))
+io.print("KW PASS")

@@ -5,6 +5,7 @@
 #include "object/PycpString.hpp"
 #include "object/PycpNone.hpp"
 #include "object/PycpExtension.hpp"        // 参数规范框架 / PYCP_EXPORT_MODULE
+#include "object/PycpModuleNativeRegistry.hpp"
 
 #include "abi/PycpNativeExt.hpp"           // CompileSourceString（宿主编译钩子）
 #include "bytecode/PycpBytecode.hpp"       // BC::Module
@@ -437,6 +438,13 @@ Module* make_bytecode_module() {
 	                  /*with_keywords=*/true);
 	mod->set_function("char_code", _builtin_char_code, /*with_keywords=*/true);
 	mod->set_function("code_char", _builtin_code_char, /*with_keywords=*/true);
+	RegisterModuleNativeFunctions(MODULE_NAME, {
+	    {"compile", _builtin_compile}, {"dump", _builtin_dump},
+	    {"sanitize_module_name", _builtin_sanitize_module_name},
+	    {"aot_config", _builtin_aot_config}, {"load_set", _builtin_load_set},
+	    {"eval_manifest", _builtin_eval_manifest}, {"char_code", _builtin_char_code},
+	    {"code_char", _builtin_code_char},
+	});
 	return mod;
 }
 

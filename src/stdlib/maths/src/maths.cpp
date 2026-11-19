@@ -23,6 +23,7 @@
 #include "object/PycpFixedList.hpp"
 #include "object/PycpException.hpp"
 #include "object/PycpExtension.hpp"
+#include "object/PycpModuleNativeRegistry.hpp"
 #include "object/PycpModule.hpp"
 #include "object/PycpGC.hpp"
 
@@ -569,6 +570,21 @@ Module* make_maths_module() {
 	mod->set_function("is_integer", _m_is_integer, true);
 	mod->set_function("as_integer_ratio", _m_as_integer_ratio, true);
 
+	RegisterModuleNativeFunctions(kModuleName, {
+	    {"abs", _m_abs}, {"floor", _m_floor}, {"ceil", _m_ceil}, {"round", _m_round},
+	    {"pow", _m_pow}, {"divmod", _m_divmod}, {"trunc", _m_trunc}, {"fabs", _m_fabs},
+	    {"copysign", _m_copysign}, {"fmod", _m_fmod}, {"modf", _m_modf}, {"frexp", _m_frexp},
+	    {"ldexp", _m_ldexp}, {"isnan", _m_isnan}, {"isinf", _m_isinf},
+	    {"isfinite", _m_isfinite}, {"isclose", _m_isclose}, {"sqrt", _m_sqrt},
+	    {"exp", _m_exp}, {"log", _m_log}, {"log2", _m_log2}, {"log10", _m_log10},
+	    {"sin", _m_sin}, {"cos", _m_cos}, {"tan", _m_tan}, {"asin", _m_asin},
+	    {"acos", _m_acos}, {"atan", _m_atan}, {"atan2", _m_atan2}, {"sinh", _m_sinh},
+	    {"cosh", _m_cosh}, {"tanh", _m_tanh}, {"hypot", _m_hypot},
+	    {"degrees", _m_degrees}, {"radians", _m_radians}, {"fsum", _m_fsum},
+	    {"prod", _m_prod}, {"bit_length", _m_bit_length}, {"conjugate", _m_conjugate},
+	    {"gcd", _m_gcd}, {"lcm", _m_lcm}, {"isqrt", _m_isqrt}, {"factorial", _m_factorial},
+	    {"is_integer", _m_is_integer}, {"as_integer_ratio", _m_as_integer_ratio},
+	});
 	return mod;
 }
 

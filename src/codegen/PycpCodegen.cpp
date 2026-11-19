@@ -435,7 +435,7 @@ static void compile_expr(Emitter& em, Expression* e, Scope& scope) {
 			// 局部名清单必须在编译【之后】回填：编译期间还会追加 for 循环变量、
 			// match 的 scrutinee/绑定临时量，以及循环/分支体内的赋值目标
 			// （collect_assignment_targets 只覆盖函数体顶层与 if 分支）。
-			// 漏掉它们的后果：这些名字运行期被 Environment_Store 落到模块 globals，
+			// 漏掉它们的后果：这些名字运行期被 Env::Store 落到模块 globals，
 			// 递归重入时子调用覆盖父调用（迭代器/循环变量被踩），递归失效。
 			em.current()->names = fn_scope.names;
 			em.current()->nlocals = static_cast<uint16_t>(fn_scope.names.size());

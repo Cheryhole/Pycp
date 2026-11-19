@@ -17,7 +17,7 @@ int main() {
 	Pycp::Decref(s);
 
 	// 诊断信息：当前存活对象数。
-	std::cout << "GC live objects: " << Pycp::GC_LiveCount() << std::endl;
+	std::cout << "GC live objects: " << Pycp::GC::LiveCount() << std::endl;
 
 	Pycp::Finalize();
 	return 0;

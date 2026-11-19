@@ -1,0 +1,5 @@
+// 诊断一致性：报错行号与 Python 风格位置块不得因快路径退化。
+import io
+
+io.print("before")
+io.print(undefined_name)

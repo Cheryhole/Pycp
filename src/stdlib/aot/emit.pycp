@@ -166,7 +166,7 @@ func estimate_stack_depth(co) {
 //              不再把「定义时所在的整个 Environment 帧」留住（省内存与
 //              GC 压力），且为后续直调优化提供前提；
 //   Closure —— free_names 非空：经 BytecodeFunction 的 captured 链捕获，
-//              并由 Environment_KeepNames 保证外层槽位不被帧退出释放。
+//              并由 Env::KeepNames 保证外层槽位不被帧退出释放。
 // 空 free_names 即无捕获读取（PycpBytecode.cpp 的 free_names 定义为
 // 「只能经 captured 链或 globals 解析的名字」），故 Direct 语义等价。
 func is_direct_fn(co) {
@@ -622,14 +622,14 @@ func emit_function(module, co, co_idx, direct_map, static_builtins) {
 		}
 			"LOAD_VAR" => {
 				name = symbols[operand]
-				out << "    { Pycp::Object* v = Pycp::Environment_Lookup(env.get(), " << cpp_string_literal(name) << ");\n"
+				out << "    { Pycp::Object* v = Pycp::Env::Lookup(env.get(), " << cpp_string_literal(name) << ");\n"
 				out << "      if (v == nullptr) throw Pycp::NameError(" << cpp_string_literal(src) << ", " << lineno << ", \"name '" << name << "' is not defined\");\n"
 				out << "      pycp_push(st, v); }\n"
 		}
 			"STORE_VAR" => {
 				name = symbols[operand]
 				out << "    { PycpOwned v = pycp_pop(st);\n"
-				out << "      Pycp::Environment_Store(env.get(), " << cpp_string_literal(name) << ", v.release()); }\n"
+				out << "      Pycp::Env::Store(env.get(), " << cpp_string_literal(name) << ", v.release()); }\n"
 		}
 			"MARK_BINDING" => {
 				name = symbols[operand]
@@ -803,7 +803,7 @@ func emit_function(module, co, co_idx, direct_map, static_builtins) {
 			"MAKE_FUNCTION" => {
 				mco = module.code_objects[operand]
 				out << "    { Pycp::BytecodeFunction* fn = new Pycp::BytecodeFunction(" << cpp_string_literal(mco.name) << ", " << FN_PREFIX << operand << ", " << captured_arg(mco) << ");  // " << fn_kind_comment(mco) << "\n"
-				out << "      Pycp::GC_Track(fn);\n"
+				out << "      Pycp::GC::Track(fn);\n"
 				out << "      " << param_info_call("fn", mco) << "\n"
 				free_names = mco.free_names
 				if (free_names.length() > 0) {
@@ -817,7 +817,7 @@ func emit_function(module, co, co_idx, direct_map, static_builtins) {
 						fk = fk + 1
 					}
 					out << "};\n"
-					out << "        Pycp::Environment_KeepNames(env.get(), s_keep, " << free_names.length() << "); }\n"
+					out << "        Pycp::Env::KeepNames(env.get(), s_keep, " << free_names.length() << "); }\n"
 				}
 				nd = mco.default_count
 				if (nd > 0) {
@@ -861,7 +861,7 @@ func emit_function(module, co, co_idx, direct_map, static_builtins) {
 					sz = 1
 				}
 				if (direct_idx >= 0) {
-					// 直调：省掉 Environment_Lookup 哈希 + Pycp::Call 虚分派 + BindParams。
+					// 直调：省掉 Env::Lookup 哈希 + Pycp::Call 虚分派 + BindParams。
 					// 栈布局自底向上为 [callee][arg0]...[argN-1]，故必须先弹实参
 					// （栈顶为最后一个实参），再弹被调者。
 					// 被调者是【顶层定义】的函数，self 传 nullptr 与传顶层 env 等价。
@@ -1001,11 +1001,11 @@ func emit_make_class(module, cidx, lineno) {
 	out << "      Pycp::Object* parent_obj = nullptr;\n"
 	dot = find_dot(parent_ref)
 	if (dot < 0) {
-		out << "      parent_obj = Pycp::Environment_Lookup(env.get(), " << cpp_string_literal(parent_ref) << ");\n"
+		out << "      parent_obj = Pycp::Env::Lookup(env.get(), " << cpp_string_literal(parent_ref) << ");\n"
 	} else {
 		mod_name = substr(parent_ref, 0, dot)
 		attr_name = substr(parent_ref, dot + 1, str_len(parent_ref))
-		out << "      { Pycp::Object* mobj = Pycp::Environment_Lookup(env.get(), " << cpp_string_literal(mod_name) << ");\n"
+		out << "      { Pycp::Object* mobj = Pycp::Env::Lookup(env.get(), " << cpp_string_literal(mod_name) << ");\n"
 		// (attr_name 取 '模块.类' 路径中 '.' 之后的全部字符)
 		if (mod_name == "pycp") {
 			out << "        if (mobj == nullptr) mobj = Pycp::ImportModule(\"pycp\");\n"
@@ -1089,7 +1089,7 @@ func emit_make_class(module, cidx, lineno) {
 		}
 		if (has_deco) {
 			out << "      Pycp::BytecodeFunction* mfn" << i << " = new Pycp::BytecodeFunction(" << cpp_string_literal(co.name) << ", " << FN_PREFIX << co_idx << ", " << captured_arg(co) << ");  // " << fn_kind_comment(co) << "\n"
-			out << "      Pycp::GC_Track(mfn" << i << ");\n"
+			out << "      Pycp::GC::Track(mfn" << i << ");\n"
 			out << "      mfn" << i << "->set_param_info(" << co.nparams << ", " << co.default_count << ");\n"
 			if (co.default_count > 0) {
 				out << "      { std::vector<Pycp::Object*> defs;\n"
@@ -1115,7 +1115,7 @@ func emit_make_class(module, cidx, lineno) {
 			out << "        Pycp::Decref(mfn2_" << i << "); }\n"
 		} else {
 			out << "      Pycp::BytecodeFunction* mfn" << i << " = new Pycp::BytecodeFunction(" << cpp_string_literal(co.name) << ", " << FN_PREFIX << co_idx << ", " << captured_arg(co) << ");  // " << fn_kind_comment(co) << "\n"
-			out << "      Pycp::GC_Track(mfn" << i << ");\n"
+			out << "      Pycp::GC::Track(mfn" << i << ");\n"
 			out << "      " << param_info_call("mfn" + S(i), co) << "\n"
 			if (co.default_count > 0) {
 				out << "      { std::vector<Pycp::Object*> defs;\n"
@@ -1244,7 +1244,7 @@ func emit_module_cpp(module, modname, is_entry, entry_name, deps, kinds, program
 	// ---- 操作数栈：RAII 句柄 + 压入/弹出辅助 ----
 	// 栈元素统一为 Owned 句柄（PycpInterop.hpp）：push/pop 自动维护引用计数，
 	// 异常路径（throw）亦能正确释放，消除手写 Incref/Decref 的失衡风险。
-	//   pycp_push        : p 为 Borrowed（常量池 / Environment_Lookup / GetAttr）
+	//   pycp_push        : p 为 Borrowed（常量池 / Env::Lookup / GetAttr）
 	//                      —— 先 Incref 再入栈，栈持有独立一份引用。
 	//   pycp_push_owned  : p 为 Owned（工厂/运算/调用返回值）—— 直接转交所有权，
 	//                      不额外 Incref。
@@ -1267,7 +1267,7 @@ func emit_module_cpp(module, modname, is_entry, entry_name, deps, kinds, program
 
 	// ---- 辅助函数：帧释放（栈由 Owned 析构自动清理） ----
 	out << "static void pycp_release_frame(std::shared_ptr<Pycp::BC::Environment>& env) {\n"
-	out << "    Pycp::Environment_ReleaseFrame(env.get());\n"
+	out << "    Pycp::Env::ReleaseFrame(env.get());\n"
 	out << "}\n\n"
 
 	// ---- 前向声明 ----
@@ -1316,7 +1316,7 @@ func emit_module_cpp(module, modname, is_entry, entry_name, deps, kinds, program
 				out << "    #error \"AOT: unknown constant kind.\"\n"
 			}
 		}
-		out << "    Pycp::GC_AddRoot(g_c[" << i << "]);\n"
+		out << "    Pycp::GC::AddRoot(g_c[" << i << "]);\n"
 		i = i + 1
 	}
 	out << "}\n\n"
@@ -1324,7 +1324,7 @@ func emit_module_cpp(module, modname, is_entry, entry_name, deps, kinds, program
 	// ---- 全局常量清理 ----
 	out << "static void pycp_fini_consts() {\n"
 	for j in range(pool.length()) {
-		out << "    Pycp::GC_RemoveRoot(g_c[" << j << "]);\n"
+		out << "    Pycp::GC::RemoveRoot(g_c[" << j << "]);\n"
 		out << "    Pycp::Decref(g_c[" << j << "]);\n"
 	}
 	out << "    for (auto& kv : g_globals) { if (kv.second) Pycp::Decref(kv.second); }\n"
@@ -1371,7 +1371,7 @@ func emit_module_cpp(module, modname, is_entry, entry_name, deps, kinds, program
 	if (is_package_module) {
 		out << "        mod->set_package(true);\n"
 	}
-	out << "        Pycp::GC_AddRoot(mod);\n"
+	out << "        Pycp::GC::AddRoot(mod);\n"
 	out << "        g_mod_ns = mod->get_namespace();\n"
 	out << "        Pycp::BindGlobalsModule((void*)g_mod_ns, mod);\n"
 	if (is_entry) {

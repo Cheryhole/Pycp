@@ -115,6 +115,7 @@ set(PYCP_RUNTIME_INCLUDE_DIRS
     ${PYCP_SRC_DIR}/bytecode
     ${PYCP_SRC_DIR}/vm
     ${PYCP_SRC_DIR}/abi
+    ${PYCP_SRC_DIR}/abi/stdlib
 )
 
 # 行编辑库（提供 REPL 方向键/历史，仅用于无参数 REPL 路径）。
@@ -364,7 +365,10 @@ endforeach()
 
 # 纯 pycp 实现的标准库包（模块文件夹）-> dist/stdlib/<包名>/
 # 运行期由 GetStdlibDir() 按名查找，故必须保持包目录层级。
-set(PYCP_DIST_STDLIB_PACKAGE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/src/stdlib/aot")
+# 多包以 '|' 分隔（见 cmake/PycpDist.cmake 的 pycp_dist_split）。
+# aot-preview 是 AOT 结构化产物的实验分支副本，与 aot 并列部署、互不影响。
+set(PYCP_DIST_STDLIB_PACKAGE_DIRS
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/stdlib/aot|${CMAKE_CURRENT_SOURCE_DIR}/src/stdlib/aot-preview")
 
 # 收集动作由独立脚本执行（建目录 / 覆盖复制 / 路径规范化 / 缺失即报错），
 # 多值参数以 '|' 分隔，避免路径中的分号被 CMake 列表吞掉。
@@ -394,6 +398,9 @@ add_custom_target(pycp-dist ALL
     COMMAND ${CMAKE_COMMAND} -E copy_directory
         ${CMAKE_CURRENT_SOURCE_DIR}/src/stdlib/aot
         ${CMAKE_BINARY_DIR}/stdlib/aot
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/stdlib/aot-preview
+        ${CMAKE_BINARY_DIR}/stdlib/aot-preview
     COMMENT "Collecting final artifacts into ${PYCP_DIST_OUT_DIR}"
     VERBATIM
 )

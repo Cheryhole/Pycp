@@ -39,6 +39,7 @@
 #include "object/PycpMap.hpp"
 #include "object/PycpException.hpp"
 #include "object/PycpExtension.hpp"
+#include "object/PycpModuleNativeRegistry.hpp"
 #include "object/PycpGC.hpp"
 
 #include <algorithm>
@@ -672,6 +673,9 @@ Module* make_json_module() {
 	mod->set_function("load", _json_load, /*with_keywords=*/true);
 	mod->set_function("dump", _json_dump, /*with_keywords=*/true);
 
+	RegisterModuleNativeFunctions(kModuleName, {
+	    {"load", _json_load}, {"dump", _json_dump},
+	});
 	return mod;
 }
 

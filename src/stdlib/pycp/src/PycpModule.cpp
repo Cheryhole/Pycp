@@ -19,6 +19,7 @@
 #include "object/PycpClass.hpp"     // RegisterObjectClass / 类型对象注册（Module::set_type）
 #include "abi/PycpNativeExt.hpp" // SetArgv/GetArgv：构建 pycp.argv 的宿主注入来源
 #include "object/PycpExtension.hpp" // 扩展唯一对外头（导出宏 + set_* + 参数规范框架）
+#include "object/PycpModuleNativeRegistry.hpp"
 #include "bytecode/PycpBytecode.hpp"       // BC::Module（exec 的模块对象入参）
 #include "bytecode/PycpBytecodeObject.hpp" // BC::IsModuleRef / UnwrapModule
 
@@ -86,7 +87,7 @@ Object* _builtin_boolean_ctor(Object*, FixedList* args, Map* kwargs) {
 	Extension::ArgResult r = spec.Bind(args, kwargs);
 	if (!r.given("value")) {
 		// 新建 Owned 的 False，而非返回常驻单例 Boolean::False()：后者是
-		// PERMANENT + GC_AddRoot 的共享实例，调用方会按「持有 1 份引用」
+		// PERMANENT + GC::AddRoot 的共享实例，调用方会按「持有 1 份引用」
 		// Decref 返回值，直接返回单例会把 Decref 打到常驻对象上。
 		return New<Boolean>(0);
 	}
@@ -556,6 +557,10 @@ Module* make_pycp_module() {
 		mod->set_variable("argv", argv_list);
 	}
 
+	RegisterModuleNativeFunctions(MODULE_NAME, {
+	    {"insp", _builtin_insp}, {"typeof", _builtin_typeof}, {"exec", _builtin_exec},
+	    {"private", CommonPrivate}, {"public", CommonPublic}, {"readonly", CommonReadonly},
+	});
 	return mod;
 }
 

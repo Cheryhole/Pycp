@@ -43,6 +43,10 @@ class Map;         // 关键字参数字典
 // =============================================================
 using PycpCFunction = Object* (*)(Object* self, FixedList* args, Map* kwargs);
 
+// AOT 生成函数的无关键字签名：不带 Map*，调用方无需构造 kwargs。
+// 有关键字形态直接复用 PycpCFunction（三参，见上）。
+using PycpPlainFunction = Object* (*)(Object* self, FixedList* args);
+
 // 单个方法描述。
 struct MethodEntry {
 	const char*   name;    // 方法名

@@ -13,6 +13,7 @@
 #include "object/PycpConfig.hpp"
 #include "abi/PycpABI.hpp"
 #include "object/PycpExtension.hpp" // 扩展唯一对外头（导出宏 + set_* + 参数规范框架）
+#include "object/PycpModuleNativeRegistry.hpp"
 
 #include <iostream>
 
@@ -157,17 +158,17 @@ Module* make_io_module() {
 		g_io_stdin = File::FromStream("<stdin>",
 		                             static_cast<void*>(&std::cin),
 		                             nullptr);
-		GC_AddRoot(g_io_stdin);
+		GC::AddRoot(g_io_stdin);
 	}
 	if (g_io_stdout == nullptr) {
 		g_io_stdout = File::FromStream("<stdout>", nullptr,
 		                              static_cast<void*>(&std::cout));
-		GC_AddRoot(g_io_stdout);
+		GC::AddRoot(g_io_stdout);
 	}
 	if (g_io_stderr == nullptr) {
 		g_io_stderr = File::FromStream("<stderr>", nullptr,
 		                              static_cast<void*>(&std::cerr));
-		GC_AddRoot(g_io_stderr);
+		GC::AddRoot(g_io_stderr);
 	}
 
 	mod->set_variable("stdin",  g_io_stdin);
@@ -183,6 +184,9 @@ Module* make_io_module() {
 	// （别名）；该样板已上提到 stdlib/common/file_common.hpp。
 	BindFileType(mod);
 
+	RegisterModuleNativeFunctions(MODULE_NAME, {
+	    {"print", _builtin_print}, {"input", _builtin_input},
+	});
 	return mod;
 }
 

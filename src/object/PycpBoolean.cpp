@@ -23,19 +23,19 @@ void Boolean::Initialize(){
 	// 标记 PERMANENT 并登记为 root，永不参与回收。
 	Boolean::g_true->_set_gc_flags(Boolean::g_true->_gc_flags() | GCFlag::PERMANENT);
 	Boolean::g_false->_set_gc_flags(Boolean::g_false->_gc_flags() | GCFlag::PERMANENT);
-	GC_AddRoot(Boolean::g_true);
-	GC_AddRoot(Boolean::g_false);
+	GC::AddRoot(Boolean::g_true);
+	GC::AddRoot(Boolean::g_false);
 }
 
 void Boolean::Finalize(){
 	if (Boolean::g_true != nullptr){
-		GC_RemoveRoot(Boolean::g_true);
+		GC::RemoveRoot(Boolean::g_true);
 		Boolean::g_true->_set_gc_flags(Boolean::g_true->_gc_flags() & ~GCFlag::PERMANENT);
 		Decref(Boolean::g_true);
 		Boolean::g_true = nullptr;
 	}
 	if (Boolean::g_false != nullptr){
-		GC_RemoveRoot(Boolean::g_false);
+		GC::RemoveRoot(Boolean::g_false);
 		Boolean::g_false->_set_gc_flags(Boolean::g_false->_gc_flags() & ~GCFlag::PERMANENT);
 		Decref(Boolean::g_false);
 		Boolean::g_false = nullptr;

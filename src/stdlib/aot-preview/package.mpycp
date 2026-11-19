@@ -1,0 +1,342 @@
+// aot-preview/package.mpycp —— AST 结构化 AOT 编译器入口（结构性重写版）。
+// 用法：pycp -m aot-preview <entry.pycp | module folder> [out_dir] [options]
+//   --compile-runtime=shared|static   --compile-modules=shared|static
+//   --compile-module:<name>=shared|static
+//   --show-imports   --aot-direct-calls=on|off   --aot-static-import=on|off
+//   --preview-structured=on|off（兼容保留；新生成器恒为结构化输出）
+//   --show-structured（兼容保留）   -h/--help
+
+import io
+from pycp import List, Map, range, String
+import bytecode
+import os
+import ast
+import moduletools
+import sstream
+from util import S, sorted_map_keys, map_has, list_has, starts_with, str_len, substr, find, sanitize_identifier, cpp_string_literal
+
+from sdk import locate
+from plan import build_plan
+from emit import emit_one_module
+from project import emit_cmake
+
+moduletools.as_program()
+
+func cfg(key) {
+	c = bytecode.aot_config()
+	return S(c[key])
+}
+
+func entry_basename(p) {
+	last_slash = -1
+	idx = 0
+	for ch in p {
+		if (ch == "/" or ch == "\\") { last_slash = idx }
+		idx = idx + 1
+	}
+	if (last_slash < 0) {
+		name = p
+	} else {
+		name = substr(p, last_slash + 1, str_len(p))
+	}
+	last_dot = -1
+	idx = 0
+	for ch in name {
+		if (ch == ".") { last_dot = idx }
+		idx = idx + 1
+	}
+	if (last_dot <= 0) { return name }
+	return substr(name, 0, last_dot)
+}
+
+func module_cpp_filename(entry_name, name, pkgs) {
+	if (name == entry_name) { return cfg("aot_entry_cpp_filename") }
+	if (list_has(pkgs, name)) { return name + "/pycp.gen.cpp" }
+	rel = ""
+	for ch in name {
+		if (ch == ".") { rel = rel + "/" } else { rel = rel + ch }
+	}
+	return rel + cfg("aot_cpp_suffix")
+}
+
+func ensure_parent_dirs(out_dir, relpath) {
+	cur = out_dir
+	seg = ""
+	for ch in relpath {
+		if (ch == "/") {
+			cur = os.join(cur, seg)
+			os.mkdir(cur)
+			seg = ""
+		} else {
+			seg = seg + ch
+		}
+	}
+}
+
+func read_source(path) {
+	f = os.File(path, "rb")
+	s = f.read()
+	f.close()
+	return S(s)
+}
+
+func print_help() {
+	io.print("usage: pycp -m aot-preview <entry.pycp | module folder> [out_dir] [options]")
+	io.print("")
+	io.print("Translate .pycp source(s) into a CMake C++ project using the AST-structured")
+	io.print("generator: unified CompileArgs function wrappers, constant pool, GetAttr+Call")
+	io.print("module access, Owned operators, FrameContext closures and native Class objects.")
+	io.print("")
+	io.print("positional:  entry (required), out_dir (default ./<entry basename>/)")
+	io.print("options:")
+	io.print("  --compile-runtime=shared|static       runtime link mode (default shared)")
+	io.print("  --compile-modules=shared|static       module default kind (default shared)")
+	io.print("  --compile-module:<name>=shared|static per-module override")
+	io.print("  --show-imports                        print import / kind table")
+	io.print("  --aot-direct-calls=on|off             accepted for compatibility")
+	io.print("  --aot-static-import=on|off            accepted for compatibility")
+	io.print("  --preview-structured=on|off           accepted for compatibility")
+	io.print("  --show-structured                     print generator state")
+	io.print("  -h, --help                            show this help and exit")
+}
+
+func write_all(out_dir, entry_name, sources, cmake_txt, pkgs) {
+	os.mkdir(out_dir)
+	for mk in sources.keys() {
+		nm = S(mk)
+		fname = module_cpp_filename(entry_name, nm, pkgs)
+		ensure_parent_dirs(out_dir, fname)
+		fpath = os.join(out_dir, fname)
+		f = os.File(fpath, "wb")
+		f.write(sources[mk])
+		f.close()
+	}
+	cf = os.File(os.join(out_dir, "CMakeLists.txt"), "wb")
+	cf.write(cmake_txt)
+	cf.close()
+}
+
+func main(argv) {
+	n = argv.length()
+	help = False
+	for hi in range(n) {
+		if (argv[hi] == "--help" or argv[hi] == "-h") { help = True }
+	}
+	if (help == True) {
+		print_help()
+		return 0
+	}
+	if (n < 2) {
+		print_help()
+		return 2
+	}
+	entry_path = argv[1]
+	out_dir = ""
+	if (n >= 3) {
+		if (starts_with(argv[2], "-") == False) { out_dir = argv[2] }
+	}
+	if (out_dir == "") { out_dir = entry_basename(entry_path) }
+
+	// 解析形态选项（保留与旧入口同名）。
+	runtime_link = "shared"
+	default_kind = "shared"
+	overrides = Map()
+	show_imports = False
+	show_structured = False
+	static_import = True
+	for ai in range(n) {
+		if (ai >= 3) {
+			a = argv[ai]
+			match a {
+				v if starts_with(v, "--compile-runtime=") => { runtime_link = substr(v, 18, str_len(v)) }
+				v if starts_with(v, "--compile-modules=") => { default_kind = substr(v, 18, str_len(v)) }
+				v if starts_with(v, "--compile-module:") => {
+					body = substr(v, 17, str_len(v))
+					eq = find(body, "=")
+					if (eq != None) { overrides[substr(body, 0, eq)] = substr(body, eq + 1, str_len(body)) }
+				}
+				"--show-imports" => { show_imports = True }
+				"--show-structured" => { show_structured = True }
+				v if starts_with(v, "--aot-direct-calls=") => 0
+				v if starts_with(v, "--aot-static-import=") => { static_import = (substr(v, 20, str_len(v)) == "on") }
+				v if starts_with(v, "--preview-structured=") => 0
+				_ => 0
+			}
+		}
+	}
+
+	// 1) 递归加载入口及依赖，取得模块名表 / 源码路径 / 包清单信息。
+	res = bytecode.load_set(entry_path)
+	entry_name = S(res["entry_name"])
+	modules_map = res["modules"]
+	pkgs = res["package_names"]
+	if (pkgs == None) { pkgs = List() }
+
+	man = bytecode.eval_manifest(modules_map, entry_name, pkgs)
+	has_codegen = man["has_codegen"]
+	role = S(man["role"])
+	role_declared = man["role_declared"]
+	executable_name = man["executable_name"]
+	module_kinds = man["module_kinds"]
+
+	is_package = list_has(pkgs, entry_name)
+	if (is_package == True) {
+		if (role_declared == False) {
+			io.print("note: no role declared; generating as a library (the AOT default).")
+		}
+	}
+	if (role == "library") {
+		if (executable_name == None) {
+			// 未指定可执行名
+		} elif (executable_name == "") {
+			// 未指定可执行名
+		} else {
+			io.print("AOT error: set_executable_name() is not allowed for a library package '" + entry_name + "'.")
+			return 1
+		}
+	}
+
+	program_entry = ""
+	library_package_entry = ""
+	if (role == "program") {
+		program_entry = entry_name
+	} elif (has_codegen == True and role == "library") {
+		library_package_entry = entry_name
+	}
+
+	// 2) 合并形态覆盖。
+	plan_overrides = Map()
+	if (module_kinds != None) {
+		for mk in module_kinds.keys() { plan_overrides[S(mk)] = module_kinds[mk] }
+	}
+	for ok in overrides.keys() { plan_overrides[ok] = overrides[ok] }
+	strict_names = List()
+	cli_static_names = List()
+	if (module_kinds != None) {
+		for sk in module_kinds.keys() {
+			if (module_kinds[sk] == "static") { strict_names.append(S(sk)) }
+		}
+	}
+	for ck in overrides.keys() {
+		if (overrides[ck] == "static") { cli_static_names.append(S(ck)) }
+	}
+
+	// 3) SDK 定位。
+	sdk_info = locate()
+	if (sdk_info["valid"] != True) {
+		io.print("AOT error: Pycp runtime SDK not found.")
+		for td in sdk_info["tried"] { io.print("  - " + td) }
+		return 2
+	}
+
+	// 4) 依赖图（模块集内）。
+	names = sorted_map_keys(modules_map)
+	deps_map = Map()
+	for nm in names {
+		rmod = modules_map[nm]
+		dl = List()
+		for imp in rmod.imports {
+			if (map_has(modules_map, imp)) { dl.append(S(imp)) }
+		}
+		deps_map[nm] = dl
+	}
+
+	// 5) 形态规划。
+	plan_res = build_plan(names, deps_map, entry_name, default_kind, plan_overrides, strict_names, cli_static_names)
+	kinds = plan_res["kinds"]
+	reasons = plan_res["reasons"]
+	conflicts = plan_res["conflicts"]
+	if (conflicts.length() > 0) {
+		io.print("AOT error: __codegen__ static modules forced to shared:")
+		for cf in conflicts { io.print("  - " + cf) }
+		return 1
+	}
+	if (runtime_link == "static") {
+		for nm in names {
+			if (kinds[nm] == "shared") {
+				io.print("AOT error: --compile-runtime=static requires --compile-modules=static (two-runtime guard).")
+				return 2
+			}
+		}
+	}
+
+	// 6) 读取源码 -> AST -> 发射 C++。
+	parsed = Map()
+	sources = Map()
+	for nm in names {
+		rmod = modules_map[nm]
+		src_path = S(rmod.source_path)
+		src = read_source(src_path)
+		program = ast.parse(src, src_path)
+		parsed[nm] = program
+		is_entry = (nm == entry_name)
+		sources[nm] = emit_one_module(nm, src_path, program, is_entry)
+	}
+
+	// 7) 静态内置扩展注册桩。
+	builtin_mods = sdk_info["builtin_modules"]
+	lib_map = sdk_info["builtin_lib_map"]
+	builtin_static = List()
+	builtin_shared = List()
+	builtin_static_lib_paths = List()
+	for bm in builtin_mods {
+		bk = default_kind
+		if (map_has(plan_overrides, bm)) { bk = plan_overrides[bm] }
+		if (bk == "static") {
+			builtin_static.append(bm)
+			if (map_has(lib_map, bm)) { builtin_static_lib_paths.append(lib_map[bm]) }
+		} else {
+			builtin_shared.append(bm)
+		}
+	}
+
+	// 8) CMake 规格。
+	cmake_modules = List()
+	for nm in names {
+		if (nm == entry_name) { continue }
+		mf = Map()
+		mf["name"] = nm
+		if (map_has(kinds, nm)) { mf["kind"] = kinds[nm] } else { mf["kind"] = default_kind }
+		mf["source_file"] = module_cpp_filename(entry_name, nm, pkgs)
+		mf["deps"] = deps_map[nm]
+		mf["reason"] = reasons[nm]
+		cmake_modules.append(mf)
+	}
+	entry_deps = deps_map[entry_name]
+	exe_name = entry_name
+	if (executable_name == None) {
+		// 用入口名
+	} elif (executable_name == "") {
+		// 用入口名
+	} else {
+		exe_name = S(executable_name)
+	}
+	spec = Map()
+	spec["sdk"] = sdk_info
+	spec["runtime_link"] = runtime_link
+	spec["name"] = exe_name
+	spec["source_pycp"] = entry_path
+	spec["pycp_version"] = "1.0.0"
+	spec["modules"] = cmake_modules
+	spec["entry_deps"] = entry_deps
+	spec["aux_sources"] = List()
+	spec["builtin_static_lib_paths"] = builtin_static_lib_paths
+	spec["builtin_static"] = builtin_static
+	spec["builtin_shared"] = builtin_shared
+	cmake_txt = emit_cmake(spec)
+
+	write_all(out_dir, entry_name, sources, cmake_txt, pkgs)
+
+	if (show_imports == True) {
+		for nm in names { io.print("translated  " + nm) }
+		io.print("Module kinds:")
+		for mt in cmake_modules { io.print("  " + S(mt["kind"]) + "  " + S(mt["name"])) }
+	}
+	if (show_structured == True) {
+		io.print("AST-structured generator: on")
+		io.print("  (all functions use CompileArgs wrappers, constant pool, GetAttr+Call,")
+		io.print("   Owned operators, FrameContext closures and native Class objects.)")
+	}
+	io.print("AOT: " + S(names.length()) + " module(s), entry = " + entry_name + ", runtime = " + runtime_link)
+	return 0
+}

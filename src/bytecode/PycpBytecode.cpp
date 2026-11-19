@@ -690,7 +690,7 @@ Module Deserialize(const uint8_t* data, std::size_t size) {
 			default:
 				throw BytecodeError("unknown constant kind.");
 		}
-		GC_AddRoot(module.runtime_consts.back());
+		GC::AddRoot(module.runtime_consts.back());
 	}
 
 	// 派生数据：计算闭包自由变量名（不参与序列化，反序列化后需重建）。

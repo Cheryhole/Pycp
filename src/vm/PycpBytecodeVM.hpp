@@ -76,7 +76,7 @@ public:
 	// 统一释放。这是因为 MAKE_FUNCTION 生成的 BytecodeFunction 会持有 m 的
 	// 指针（闭包引用所属模块），若在本方法内释放 m，则后续（如 REPL 下一行）
 	// 调用该函数时会访问已销毁的 Module（悬垂指针 → invalid code object index
-	// / segfault）。故执行后仅清理 m 的 runtime_consts（GC_RemoveRoot+Decref），
+	// / segfault）。故执行后仅清理 m 的 runtime_consts（GC::RemoveRoot+Decref），
 	// 不释放 m 本身。调用方【不应】再 delete m。
 	Object* exec_module(Module* m);
 

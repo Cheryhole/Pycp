@@ -94,7 +94,7 @@ PYCP_API MemberFlags ApplyDecoratorMemberFlagsChain(Object** decos, std::size_t 
                                                     const std::string& file, int line);
 
 // globals map 指针 -> 所属 Module 的进程级注册表：执行模块顶层前登记，
-// 使 Environment_Store 覆盖全局名时能查询该模块的只读绑定（常量）。
+// 使 Env::Store 覆盖全局名时能查询该模块的只读绑定（常量）。
 //   globals 为模块命名空间 map 指针（void* 避免暴露具体类型）。
 PYCP_API void BindGlobalsModule(void* globals, Module* mod);
 PYCP_API Module* LookupGlobalsModule(void* globals);
@@ -205,7 +205,7 @@ PYCP_API void KwargsSet(Map* kwargs, Object* name, Object* value);
 // out_source_is_package：命中形式是否为模块文件夹清单（VM 据此标记包模块）。
 // diagnostics 非空时，逐层记录未命中的候选目录，供调用方拼进 ImportError。
 //
-// 模块对象经 GC_AddRoot + Incref 常驻进程，跨 VM 实例存活，由 Finalize
+// 模块对象经 GC::AddRoot + Incref 常驻进程，跨 VM 实例存活，由 Finalize
 // 统一回收。from-import 的属性提取由调用方负责（本函数只管模块对象加载），
 // 职责与 PyImport_ImportModule 对齐。
 PYCP_API Module* ImportModule(const std::string& name,
@@ -229,36 +229,39 @@ PYCP_API void RegisterAotModule(const std::string& name, AotModuleInitFn init);
 // 执行环境（Environment）接口 —— VM 与 AOT 统一使用
 // =============================================================
 
-// 新建一个空环境（globals 为 nullptr，需调用方另行设置）。
-// 返回的 Environment 由调用方负责 Environment_Free 释放。
-PYCP_API BC::Environment* Environment_New();
+namespace Env {
 
-// 释放由 Environment_New 创建的环境。
-PYCP_API void Environment_Free(BC::Environment* env);
+// 新建一个空环境（globals 为 nullptr，需调用方另行设置）。
+// 返回的 Environment 由调用方负责 Env::Free 释放。
+PYCP_API BC::Environment* New();
+
+// 释放由 Env::New 创建的环境。
+PYCP_API void Free(BC::Environment* env);
 
 // 按「局部 -> captured 链 -> 全局」查找变量，返回 Borrowed 引用。
 // 未找到时返回 nullptr（调用方负责抛出 NameError 并附带位置信息）。
-PYCP_API Object* Environment_Lookup(BC::Environment* env, const std::string& name);
+PYCP_API Object* Lookup(BC::Environment* env, const std::string& name);
 
 // 按「局部 -> captured 链 -> 全局」存储变量（接管 value 所有权，写前
 // Decref 旧值）。若局部与捕获链均无此名，则写入 globals（新建或覆盖）。
 // globals 为 nullptr 时直接 Decref value（防御，避免泄漏）。
-PYCP_API void Environment_Store(BC::Environment* env, const std::string& name,
-                                 Object* value);
+PYCP_API void Store(BC::Environment* env, const std::string& name, Object* value);
 
 // 闭包捕获登记（VM 路径）：把代码对象 co_idx 及其创建的嵌套函数所引用的
 // 自由变量名加入 env 的保留集合。MAKE_FUNCTION 创建闭包时调用。
-PYCP_API void Environment_KeepNamesOfCodeObject(BC::Environment* env,
-                                                const BC::Module* module,
-                                                std::size_t co_idx);
+PYCP_API void KeepNamesOfCodeObject(BC::Environment* env,
+                                    const BC::Module* module,
+                                    std::size_t co_idx);
 
 // 闭包捕获登记（AOT 路径）：按名字列表登记（生成代码内联字符串数组常量）。
-PYCP_API void Environment_KeepNames(BC::Environment* env,
-                                    const char* const* names, std::size_t count);
+PYCP_API void KeepNames(BC::Environment* env, const char* const* names,
+                        std::size_t count);
 
 // 帧退出（RETURN/HALT）：释放局部变量中未被闭包捕获的槽位；被捕获的槽位保留
 // （由 Environment 析构统一释放），避免闭包引用已释放对象 / 越界读取。
-PYCP_API void Environment_ReleaseFrame(BC::Environment* env);
+PYCP_API void ReleaseFrame(BC::Environment* env);
+
+} // namespace Env
 
 // =============================================================
 // 字节码模块执行（宿主 / stdlib compile 模块共用）

@@ -40,12 +40,12 @@ func pool_emit(pool) {
 	out << "static void pycp_init_consts() {\n"
 	for i in range(n) {
 		out << "    g_c[" << S(i) << "] = " << pool["exprs"][i] << ";\n"
-		out << "    Pycp::GC_AddRoot(g_c[" << S(i) << "]);\n"
+		out << "    Pycp::GC::AddRoot(g_c[" << S(i) << "]);\n"
 	}
 	out << "}\n\n"
 	out << "static void pycp_fini_consts() {\n"
 	for i in range(n) {
-		out << "    Pycp::GC_RemoveRoot(g_c[" << S(i) << "]);\n"
+		out << "    Pycp::GC::RemoveRoot(g_c[" << S(i) << "]);\n"
 		out << "    Pycp::Decref(g_c[" << S(i) << "]);\n"
 	}
 	out << "}\n\n"

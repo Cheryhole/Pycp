@@ -1,5 +1,5 @@
 #include "abi/PycpABI.hpp"
-#include "bytecode/PycpBytecode.hpp"   // Environment_KeepNamesOfCodeObject 需读 CodeObject::free_names
+#include "bytecode/PycpBytecode.hpp"   // Env::KeepNamesOfCodeObject 需读 CodeObject::free_names
 #include "object/PycpClass.hpp"
 #include "object/PycpFunction.hpp"
 #include "object/PycpFloat.hpp"
@@ -468,15 +468,15 @@ void KwargsSet(Map* kwargs, Object* name, Object* value){
 	if (r != nullptr) Decref(r);
 }
 
-BC::Environment* Environment_New(){
+BC::Environment* Env::New(){
 	return new BC::Environment();
 }
 
-void Environment_Free(BC::Environment* env){
+void Env::Free(BC::Environment* env){
 	delete env;
 }
 
-Object* Environment_Lookup(BC::Environment* env, const std::string& name){
+Object* Env::Lookup(BC::Environment* env, const std::string& name){
 	if (env == nullptr) return nullptr;
 
 	long local_idx = env->find_local(name);
@@ -496,7 +496,7 @@ Object* Environment_Lookup(BC::Environment* env, const std::string& name){
 	return nullptr;
 }
 
-void Environment_Store(BC::Environment* env, const std::string& name,
+void Env::Store(BC::Environment* env, const std::string& name,
                        Object* value){
 	if (env == nullptr) {
 		Decref(value);
@@ -531,7 +531,7 @@ void Environment_Store(BC::Environment* env, const std::string& name,
 			// 误标只读导致无关变量重赋值被拒。
 			Module* owner = LookupGlobalsModule(env->globals);
 			if (owner != nullptr && owner->is_readonly_binding(name)) {
-				Decref(value); // 消费待写引用（Environment_Store 接管所有权）
+				Decref(value); // 消费待写引用（Env::Store 接管所有权）
 				throw AttributeError("cannot reassign read-only binding '" +
 				                     name + "'.");
 			}
@@ -555,7 +555,7 @@ void Environment_Store(BC::Environment* env, const std::string& name,
 	Decref(value);
 }
 
-void Environment_KeepNamesOfCodeObject(BC::Environment* env,
+void Env::KeepNamesOfCodeObject(BC::Environment* env,
                                        const BC::Module* module,
                                        std::size_t co_idx) {
 	if (env == nullptr || module == nullptr) return;
@@ -565,7 +565,7 @@ void Environment_KeepNamesOfCodeObject(BC::Environment* env,
 	}
 }
 
-void Environment_KeepNames(BC::Environment* env,
+void Env::KeepNames(BC::Environment* env,
                            const char* const* names, std::size_t count) {
 	if (env == nullptr || names == nullptr) return;
 	for (std::size_t i = 0; i < count; ++i) {
@@ -573,7 +573,7 @@ void Environment_KeepNames(BC::Environment* env,
 	}
 }
 
-void Environment_ReleaseFrame(BC::Environment* env) {
+void Env::ReleaseFrame(BC::Environment* env) {
 	if (env == nullptr) return;
 	const std::size_t n = env->locals.size();
 	for (std::size_t i = 0; i < n; ++i) {
@@ -670,7 +670,7 @@ Module* ImportModule(const std::string& name, BC::Module** out_source,
 	// 命中并缓存：模块对象常驻进程——AddRoot 防止 GC 回收，Incref 抵消
 	// 后续（如 ~VM）的 Decref，避免 use-after-free。
 	auto cached = [&](Module* mod) -> Module* {
-		GC_AddRoot(mod);
+		GC::AddRoot(mod);
 		Incref(mod);
 		g_import_cache[name] = mod;
 		return mod;
@@ -833,22 +833,22 @@ PYCP_C_API void PYCP_Decref(void* obj){
 	Pycp::Decref(static_cast<Pycp::Object*>(obj));
 }
 PYCP_C_API void PYCP_GC_Track(void* obj){
-	Pycp::GC_Track(static_cast<Pycp::Object*>(obj));
+	Pycp::GC::Track(static_cast<Pycp::Object*>(obj));
 }
 PYCP_C_API void PYCP_GC_Untrack(void* obj){
-	Pycp::GC_Untrack(static_cast<Pycp::Object*>(obj));
+	Pycp::GC::Untrack(static_cast<Pycp::Object*>(obj));
 }
 PYCP_C_API void PYCP_GC_AddRoot(void* obj){
-	Pycp::GC_AddRoot(static_cast<Pycp::Object*>(obj));
+	Pycp::GC::AddRoot(static_cast<Pycp::Object*>(obj));
 }
 PYCP_C_API void PYCP_GC_RemoveRoot(void* obj){
-	Pycp::GC_RemoveRoot(static_cast<Pycp::Object*>(obj));
+	Pycp::GC::RemoveRoot(static_cast<Pycp::Object*>(obj));
 }
 PYCP_C_API void PYCP_GC_Collect(){
-	Pycp::GC_Collect();
+	Pycp::GC::Collect();
 }
 PYCP_C_API std::size_t PYCP_GC_LiveCount(){
-	return Pycp::GC_LiveCount();
+	return Pycp::GC::LiveCount();
 }
 PYCP_C_API void PYCP_Initialize(){
 	Pycp::Initialize();

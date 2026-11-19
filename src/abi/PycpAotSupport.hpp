@@ -42,11 +42,15 @@
 #include "object/PycpExtension.hpp"
 #include "object/PycpFrameContext.hpp"
 
+#include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstring>
+#include <functional>
 #include <iostream>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -271,7 +275,7 @@ private:
 };
 
 inline void release_frame(std::shared_ptr<::Pycp::BC::Environment>& env) {
-	::Pycp::Environment_ReleaseFrame(env.get());
+	::Pycp::Env::ReleaseFrame(env.get());
 }
 
 } // namespace AotSupport
@@ -477,5 +481,270 @@ inline PycpOwned pycp_global(::Pycp::Object* mod, const char* name,
 	throw ::Pycp::NameError(std::string(src), line,
 	    std::string("name '") + name + "' is not defined");
 }
+
+// =====================================================================
+// C++17 观感层：Scope / OwnedScope / 两态函数与调用薄重载
+// =====================================================================
+namespace Pycp {
+
+// AOT 生成函数的声明形态标志（与 Function::set_flags 对应）。
+enum class FnFlags : unsigned {
+	None = 0u,
+	HasSelf = 1u << 0,
+	HasKeywords = 1u << 1,
+};
+
+constexpr FnFlags operator|(FnFlags a, FnFlags b) noexcept {
+	return static_cast<FnFlags>(static_cast<unsigned>(a) | static_cast<unsigned>(b));
+}
+
+constexpr bool HasFlag(FnFlags value, FnFlags bit) noexcept {
+	return (static_cast<unsigned>(value) & static_cast<unsigned>(bit)) != 0u;
+}
+
+// 命名空间代理：self["name"] 读写外部变量。
+// 读：FrameContext/Module 走非抛出查找（Borrowed）；其余对象走 GetAttr（Owned，
+//     缓存在 Scope 内，析构时统一释放）。
+// 写：FrameContext 走 set()；其余对象走 SetAttr（借用 + 内部增持）。
+class Scope {
+public:
+	explicit Scope(Object* ns) : ns_(ns) {}
+	Scope(const Scope&) = delete;
+	Scope& operator=(const Scope&) = delete;
+
+	~Scope() {
+		for (Object* v : owned_) Decref(v);
+	}
+
+	operator Object*() const noexcept { return ns_; }
+	Object* raw() const noexcept { return ns_; }
+
+	class Slot {
+	public:
+		Slot(Scope* scope, std::string_view name) : scope_(scope), name_(name) {}
+
+		operator Object*() const { return scope_->get(name_); }
+
+		Slot& operator=(Object* value) {
+			scope_->set(name_, value);
+			return *this;
+		}
+
+	private:
+		Scope* scope_;
+		std::string_view name_;
+	};
+
+	Slot operator[](std::string_view name) { return Slot(this, name); }
+
+	Object* get(std::string_view name) {
+		const std::string key(name);
+		if (auto* frame = dynamic_cast<FrameContext*>(ns_)) {
+			if (Object* v = frame->get(key)) return v;
+			throw NameError("name '" + key + "' is not defined");
+		}
+		if (auto* mod = dynamic_cast<Module*>(ns_)) {
+			if (Object* v = mod->TryGetAttr(key)) return v;
+			// members_ / 包钩子路径：返回 Owned，缓存到 Scope。
+			try {
+				Object* v = mod->__get_attribute__(key);
+				owned_.push_back(v);
+				return v;
+			} catch (const AttributeError&) {
+				throw NameError("name '" + key + "' is not defined");
+			}
+		}
+		Object* v = Pycp::GetAttr(ns_, key);   // Owned
+		owned_.push_back(v);
+		return v;
+	}
+
+	void set(std::string_view name, Object* value) {
+		const std::string key(name);
+		if (auto* frame = dynamic_cast<FrameContext*>(ns_)) {
+			frame->set(key, value);
+			return;
+		}
+		if (auto* mod = dynamic_cast<Module*>(ns_)) {
+			// 模块顶层名字落在 namespace_（与 Module::set_variable 的 adopt 语义
+			// 一致）：这里先 Incref，池析构时释放自己那一份。
+			if (value != nullptr) {
+				Incref(value);
+				mod->set_variable(key.c_str(), value);
+			}
+			return;
+		}
+		Pycp::SetAttr(ns_, key, value);
+	}
+
+private:
+	Object* ns_;
+	std::vector<Object*> owned_;   // GetAttr(Owned) 的读取缓存
+};
+
+// 函数内所有权池：生成代码中的值一律是 Object*，注册后统一释放。
+class OwnedScope {
+public:
+	OwnedScope() = default;
+	OwnedScope(const OwnedScope&) = delete;
+	OwnedScope& operator=(const OwnedScope&) = delete;
+
+	~OwnedScope() {
+		for (Object* v : owned_) Decref(v);
+	}
+
+	[[nodiscard]] Object* own(Object* v) {
+		if (v != nullptr) owned_.push_back(v);
+		return v;
+	}
+
+	[[nodiscard]] Object* own(::Pycp::Owned<Object>&& v) {
+		return own(v.release());
+	}
+
+	// 借用值 → Owned（Incref 后进池）。
+	[[nodiscard]] Object* retain(Object* borrowed) {
+		if (borrowed != nullptr) {
+			Incref(borrowed);
+			owned_.push_back(borrowed);
+		}
+		return borrowed;
+	}
+
+	// 从池中取出并移交所有权（用于 return）。
+	[[nodiscard]] Object* result(Object* v) {
+		auto it = std::find(owned_.begin(), owned_.end(), v);
+		if (it != owned_.end()) owned_.erase(it);
+		return v;
+	}
+
+	template <class... Args>
+	Object* call(Object* ns, std::string_view name, Args... args) {
+		return own(Pycp::Call(ns, name, args...));
+	}
+
+private:
+	std::vector<Object*> owned_;
+};
+
+// 调用薄重载：GetAttr + 已有 ABI Call/CallKw。
+// std::string_view 参与重载，避免与 Call(Object*, Object**, size_t) 混淆。
+template <class... Args>
+[[nodiscard]] inline Object* Call(Object* ns, std::string_view name, Args... args) {
+	Object* callee = Pycp::GetAttr(ns, std::string(name));   // Owned
+	std::array<Object*, sizeof...(Args) ? sizeof...(Args) : 1> argv{
+	    static_cast<Object*>(args)...};
+	Object* out = ::Pycp::Call(callee, argv.data(), sizeof...(Args));
+	Decref(callee);
+	return out;
+}
+
+template <class... Args>
+[[nodiscard]] inline Object* CallKw(Object* ns, std::string_view name, Map* kwargs,
+                                    Args... args) {
+	Object* callee = Pycp::GetAttr(ns, std::string(name));   // Owned
+	std::array<Object*, sizeof...(Args) ? sizeof...(Args) : 1> argv{
+	    static_cast<Object*>(args)...};
+	Object* out = ::Pycp::CallKw(callee, argv.data(), sizeof...(Args), kwargs);
+	Decref(callee);
+	return out;
+}
+
+// 逻辑 and / or：返回操作数本身（Python 语义），结果为新 Owned 引用。
+inline Object* And(Object* a, Object* b) {
+	if (is_true(a)) { Incref(b); return b; }
+	Incref(a);
+	return a;
+}
+
+inline Object* Or(Object* a, Object* b) {
+	if (is_true(a)) { Incref(a); return a; }
+	Incref(b);
+	return b;
+}
+
+// 两态函数工厂。
+inline Function* NewFunction(std::string_view name, PycpPlainFunction fn,
+                             FnFlags flags) {
+	auto* f = New<Function>(std::string(name).c_str(), fn);
+	f->set_flags(HasFlag(flags, FnFlags::HasSelf), false);
+	return f;
+}
+
+inline Function* NewFunction(std::string_view name, PycpCFunction fn,
+                             FnFlags flags) {
+	auto* f = New<Function>(std::string(name).c_str());
+	f->set_keyword_entry(fn);
+	f->set_flags(HasFlag(flags, FnFlags::HasSelf), true);
+	return f;
+}
+
+// 闭包函数：以 FrameContext 作为 self，不依赖 BytecodeFunction。
+class FrameFunction final : public Function {
+public:
+	FrameFunction(std::string_view name, PycpPlainFunction fn, FrameContext* frame)
+	    : Function(std::string(name).c_str(), fn), frame_(frame) {
+		if (frame_ != nullptr) Incref(frame_);
+		set_flags(true, false);
+	}
+
+	~FrameFunction() override {
+		if (frame_ != nullptr) Decref(frame_);
+	}
+
+	Object* invoke(Object* self, FixedList* args, Map* kwargs) override {
+		(void)self;
+		return Function::invoke(frame_, args, kwargs);
+	}
+
+	void foreach_ref(const std::function<void(Object*)>& visit) override {
+		Function::foreach_ref(visit);
+		if (frame_ != nullptr) visit(frame_);
+	}
+
+private:
+	FrameContext* frame_;
+};
+
+inline Object* NewClosure(std::string_view name, PycpPlainFunction fn,
+                          FrameContext* frame) {
+	return New<FrameFunction>(name, fn, frame);
+}
+
+// 带关键字参数的闭包函数。
+class FrameFunctionKw final : public Function {
+public:
+	FrameFunctionKw(std::string_view name, PycpCFunction fn, FrameContext* frame)
+	    : Function(std::string(name).c_str(), static_cast<PycpCFunction>(nullptr)),
+	      frame_(frame) {
+		set_keyword_entry(fn);
+		if (frame_ != nullptr) Incref(frame_);
+		set_flags(true, true);
+	}
+
+	~FrameFunctionKw() override {
+		if (frame_ != nullptr) Decref(frame_);
+	}
+
+	Object* invoke(Object* self, FixedList* args, Map* kwargs) override {
+		(void)self;
+		return Function::invoke(frame_, args, kwargs);
+	}
+
+	void foreach_ref(const std::function<void(Object*)>& visit) override {
+		Function::foreach_ref(visit);
+		if (frame_ != nullptr) visit(frame_);
+	}
+
+private:
+	FrameContext* frame_;
+};
+
+inline Object* NewClosureKw(std::string_view name, PycpCFunction fn,
+                            FrameContext* frame) {
+	return New<FrameFunctionKw>(name, fn, frame);
+}
+
+} // namespace Pycp
 
 #endif /* PYCP_AOT_SUPPORT_HPP */

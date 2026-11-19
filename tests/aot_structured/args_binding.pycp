@@ -1,0 +1,19 @@
+// 容器形态 pycp_fn_N 包装函数的参数绑定夹具：
+// 位置参数 / 默认值 / *args / 关键字-only / **kwargs，末尾缺参错误带函数名。
+import io
+import pycp
+
+func show(a, b = 2, *rest, kw = 3, **extra) {
+	for x in pycp.range(1) {
+		io.print(a)
+		io.print(b)
+		io.print(rest)
+		io.print(kw)
+		io.print(extra)
+	}
+}
+
+show(1)
+show(1, 5)
+show(1, 5, 7, 8, kw = 9, z = 10)
+show()

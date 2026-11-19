@@ -11,7 +11,7 @@
 //        - 释放确定性好、对 Native Compiler 友好
 //   2. 标记-清除 (Cycle GC) 兜底：
 //        - 维护 root 集合（全局对象、调用栈局部、显式 AddRoot）
-//        - GC_Collect() 从 root 出发标记可达对象，清除不可达者
+//        - GC::Collect() 从 root 出发标记可达对象，清除不可达者
 //        - 专门回收循环引用（RC 单独无法处理）
 //
 // 生命周期三态语义（头注释约定）：
@@ -37,26 +37,30 @@ namespace Pycp {
 PYCP_API void Incref(Object* obj);
 PYCP_API void Decref(Object* obj);
 
+namespace GC {
+
 // 对象分配登记 / 注销（构造后由工厂函数调用）
-PYCP_API void GC_Track(Object* obj);
-PYCP_API void GC_Untrack(Object* obj);
+PYCP_API void Track(Object* obj);
+PYCP_API void Untrack(Object* obj);
 
 // GC root 管理（标记-清除的起始集合）
-PYCP_API void GC_AddRoot(Object* obj);
-PYCP_API void GC_RemoveRoot(Object* obj);
+PYCP_API void AddRoot(Object* obj);
+PYCP_API void RemoveRoot(Object* obj);
 
 // 标记-清除兜底回收（仅回收不可达对象，不影响热路径）
-PYCP_API void GC_Collect();
+PYCP_API void Collect();
 
 // 诊断：返回当前存活对象数量（含 root）
-PYCP_API std::size_t GC_LiveCount();
+PYCP_API std::size_t LiveCount();
+
+} // namespace GC
 
 // 统一分配辅助：构造即 refcount=1 并登记（Owned）
 //   用法：auto* p = New<Integer>(42);
 template <typename T, typename... Args>
 T* New(Args&&... args) {
 	Object* obj = new T(static_cast<Args&&>(args)...);
-	GC_Track(obj);
+	GC::Track(obj);
 	return static_cast<T*>(obj);
 }
 

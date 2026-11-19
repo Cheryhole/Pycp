@@ -5,6 +5,7 @@
 #include "object/PycpGC.hpp"
 #include "object/PycpException.hpp"
 #include "object/PycpExtension.hpp"    // 扩展唯一对外头（导出宏 + set_* + 参数规范框架）
+#include "object/PycpModuleNativeRegistry.hpp"
 
 #include <string>
 

@@ -1,0 +1,15 @@
+// 迭代：List 迭代 + __iterator__/__next__ + 元素访问。
+import io
+import pycp
+
+xs = []
+for i in pycp.range(20000) {
+	xs.append(i)
+}
+total = 0
+for rounds in pycp.range(20) {
+	for x in xs {
+		total = total + x
+	}
+}
+io.print("iter", total)

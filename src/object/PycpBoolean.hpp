@@ -18,8 +18,8 @@ class PYCP_API Boolean : public Integer {
 		static Boolean* True();    // 返回常驻 True 实例
 		static Boolean* False();   // 返回常驻 False 实例
 
-		static void Initialize();  // 创建 g_true/g_false 并 GC_AddRoot
-		static void Finalize();    // GC_RemoveRoot + Decref + 置空
+		static void Initialize();  // 创建 g_true/g_false 并 GC::AddRoot
+		static void Finalize();    // GC::RemoveRoot + Decref + 置空
 
 		Boolean(int64_t v = 0);
 		Boolean(Object* obj);

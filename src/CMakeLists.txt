@@ -213,6 +213,7 @@ set(PYCP_RUNTIME_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/object/PycpGC.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/object/PycpManager.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/object/PycpModule.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/object/PycpModuleNativeRegistry.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/object/PycpClass.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/object/PycpList.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/object/PycpFixedList.cpp
@@ -230,6 +231,7 @@ set(PYCP_RUNTIME_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/vm/PycpBytecodeVM.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/vm/PycpModuleRunner.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/abi/PycpABI.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/abi/PycpCApi.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/abi/PycpNativeExt.cpp
     # C++/pycp 互操作层（Owned/Ref 句柄、工厂、句柄运算符、ModuleRef）。
     # 纯转发 PycpABI 自由函数，不含自有语义；头文件经 GLOB 自动进 SDK。

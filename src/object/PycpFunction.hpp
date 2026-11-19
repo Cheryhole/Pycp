@@ -63,10 +63,33 @@ class PYCP_API Function : public Object{
 		// Native 函数入口（无状态 C 函数指针，避免 C++ lambda [＆] 悬空捕获）
 		PycpCFunction native;
 
+		// AOT 生成函数的两态入口（与 native 互斥）与元信息。
+		PycpPlainFunction plain_ = nullptr;
+		PycpCFunction     keyword_ = nullptr;
+		bool has_self_ = false;
+		bool has_keywords_ = false;
+
 	public:
 		Function();
 		Function(const char* name);
 		Function(const char* name, PycpCFunction func);
+		Function(const char* name, PycpPlainFunction func);
+
+		// 显式指定 AOT 两态入口（避免与 native 扩展函数混淆）。
+		void set_plain_entry(PycpPlainFunction fn) {
+			plain_ = fn; keyword_ = nullptr; native = nullptr;
+		}
+		void set_keyword_entry(PycpCFunction fn) {
+			keyword_ = fn; plain_ = nullptr; native = nullptr;
+		}
+
+		// AOT 生成函数的元信息（是否带 self 形参 / 是否声明关键字参数）。
+		bool has_self() const { return has_self_; }
+		bool has_keywords() const { return has_keywords_; }
+		void set_flags(bool has_self, bool has_keywords) {
+			has_self_ = has_self;
+			has_keywords_ = has_keywords;
+		}
 
 		const char* get_name() const override { return name.c_str(); }
 

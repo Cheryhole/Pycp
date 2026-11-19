@@ -21,7 +21,7 @@ VM::VM(Module* module, std::map<std::string, Module*>* registry,
 	// 拿到「部分初始化」的入口模块，而非重新执行（避免无限递归）。
 	if (module_ != nullptr) {
 		entry_mod_ = Pycp::Module::New(entry_name.empty() ? Pycp::MODULE_ENTRY_NAME : entry_name);
-		GC_AddRoot(entry_mod_);
+		GC::AddRoot(entry_mod_);
 		// 入口模块 __name__ 规范值为 "__main__"（命名空间不注入 __name__，
 		// 裸名经 LOAD_VAR 回退到 pycp.__name__ 即当前模块名）。
 		entry_mod_->set_module_name("__main__");
@@ -38,12 +38,12 @@ VM::VM(Module* module, std::map<std::string, Module*>* registry,
 	} else {
 		// REPL（无源码模块）：同样创建「入口模块」承载全局命名空间，使
 		// @private/@readonly 的绑定级属性（MARK_BINDING）与只读绑定覆盖检查
-		// （Environment_Store）有权威登记处——否则 REPL 中 `@readonly a = 1`
+		// （Env::Store）有权威登记处——否则 REPL 中 `@readonly a = 1`
 		// 之后 `a = 2` 不会被拒绝。占坑键用 MODULE_ENTRY_NAME（该串不是合法
 		// 模块名，不会与 import 冲突），使 VM 析构能随 module_cache_ 一并
 		// 清理命名空间内的全局值。
 		entry_mod_ = Pycp::Module::New(Pycp::MODULE_ENTRY_NAME);
-		GC_AddRoot(entry_mod_);
+		GC::AddRoot(entry_mod_);
 		entry_mod_->set_module_name("__main__");
 		module_cache_[Pycp::MODULE_ENTRY_NAME] = entry_mod_;
 		global_env_->globals = entry_mod_->get_namespace();
@@ -51,7 +51,7 @@ VM::VM(Module* module, std::map<std::string, Module*>* registry,
 		(*global_env_->globals)["__name__"] = Pycp::String::FromCString("__main__");
 	}
 
-	// 登记 globals -> entry_mod_：Environment_Store 的只读绑定检查与
+	// 登记 globals -> entry_mod_：Env::Store 的只读绑定检查与
 	// MARK_BINDING（@private/@readonly 声明）都经该映射查所属模块，
 	// 文件模式与 REPL 模式共用（REPL 此前缺失该登记，导致 @readonly 失效）。
 	Pycp::BindGlobalsModule(global_env_->globals, entry_mod_);
@@ -93,19 +93,19 @@ VM::VM(Module* module, std::map<std::string, Module*>* registry,
 				default:
 					throw VMError("unknown constant kind.");
 			}
-				GC_AddRoot(module_->runtime_consts.back());
+				GC::AddRoot(module_->runtime_consts.back());
 				}
 				}
 
 	// 初始化当前模块名回退缓存（GC root，VM 持有所有权）。
 	name_fallback_ = Pycp::GetCurrentModuleName();
-	Pycp::GC_AddRoot(name_fallback_);
+	Pycp::GC::AddRoot(name_fallback_);
 }
 
 VM::~VM() {
 	// 释放当前模块名回退缓存（先移除 GC root，再 Decref 归零）。
 	if (name_fallback_ != nullptr) {
-		Pycp::GC_RemoveRoot(name_fallback_);
+		Pycp::GC::RemoveRoot(name_fallback_);
 		Pycp::Decref(name_fallback_);
 		name_fallback_ = nullptr;
 	}
@@ -131,10 +131,10 @@ VM::~VM() {
 	// 因此此处【不可再 Decref】，否则会对已释放对象二次释放。
 	// 仅入口模块 entry_mod_ 不被任何全局变量持有，需在此显式 Decref 释放。
 	// native 扩展模块（Pycp/io/classtools）由 ImportModule 常驻进程，其
-	// 引用最终在 Finalize 的 GC_Collect 中随 root 移除而回收。
+	// 引用最终在 Finalize 的 GC::Collect 中随 root 移除而回收。
 	for (auto& kv : module_cache_) {
 		if (kv.second != nullptr) {
-			GC_RemoveRoot(kv.second);
+			GC::RemoveRoot(kv.second);
 		}
 	}
 	if (entry_mod_ != nullptr) {
@@ -159,7 +159,7 @@ VM::~VM() {
 			if (kv.second == nullptr) continue;
 			for (Object* c : kv.second->runtime_consts) {
 				if (c != nullptr) {
-					GC_RemoveRoot(c);
+					GC::RemoveRoot(c);
 					Decref(c);
 				}
 			}
@@ -168,7 +168,7 @@ VM::~VM() {
 	} else if (module_) {
 		for (Object* c : module_->runtime_consts) {
 			if (c != nullptr) {
-				GC_RemoveRoot(c);
+				GC::RemoveRoot(c);
 				Decref(c);
 			}
 		}
@@ -180,7 +180,7 @@ VM::~VM() {
 	for (Module* om : owned_modules_) {
 		for (Object* c : om->runtime_consts) {
 			if (c != nullptr) {
-				GC_RemoveRoot(c);
+				GC::RemoveRoot(c);
 				Decref(c);
 			}
 		}
@@ -193,9 +193,9 @@ VM::~VM() {
 void VM::set_current_module(Pycp::Module* m) {
 	Pycp::current_module_ = m;
 	Pycp::Object* nw = Pycp::GetCurrentModuleName();   // Owned（refcount 1）
-	Pycp::GC_RemoveRoot(name_fallback_);
+	Pycp::GC::RemoveRoot(name_fallback_);
 	Pycp::Decref(name_fallback_);
-	Pycp::GC_AddRoot(nw);
+	Pycp::GC::AddRoot(nw);
 	name_fallback_ = nw;                                // VM 持有所有权
 }
 
@@ -248,7 +248,7 @@ Object* VM::exec_module(Module* m) {
 				default:
 					throw VMError("unknown constant kind.");
 			}
-			GC_AddRoot(m->runtime_consts.back());
+			GC::AddRoot(m->runtime_consts.back());
 		}
 	}
 
@@ -351,7 +351,7 @@ Pycp::Module* VM::load_from_bc_module(const std::string& name, Module* bc) {
 	// 先占坑：创建 Pycp::Module 并放入缓存（支持循环导入——执行子模块时
 	// 若其反向 import 本模块名，会命中这个未填充完的对象而非无限递归）。
 	Pycp::Module* modobj = Pycp::Module::New(name);
-	GC_AddRoot(modobj);
+	GC::AddRoot(modobj);
 	// module_cache_ 持久持有，计入引用计数（与 native 模块分支一致）。
 	Incref(modobj);
 	module_cache_[name] = modobj;
@@ -423,7 +423,7 @@ Pycp::Module* VM::load_from_bc_module(const std::string& name, Module* bc) {
 					default:
 						throw VMError("unknown constant kind.");
 				}
-				GC_AddRoot(bc->runtime_consts.back());
+				GC::AddRoot(bc->runtime_consts.back());
 			}
 		}
 
@@ -439,7 +439,7 @@ Pycp::Module* VM::load_from_bc_module(const std::string& name, Module* bc) {
 		Pycp::SetCurrentPackage(saved_package);
 		Pycp::SetPackageRole(saved_role, saved_declared);
 		module_cache_.erase(name);
-		GC_RemoveRoot(modobj);
+		GC::RemoveRoot(modobj);
 		Decref(modobj);
 		throw;
 	}
@@ -582,7 +582,7 @@ Object* VM::execute(CodeObject* co,
 				const std::string& name = module_->symtab[idx];
 
 				// 统一经 ABI 环境接口查找（局部 -> captured 链 -> 全局）
-				Object* v = Environment_Lookup(env.get(), name);
+				Object* v = Env::Lookup(env.get(), name);
 				if (v == nullptr) {
 					// 规则 1：命名空间未定义 __name__ 时，回退到 pycp.__name__
 					// （当前文件名称，缓存于 name_fallback_，GC root 持有）。
@@ -604,7 +604,7 @@ Object* VM::execute(CodeObject* co,
 				Object* value = pop(); // 所有权
 
 				// 统一经 ABI 环境接口存储（局部 -> captured 链 -> 全局）
-				Environment_Store(env.get(), name, value);
+				Env::Store(env.get(), name, value);
 				break;
 			}
 
@@ -804,10 +804,10 @@ Object* VM::execute(CodeObject* co,
 				if (fidx >= module_->code_objects.size())
 					throw VMError(cur_file(), cur_line(), "function index out of range.");
 				BytecodeFunction* fn = new BytecodeFunction(this, module_, fidx, env);
-				GC_Track(fn);
+				GC::Track(fn);
 				// 闭包捕获：登记该函数（含其创建的嵌套函数）引用的自由变量名，
 				// 使本帧退出时保留这些局部槽位，避免闭包持有已释放对象。
-				Pycp::Environment_KeepNamesOfCodeObject(env.get(), module_, fidx);
+				Pycp::Env::KeepNamesOfCodeObject(env.get(), module_, fidx);
 				// 挂载默认值：定义点（MAKE_FUNCTION 之前）已按形参顺序把
 				// default_count 个默认值对象压栈，此处弹出并以 Owned 转入 fn。
 				// （若函数带装饰器，装饰器对象位于默认值之下，栈顶即默认值段。）
@@ -854,12 +854,12 @@ Object* VM::execute(CodeObject* co,
 					Object* parent_obj = nullptr;
 					std::size_t dot = parent_ref.find('.');
 					if (dot == std::string::npos) {
-						parent_obj = Environment_Lookup(env.get(), parent_ref);
+						parent_obj = Env::Lookup(env.get(), parent_ref);
 					} else {
 						// 路径 A.B：先查 A（模块），再从模块取属性 B。
 						std::string mod_name = parent_ref.substr(0, dot);
 						std::string attr_name = parent_ref.substr(dot + 1);
-						Object* mod_obj = Environment_Lookup(env.get(), mod_name);
+						Object* mod_obj = Env::Lookup(env.get(), mod_name);
 						if (mod_obj == nullptr && mod_name == "pycp") {
 							// pycp 可能尚未被当前模块显式 import，经 VM 加载。
 							Pycp::Module* pm = load_module("pycp");
@@ -954,7 +954,7 @@ Object* VM::execute(CodeObject* co,
 						throw VMError(cur_file(), cur_line(), "method code index out of range.");
 					}
 					BytecodeFunction* fn = new BytecodeFunction(this, module_, co_idx, env);
-					GC_Track(fn);
+					GC::Track(fn);
 					// 挂载该方法的默认值（编译期已按方法/形参顺序压入默认值段）。
 					const std::size_t m_n_def = fn->fn_default_count();
 					if (m_n_def > 0) {
@@ -1098,12 +1098,12 @@ Object* VM::execute(CodeObject* co,
 			case Op::RETURN: {
 				Object* ret = pop();
 				// 释放局部槽：被闭包捕获的槽位保留（由 ~Environment 释放）。
-				Pycp::Environment_ReleaseFrame(env.get());
+				Pycp::Env::ReleaseFrame(env.get());
 				for (Object* v : stack) Decref(v);
 				return ret;
 			}
 			case Op::RETURN_NONE: {
-				Pycp::Environment_ReleaseFrame(env.get());
+				Pycp::Env::ReleaseFrame(env.get());
 				for (Object* v : stack) Decref(v);
 				return None::instance;
 			}
@@ -1168,7 +1168,7 @@ Object* VM::execute(CodeObject* co,
 				Object* value = pop(); // 待写入的值（栈持有引用）
 				Object* obj = pop();   // 目标对象
 				// SetAttr -> __set_attribute__ 内部按需 Incref 存入；此处释放
-				// value 从栈 pop 带来的引用（与 STORE_VAR 的 Environment_Store
+				// value 从栈 pop 带来的引用（与 STORE_VAR 的 Env::Store
 				// 接管语义一致，避免字段持有后栈引用泄漏）。
 				SetAttr(obj, attr, value);
 				Decref(value);
@@ -1272,7 +1272,7 @@ Object* VM::execute(CodeObject* co,
 	}
 
 	// 正常走到代码末尾（无 RETURN）：同样按闭包捕获情况释放局部槽。
-	Pycp::Environment_ReleaseFrame(env.get());
+	Pycp::Env::ReleaseFrame(env.get());
 	for (Object* v : stack) Decref(v);
 	return None::instance;
 	}

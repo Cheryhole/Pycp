@@ -25,7 +25,7 @@ Module* ModuleRef::resolve() {
 		if (!diag.empty()) msg += "\n" + diag;
 		throw ImportError(msg);
 	}
-	// 模块对象由 GC 常驻（ImportModule 内部 GC_AddRoot + Incref），故可直接
+	// 模块对象由 GC 常驻（ImportModule 内部 GC::AddRoot + Incref），故可直接
 	// 缓存裸指针而不持引用；进程级缓存不按内容失效，热替换用 invalidate()。
 	mod_ = m;
 	return mod_;

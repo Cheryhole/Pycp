@@ -30,7 +30,8 @@ Object* _builtin_print([[maybe_unused]] Object* self,
 	return None::instance;
 }
 
-Function::Function() : Function("", nullptr){}
+Function::Function()
+	: Function("", static_cast<PycpCFunction>(nullptr)) {}
 
 Function::Function(const char* name)
 		: Object("Function"), kind(FunctionKind::Native), name(name), native(nullptr){
@@ -39,6 +40,12 @@ Function::Function(const char* name)
 
 Function::Function(const char* name, PycpCFunction func)
 		: Object("Function"), kind(FunctionKind::Native), name(name), native(func){
+	set_type_info(PycpTypeId::Function, PycpTypeFlag::Callable);
+}
+
+Function::Function(const char* name, PycpPlainFunction func)
+		: Object("Function"), kind(FunctionKind::Native), name(name), native(nullptr),
+		  plain_(func){
 	set_type_info(PycpTypeId::Function, PycpTypeFlag::Callable);
 }
 
@@ -89,6 +96,18 @@ Object* Function::__boolean__() {
 }
 
 Object* Function::invoke(Object* self, FixedList* args, Map* kwargs){
+	// AOT 两态签名优先；保留 native 作为扩展函数兼容路径。
+	if (this->keyword_ != nullptr){
+		return this->keyword_(self, args, kwargs);
+	}
+	if (this->plain_ != nullptr){
+		// plain 签名不接收 Map*：跨模块/直接 ABI 以关键字调用时必须显式拒绝，
+		// 不能静默丢弃 kwargs（同模块调用点已由生成器改用 keyword 签名）。
+		if (kwargs != nullptr && kwargs->size() > 0) {
+			throw TypeError("function does not accept keyword arguments.");
+		}
+		return this->plain_(self, args);
+	}
 	if (this->native != nullptr){
 		return this->native(self, args, kwargs);
 	}
@@ -134,12 +153,12 @@ Object* Function::__call__([[maybe_unused]] Object* args){
 void Function::Initialize(){
 	// 内建打印：容器形态原生函数，实参已在调用门收集完毕。
 	BuiltinFunction::print = New<Function>(BUILTIN_PRINT, &_builtin_print);
-	GC_AddRoot(BuiltinFunction::print);
+	GC::AddRoot(BuiltinFunction::print);
 }
 
 void Function::Finalize(){
 	if (BuiltinFunction::print != nullptr){
-		GC_RemoveRoot(BuiltinFunction::print);
+		GC::RemoveRoot(BuiltinFunction::print);
 		Decref(BuiltinFunction::print);
 		BuiltinFunction::print = nullptr;
 	}

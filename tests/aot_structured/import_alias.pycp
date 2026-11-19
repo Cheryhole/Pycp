@@ -1,0 +1,12 @@
+// import 别名约束：生成代码必须使用脚本绑定名 sys，而不是规范模块名 os。
+import os as sys
+import io
+import pycp
+
+func smoke() {
+	for i in pycp.range(1) {
+		io.print(sys.basename("a/b"))
+	}
+}
+
+smoke()

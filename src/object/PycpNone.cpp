@@ -14,12 +14,12 @@ void None::Initialize(){
 	None::instance = New<None>();
 	// None 对象为常驻 root，永不参与回收
 	None::instance->_set_gc_flags(None::instance->_gc_flags() | GCFlag::PERMANENT);
-	GC_AddRoot(None::instance);
+	GC::AddRoot(None::instance);
 }
 
 void None::Finalize(){
 	if (None::instance != nullptr){
-		GC_RemoveRoot(None::instance);
+		GC::RemoveRoot(None::instance);
 		None::instance->_set_gc_flags(None::instance->_gc_flags() | GCFlag::NONE);
 		Decref(None::instance);
 		None::instance = nullptr;

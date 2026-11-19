@@ -1,0 +1,9 @@
+// 优先级陷阱：Pycp 的 ** 映射到 C++ 的 ^（优先级低于 + 与比较），
+// << 与 + / < 的关系也不同。快路径逐指令翻译，不依赖宿主优先级。
+import io
+
+io.print("pow", 2 ** 3 + 1)
+io.print("shift", 1 << 2 + 1)
+io.print("cmp", 1 + 1 == 2)
+io.print("mix", (2 ** 3) << 1)
+io.print("neg", -(2 ** 2))

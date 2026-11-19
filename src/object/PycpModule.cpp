@@ -24,6 +24,12 @@ namespace {
 // 把对象放入命名空间并移交一份引用：命名空间持有 1 份，本地 Owned 引用释放。
 void put_into_namespace(std::unordered_map<std::string, Object*>* ns,
                         const char* name, Object* obj) {
+	// 覆盖同名绑定时释放旧值；同一对象重绑时跳过，避免 Decref 后立即 Incref
+	// 造成引用计数瞬间归零。
+	auto it = ns->find(name);
+	if (it != ns->end() && it->second != nullptr && it->second != obj) {
+		Decref(it->second);
+	}
 	(*ns)[name] = obj;
 	Incref(obj);
 	Decref(obj);
@@ -35,11 +41,18 @@ void Module::set_function(const char* name, PycpCFunction fn, bool with_keywords
 	if (name == nullptr || fn == nullptr) {
 		throw TypeError("set_function: name and function must be non-null.");
 	}
-	(void)with_keywords;   // 语言层暂无关键字实参来源，先作为元信息保留。
 	// 注：必须写 Pycp::New —— 类内存在同名静态成员 Module::New，未限定会被
 	// 解析为「Module::New 作为模板」而编译失败。
 	Function* f = Pycp::New<Function>(name, fn);
+	f->set_flags(false, with_keywords);
 	put_into_namespace(&namespace_, name, f);
+}
+
+void Module::set_function(const char* name, Function* fn) {
+	if (name == nullptr || fn == nullptr) {
+		throw TypeError("set_function: name and function must be non-null.");
+	}
+	put_into_namespace(&namespace_, name, fn);
 }
 
 void Module::set_variable(const char* name, Object* value) {

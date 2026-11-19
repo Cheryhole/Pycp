@@ -1,0 +1,7 @@
+=== 对象模型基准 [after] (2026-11-16 19:48) ===
+REPS=5  pycp=/home/cheryhole/Pycp/build/pycp
+int_arith        1214.0000 ms   int 540003300000
+string_concat    312.0000 ms   str 728890
+recursion        312.0000 ms   rec 46368
+iteration        1214.0000 ms   iter 3999800000
+attr_call        412.0000 ms   attr 700000

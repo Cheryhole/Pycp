@@ -183,7 +183,7 @@ Object* GetMagicMethodFunction(const std::string& name) {
 	if (it != cache.end()) return it->second;
 	Function* f = New<Function>(t->name, t->fn);
 	cache[name] = f;
-	GC_AddRoot(f); // 常驻缓存，避免被回收
+	GC::AddRoot(f); // 常驻缓存，避免被回收
 	return f;
 }
 
@@ -198,7 +198,7 @@ Object* GetTableMethodFunction(const std::vector<MethodEntry>& table,
 		if (it != cache.end()) return it->second;
 		Function* f = New<Function>(e.name, e.native);
 		cache[e.native] = f;
-		GC_AddRoot(f); // 常驻缓存，避免被回收
+		GC::AddRoot(f); // 常驻缓存，避免被回收
 		return f;
 	}
 	return nullptr;

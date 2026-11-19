@@ -1,0 +1,18 @@
+// 属性访问 + 调用：GetAttr 哈希 + BoundMethod + Call。
+import io
+import pycp
+
+class Box {
+	func __initialize__(self, v) {
+		self.v = v
+	}
+	func get(self) {
+		return self.v
+	}
+}
+b = Box(7)
+total = 0
+for i in pycp.range(100000) {
+	total = total + b.get()
+}
+io.print("attr", total)

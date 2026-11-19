@@ -5,7 +5,7 @@
 # 回归的缺陷：co->names / co->nlocals 在编译函数体【之前】快照，且预扫描
 # 只覆盖函数体顶层与 if 分支，导致 for 循环变量、循环/match 体内的赋值目标、
 # 以及编译器临时量（$tmp_N_iter / $tmp_N_match）全部不在局部名清单里，
-# 运行期被 Environment_Store 落到模块 globals —— 递归重入时互相覆盖。
+# 运行期被 Env::Store 落到模块 globals —— 递归重入时互相覆盖。
 #
 # 覆盖：
 #   1) 递归目录树遍历（用户报告的最小复现，每个条目恰好一次）

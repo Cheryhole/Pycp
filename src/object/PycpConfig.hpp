@@ -119,7 +119,7 @@ constexpr const char* ANONYMOUS_CLASS    = "@anonymous"; // 匿名类内部名
 
 // GC 策略开关
 //   PYCP_GC_RC       : 引用计数（默认开启，refcount==0 立即释放）
-//   PYCP_GC_CYCLE    : 标记-清除兜底（处理循环引用，由 GC_Collect 触发）
+//   PYCP_GC_CYCLE    : 标记-清除兜底（处理循环引用，由 GC::Collect 触发）
 #ifndef PYCP_GC_RC
 	#define PYCP_GC_RC 1
 #endif
@@ -136,7 +136,7 @@ constexpr const char* ANONYMOUS_CLASS    = "@anonymous"; // 匿名类内部名
 //        - 采用 C++ 风格 ABI，保留 namespace 作用域，
 //          支持重载、可被 C++ 直接 #include 使用。
 //        - 符号【不】添加 PYCP 前缀，仅以 PYCP_API 标记可见性。
-//        - 例：Pycp::GC_Track / Pycp::Add / Pycp::Initialize
+//        - 例：Pycp::GC::Track / Pycp::Add / Pycp::Initialize
 //
 //   2) C 语言方式导出（extern "C" 全局作用域）
 //        - 供 C / FFI / 纯 C 链接器使用，无命名空间、无重载。

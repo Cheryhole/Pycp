@@ -674,10 +674,10 @@ Class* FileTypeClass() {
 		// 用一个内部模块承载类型类（命名空间与类型类注册表各持一份引用），
 		// 并 root 二者，使类型类在进程生命周期内常驻。
 		static Module* owner = Module::New("<runtime:file>");
-		GC_AddRoot(owner);
+		GC::AddRoot(owner);
 		cls = owner->set_type("File", FileConstructor, /*initialize=*/nullptr,
 		                      File_method_table);
-		GC_AddRoot(cls);
+		GC::AddRoot(cls);
 	}
 	return cls;
 }

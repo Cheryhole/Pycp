@@ -2,7 +2,7 @@
 // PycpInterop 自测（可选目标 pycp-interop-test，-DBUILD_TEST=ON 构建）
 // ---------------------------------------------------------------------
 // 校验 C++/pycp 互操作层的所有权正确性与「语义单点」约束：
-//   1) 工厂 + Owned 生命周期：临时句柄析构后不泄漏（GC_LiveCount 回归基线）；
+//   1) 工厂 + Owned 生命周期：临时句柄析构后不泄漏（GC::LiveCount 回归基线）；
 //   2) 句柄算术/比较/下标/调用一律经 ABI 自由函数：
 //      - Compare 的身份短路（None == None 为真）；
 //      - 异类型比较为假；
@@ -51,7 +51,7 @@ static Pycp::Module* itst_init() {
 	m->set_function("add", &itst_add);
 	m->set_function("kw", &itst_kw, /*with_keywords=*/true);
 	m->set_variable("greeting", Pycp::String::FromCString("hi"));  // set_variable 接管引用
-	Pycp::GC_AddRoot(m);   // 与 AOT 生成的 PycpModule_* 一致：常驻
+	Pycp::GC::AddRoot(m);   // 与 AOT 生成的 PycpModule_* 一致：常驻
 	return m;
 }
 
@@ -130,7 +130,7 @@ int main() {
 	check("常驻池对象（None/Boolean/小整数）可安全反复 Acquire/Release", pool_ok);
 
 	// ---- 1) 无泄漏：Owned 析构后存活对象数回归基线 ----
-	const std::size_t baseline = Pycp::GC_LiveCount();
+	const std::size_t baseline = Pycp::GC::LiveCount();
 	for (int i = 0; i < 200; ++i) {
 		Pycp::Owned<Pycp::Object> x = Pycp::make_integer(i);
 		Pycp::Owned<Pycp::Object> y = Pycp::make_string("tmp");
@@ -138,8 +138,8 @@ int main() {
 		Pycp::Owned<Pycp::Object> l = Pycp::make_list({x.get(), y.get(), z.get()});
 		(void)l[Pycp::make_integer(0)];
 	}
-	const bool no_leak = (Pycp::GC_LiveCount() == baseline);
-	check("Owned 生命周期无泄漏（GC_LiveCount 回归基线）", no_leak);
+	const bool no_leak = (Pycp::GC::LiveCount() == baseline);
+	check("Owned 生命周期无泄漏（GC::LiveCount 回归基线）", no_leak);
 
 	std::cout << (failures == 0 ? "INTEROP OK" : "INTEROP FAIL")
 	          << " failures=" << failures << std::endl;
