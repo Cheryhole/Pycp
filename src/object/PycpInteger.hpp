@@ -58,6 +58,9 @@ class PYCP_API Integer : public Object{
 		Object* __inspect__() override;
 		Object* __hash__() override;
 
+		// 通用方法分派：返回 Integer 方法表（Boolean 继承复用）。
+		MethodTableFn method_table() const override;
+
 		static void Initialize();
 		static void Finalize();
 		// default constructed for commonly used integers, count from 0, [0] -> 0, [1] -> 1, [2] -> 2, ...

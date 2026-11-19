@@ -7,7 +7,7 @@
 // 职责：
 //   - 维护执行环境（全局/局部作用域）
 //   - 解释执行 CodeObject 指令流
-//   - 运算经 PycpABI 转发；比较返回 Integer 0/1
+//   - 运算经 PycpABI 转发；比较返回 Boolean
 //   - 函数调用 / 返回 / 错误处理
 //
 // 作用域模型：
@@ -30,6 +30,7 @@
 #include "object/PycpException.hpp"
 #include "object/PycpConfig.hpp"
 #include "object/PycpClass.hpp"
+#include "object/PycpExtension.hpp"
 #include "abi/PycpNativeExt.hpp"
 #include "object/PycpList.hpp"
 
@@ -174,10 +175,10 @@ private:
 	BC::Module* module;                         // 定义时所属模块（跨模块调用切换用）；native 模式下为 nullptr
 	std::size_t code_idx;                       // code_objects 索引
 	std::shared_ptr<BC::Environment> captured;  // 定义时环境（闭包）
-	// native 模式目标函数指针（AOT 生成的 pycp_fn_N，数组形态）。
-	// 生成代码按 argv[i] 线性绑定形参并自行管理引用计数，故保留数组签名；
-	// 「容器 <-> 数组」的还原在 BytecodeFunction::invoke 内完成。
-	PycpCompiledFunction native_fn_ = nullptr;
+	// native 模式目标函数指针。旧 AOT 产物使用数组形态（绑定在 invoke 内完成）；
+	// aot-preview 观感产物使用容器形态（绑定下沉到生成的 pycp_fn_N）。
+	PycpCompiledFunction   native_fn_   = nullptr;
+	PycpCompiledFunctionEx native_fn_ex_ = nullptr;
 
 	// 尾部默认参数值（Owned；顺序与形参声明一致：defaults_[0] 对应第一个
 	// 带默认值的形参，即 code 的 required 槽之后）。无默认值时为空。
@@ -192,6 +193,13 @@ private:
 	std::vector<uint8_t> fn_param_kinds_;
 	// 形参名（声明顺序，长度 == fn_nparams_；native 模式由 AOT 注入，否则取自 CodeObject::names）。
 	std::vector<std::string> fn_param_names_;
+	// 由上述元信息懒构造的规范表；set_param_info / set_defaults 后失效。
+	mutable std::unique_ptr<Extension::ArgTable> arg_table_;
+	mutable bool arg_table_dirty_ = true;
+	// ArgTable 槽位 -> 声明顺序形参下标（裸 * 无槽位，记为 npos）。
+	mutable std::vector<std::size_t> arg_table_slot_params_;
+
+	void rebuild_arg_table() const;
 
 public:
 	BytecodeFunction(BC::VM* vm, BC::Module* module, std::size_t code_idx,
@@ -200,6 +208,10 @@ public:
 	// native 模式构造（AOT 产物用，不依赖 VM）：
 	// 将 AOT 生成的 pycp_fn_N 作为 invoke 目标，self 即本对象（可经 get_captured 取捕获环境）。
 	BytecodeFunction(const std::string& name, PycpCompiledFunction native_fn,
+	                 std::shared_ptr<BC::Environment> captured);
+
+	// aot-preview 观感产物：参数绑定由生成的 pycp_fn_N 自行完成。
+	BytecodeFunction(const std::string& name, PycpCompiledFunctionEx native_fn,
 	                 std::shared_ptr<BC::Environment> captured);
 
 	~BytecodeFunction() override;
@@ -225,6 +237,22 @@ public:
 	uint16_t fn_nparams() const { return fn_nparams_; }
 	uint16_t fn_default_count() const { return fn_default_count_; }
 	const std::vector<Object*>& defaults() const { return defaults_; }
+	const std::vector<uint8_t>& param_kinds() const { return fn_param_kinds_; }
+	const std::vector<std::string>& param_names() const { return fn_param_names_; }
+	bool has_kwargs() const;
+	// 语义明确的别名：仅表示「声明了 **kwargs 收集器」，
+	// 不代表「不能按关键字传参」（任何具名形参都可被关键字绑定）。
+	bool has_var_keywords() const { return has_kwargs(); }
+
+	// AOT 容器形态包装函数使用的缓存规范表与槽位映射。
+	const Extension::ArgTable& arg_table() const {
+		rebuild_arg_table();
+		return *arg_table_;
+	}
+	const std::vector<std::size_t>& arg_table_slot_params() const {
+		rebuild_arg_table();
+		return arg_table_slot_params_;
+	}
 
 	// GC：默认值是函数对象的子引用，须纳入可达性遍历。
 	void foreach_ref(const std::function<void(Object*)>& visit) override;

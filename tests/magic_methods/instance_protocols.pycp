@@ -1,0 +1,28 @@
+// Instance 魔术方法转发：__call__ / __boolean__ / __hash__
+import io
+
+class Adder {
+	func __call__(self, x) {
+		return x + 1
+	}
+
+	func __boolean__(self) {
+		return False
+	}
+
+	func __hash__(self) {
+		return 7
+	}
+}
+
+a = Adder()
+io.print("inst_call", a(2))
+
+if a {
+	io.print("inst_bool", True)
+} else {
+	io.print("inst_bool", False)
+}
+
+io.print("inst_hash", {a: 99}[a])
+io.print("PROTOCOL PASS")

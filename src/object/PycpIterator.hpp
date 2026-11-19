@@ -38,6 +38,13 @@ class PYCP_API ListIterator : public Object {
 		Object* __next__() override;
 		Object* __iterator__() override { Incref(this); return this; }
 		Object* __inspect__() override;
+		// 身份语义：迭代器按指针相等、可哈希、恒为真值。
+		Object* __string__() override;
+		Object* __raw_string__() override;
+		Object* __boolean__() override;
+		Object* __equal__(Object* other) override;
+		Object* __not_equal__(Object* other) override;
+		Object* __hash__() override;
 
 		// GC 子引用：遍历持有的 source。
 		void foreach_ref(const std::function<void(Object*)>& visit) override;
@@ -64,6 +71,13 @@ class PYCP_API StringIterator : public Object {
 		Object* __next__() override;
 		Object* __iterator__() override { Incref(this); return this; }
 		Object* __inspect__() override;
+		// 身份语义：迭代器按指针相等、可哈希、恒为真值。
+		Object* __string__() override;
+		Object* __raw_string__() override;
+		Object* __boolean__() override;
+		Object* __equal__(Object* other) override;
+		Object* __not_equal__(Object* other) override;
+		Object* __hash__() override;
 
 		void foreach_ref(const std::function<void(Object*)>& visit) override;
 };
@@ -88,6 +102,13 @@ class PYCP_API FixedListIterator : public Object {
 		Object* __next__() override;
 		Object* __iterator__() override { Incref(this); return this; }
 		Object* __inspect__() override;
+		// 身份语义：迭代器按指针相等、可哈希、恒为真值。
+		Object* __string__() override;
+		Object* __raw_string__() override;
+		Object* __boolean__() override;
+		Object* __equal__(Object* other) override;
+		Object* __not_equal__(Object* other) override;
+		Object* __hash__() override;
 
 		// GC 子引用：遍历持有的 source。
 		void foreach_ref(const std::function<void(Object*)>& visit) override;

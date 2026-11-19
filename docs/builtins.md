@@ -29,7 +29,7 @@ global `len`, `type`, `range`, etc. — use the corresponding module functions.
 | `classtools` | `super`, and visibility decorators `private`/`public`/`readonly` |
 | `moduletools` | `this`, `as_program`, `as_library`, `role`, `is_program`, `is_library` |
 | `maths` | `abs`, `floor`, `ceil`, `round`, `pow`, `divmod`, `sqrt`, `exp`, `log`, `sin`, `cos`, `gcd`, `lcm`, `isqrt`, `factorial`, ... |
-| `os` | `mkdir`, `listdir`, `remove`, `rmdir`, `rename`, `copy`, `move`, `join`, `basename`, `dirname`, `exists`, `is_file`, `is_dir`, `stat`, `size`, `mtime`, `chmod`, `getenv`, `cwd`, `chdir`, `exe_dir`, `stdlib_dir`, `system`, `run`, `File` |
+| `os` | `mkdir`, `listdir`, `remove`, `rmdir`, `rename`, `copy`, `move`, `join`, `basename`, `dirname`, `exists`, `is_file`, `is_dir`, `stat`, `size`, `mtime`, `chmod`, `getenv`, `getcwd`, `chdir`, `exe_dir`, `stdlib_dir`, `system`, `run`, `File` |
 | `json` | `load`, `dump` |
 | `bytecode` | `compile`, `dump`, `eval_manifest`, `sanitize_module_name`, ... |
 | `ast` | `parse`, `dump`, `type_of` |
@@ -94,7 +94,7 @@ os.size(p)                          // bytes
 os.stat(p)                          // Map{"size","is_file","is_dir","mtime"}
 os.chmod(p, 384)                    // 0600; on Windows only the read-only bit applies
 
-os.cwd()                            // current directory
+os.getcwd()                         // current directory
 os.chdir("out")                     // NOTE: also affects module lookup (cwd layer)
 
 // Command execution (subprocess-style):

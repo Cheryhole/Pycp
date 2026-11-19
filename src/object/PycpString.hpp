@@ -28,6 +28,12 @@ class PYCP_API String : public Object{
 		// 原始字符串形式（repr）：返回带双引号并完整转义的新 String（Owned）。
 		Object* __raw_string__() override;
 		Object* __equal__(Object* other) override;
+		// 值不等与字典序比较（对齐 Python：仅 String 之间可比较，跨类型抛 TypeError）。
+		Object* __not_equal__(Object* other) override;
+		Object* __less_than__(Object* other) override;
+		Object* __less_equal__(Object* other) override;
+		Object* __greater_than__(Object* other) override;
+		Object* __greater_equal__(Object* other) override;
 		Object* __boolean__() override;
 		Object* __addition__(Object*);
 		Object* __multiplication__(Object*);

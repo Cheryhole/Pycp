@@ -6,7 +6,7 @@
 #   1) 改名：import os 可用；import filesystem → ImportError
 #   2) 文件管理：mkdir / File 写 / copy / rename / move / remove / rmdir
 #   3) 元数据/权限：size / stat / mtime / chmod
-#   4) 目录切换：chdir 后 cwd() 反映（用后复原）
+#   4) 目录切换：chdir 后 getcwd() 反映（用后复原）
 #   5) 命令执行：system（继承终端）/ run(shell，捕获输出）/ run(argv，不经 shell)
 #   6) 错误路径：remove 目录 → RuntimeError
 #   7) AOT 冒烟：pycp -m aot 在改名后仍可用（aot 包自身 import os）
@@ -94,7 +94,7 @@ check_ok "size/stat/mtime/chmod" meta.pycp \
 
 echo "== 4) chdir =="
 prep_work
-check_ok "chdir 后 cwd() 反映（用后复原）" chdir_demo.pycp \
+check_ok "chdir 后 getcwd() 反映（用后复原）" chdir_demo.pycp \
 	"chdir_ok True" "chdir_back True" "CHDIR PASS"
 
 echo "== 5) 命令执行 =="

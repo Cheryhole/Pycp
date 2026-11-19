@@ -61,6 +61,11 @@ public:
 	// 非空为 True（对齐空 String / List / Map 为假）。
 	Object* __boolean__() override;
 
+	// 身份语义：流对象按指针相等、可哈希。
+	Object* __equal__(Object* other) override;
+	Object* __not_equal__(Object* other) override;
+	Object* __hash__() override;
+
 	Object* __inspect__() override;
 };
 

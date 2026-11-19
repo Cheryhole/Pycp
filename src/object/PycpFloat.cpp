@@ -262,6 +262,7 @@ Object* Float::__greater_equal__(Object* other){
 const std::vector<MethodEntry>& Float_method_table() {
 	static const std::vector<MethodEntry> table = {
 		{"__integer__",          nullptr},
+		{"__float__",            nullptr},
 		{"__string__",           nullptr},
 		{"__raw_string__",       nullptr},
 		{"__boolean__",          nullptr},
@@ -285,6 +286,10 @@ const std::vector<MethodEntry>& Float_method_table() {
 		{"__inspect__",          nullptr},
 	};
 	return table;
+}
+
+MethodTableFn Float::method_table() const {
+	return Float_method_table;
 }
 
 Object* Float::__inspect__() {

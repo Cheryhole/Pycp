@@ -1,0 +1,24 @@
+// AST 反射：iter_child_nodes / walk（新增能力）
+import ast
+import io
+
+node = ast.parse("func f(a){ return a }\n", "t.pycp")
+io.print("ast_root", ast.type_of(node))
+io.print("ast_children", ast.iter_child_nodes(node).length())
+io.print("ast_walk_positive", ast.walk(node).length() > 0)
+
+found = False
+for n in ast.walk(node) {
+	if n.type == "FunctionExpression" {
+		found = True
+	}
+}
+io.print("ast_found_func", found)
+
+// Param 的行号应回退到函数定义行（而不是 -1）
+for n in ast.walk(node) {
+	if n.type == "Param" {
+		io.print("ast_param_line_positive", n.lineno > 0)
+	}
+}
+io.print("AST PASS")

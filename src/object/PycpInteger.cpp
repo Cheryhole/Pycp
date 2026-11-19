@@ -394,6 +394,9 @@ const std::vector<MethodEntry>& Integer_method_table() {
 		{"__multiplication__",   nullptr},
 		{"__division__",         nullptr},
 		{"__power__",            nullptr},
+		{"__left_shift__",       nullptr},
+		{"__right_shift__",      nullptr},
+		{"__float__",            nullptr},
 		{"__less_than__",        nullptr},
 		{"__less_equal__",       nullptr},
 		{"__equal__",            nullptr},
@@ -408,6 +411,10 @@ const std::vector<MethodEntry>& Integer_method_table() {
 		{"__inspect__",          nullptr},
 	};
 	return table;
+}
+
+MethodTableFn Integer::method_table() const {
+	return Integer_method_table;
 }
 
 Object* Integer::__inspect__() {

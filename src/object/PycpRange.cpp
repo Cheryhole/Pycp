@@ -6,6 +6,7 @@
 #include "object/PycpFixedList.hpp"
 #include "object/PycpMagic.hpp"      // CollectUniqueName / CommonInspectNames
 #include "object/PycpExtension.hpp" // 参数规范框架（length 方法）
+#include "abi/PycpABI.hpp"          // Compare / IsFalse（序列比较）
 
 #include <string>
 
@@ -63,6 +64,108 @@ Object* Range::__get_item__(Object* key) {
 		throw IndexError("range index out of range.");
 	}
 	return Integer::FromLong(static_cast<long long>(value_at(i)));
+}
+
+Object* Range::__contains__(Object* value) {
+	if (value == nullptr) return Boolean::False();
+	if (Integer* n = dynamic_cast<Integer*>(value)) {
+		const int64_t v = n->get_value();
+		if (len_ == 0) return Boolean::False();
+		if (step_ > 0) {
+			if (v < start_ || v >= stop_) return Boolean::False();
+		} else {
+			if (v > start_ || v <= stop_) return Boolean::False();
+		}
+		return ((v - start_) % step_ == 0) ? Boolean::True()
+		                                   : Boolean::False();
+	}
+	// 非整数：逐元素 ==（对齐 Python range_contains 的回退路径）。
+	for (int64_t i = 0; i < len_; ++i) {
+		Object* elem = Integer::FromLong(static_cast<long long>(value_at(i)));
+		Object* eq = Compare(elem, value, 2);
+		const bool same = !IsFalse(eq);
+		Decref(eq);
+		Decref(elem);
+		if (same) return Boolean::True();
+	}
+	return Boolean::False();
+}
+
+Object* Range::__equal__(Object* other) {
+	if (other == nullptr || !IsType(other, PycpTypeId::Range))
+		return Boolean::False();
+	Range* rhs = static_cast<Range*>(other);
+	// 序列语义：空范围彼此相等；非空时长度、起点、步长一致即相等
+	//（对齐 Python 3：range(0,3,2) == range(0,4,2)）。
+	if (len_ != rhs->len_) return Boolean::False();
+	if (len_ == 0) return Boolean::True();
+	return (start_ == rhs->start_ && step_ == rhs->step_)
+		? Boolean::True() : Boolean::False();
+}
+
+Object* Range::__not_equal__(Object* other) {
+	Object* eq = __equal__(other);
+	const bool same = !IsFalse(eq);
+	Decref(eq);
+	return same ? Boolean::False() : Boolean::True();
+}
+
+namespace {
+
+// 序列字典序比较：逐元素到较短长度，之后长度决胜。
+int _range_order(Range* a, Range* b) {
+	const int64_t n = a->length() < b->length() ? a->length() : b->length();
+	for (int64_t i = 0; i < n; ++i) {
+		const int64_t x = a->value_at(i);
+		const int64_t y = b->value_at(i);
+		if (x == y) continue;
+		return x < y ? -1 : 1;
+	}
+	if (a->length() == b->length()) return 0;
+	return a->length() < b->length() ? -1 : 1;
+}
+
+} // namespace
+
+Object* Range::__less_than__(Object* other) {
+	if (other == nullptr || !IsType(other, PycpTypeId::Range))
+		throw TypeError("'<' not supported between Range and non-Range.");
+	return _range_order(this, static_cast<Range*>(other)) < 0
+		? Boolean::True() : Boolean::False();
+}
+
+Object* Range::__less_equal__(Object* other) {
+	if (other == nullptr || !IsType(other, PycpTypeId::Range))
+		throw TypeError("'<=' not supported between Range and non-Range.");
+	return _range_order(this, static_cast<Range*>(other)) <= 0
+		? Boolean::True() : Boolean::False();
+}
+
+Object* Range::__greater_than__(Object* other) {
+	if (other == nullptr || !IsType(other, PycpTypeId::Range))
+		throw TypeError("'>' not supported between Range and non-Range.");
+	return _range_order(this, static_cast<Range*>(other)) > 0
+		? Boolean::True() : Boolean::False();
+}
+
+Object* Range::__greater_equal__(Object* other) {
+	if (other == nullptr || !IsType(other, PycpTypeId::Range))
+		throw TypeError("'>=' not supported between Range and non-Range.");
+	return _range_order(this, static_cast<Range*>(other)) >= 0
+		? Boolean::True() : Boolean::False();
+}
+
+Object* Range::__hash__() {
+	// 与 Python 一致的思路：由 (len, start, step) 组合（等值范围同哈希）。
+	uint64_t h = 1469598103934665603ULL;
+	auto mix = [&h](uint64_t v) {
+		h ^= v;
+		h *= 1099511628211ULL;
+	};
+	mix(static_cast<uint64_t>(len_));
+	mix(static_cast<uint64_t>(start_));
+	mix(static_cast<uint64_t>(step_));
+	return Integer::FromLong(static_cast<long long>(h));
 }
 
 Object* Range::__boolean__() {
@@ -151,6 +254,14 @@ const std::vector<MethodEntry>& Range_method_table() {
 		{"length",               _range_length},
 		{"__iterator__",         nullptr},
 		{"__get_item__",         nullptr},
+		{"__contains__",         nullptr},
+		{"__equal__",            nullptr},
+		{"__not_equal__",        nullptr},
+		{"__less_than__",        nullptr},
+		{"__less_equal__",       nullptr},
+		{"__greater_than__",     nullptr},
+		{"__greater_equal__",    nullptr},
+		{"__hash__",             nullptr},
 		{"__boolean__",          nullptr},
 		{"__string__",           nullptr},
 		{"__raw_string__",       nullptr},

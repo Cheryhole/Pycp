@@ -135,6 +135,9 @@ public:
 	// 大小比较（< <= > >=）不提供：沿用 Object 默认实现抛 TypeError。
 	Object* __equal__(Object* other) override;
 	Object* __not_equal__(Object* other) override;
+	// 身份哈希与真值（对齐 Python：类对象可哈希且恒为真）。
+	Object* __hash__() override;
+	Object* __boolean__() override;
 
 	// 属性名枚举：返回类的方法名 + 通用成员。
 	Object* __inspect__() override;
@@ -233,6 +236,18 @@ public:
 
 	// 整数转换：类定义 __integer__ 时转发，否则抛 TypeError。
 	Object* __integer__() override;
+	// 浮点转换：类定义 __float__ 时转发，否则沿用 Object 默认（抛 TypeError）。
+	Object* __float__() override;
+	// 迭代推进：类定义 __next__ 时转发，否则沿用 Object 默认（抛 TypeError）。
+	Object* __next__() override;
+	// 真值：类定义 __boolean__ 时转发，否则 Python 默认真值 True。
+	Object* __boolean__() override;
+	// 哈希：类定义 __hash__ 时转发，否则使用身份哈希（Python 默认对象语义）。
+	Object* __hash__() override;
+	// 调用：类定义 __call__ 时转发（kwargs 透传），否则抛 TypeError。
+	Object* __call__(Object* args) override;
+	// 供 ABI Call/CallKw 使用的容器形态入口（保留关键字实参）。
+	Object* invoke_call(FixedList* args, Map* kwargs);
 
 	// 运算符重载（转发到类的同名魔术方法）。
 	Object* __negation__() override;

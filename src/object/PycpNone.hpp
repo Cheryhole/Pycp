@@ -24,6 +24,11 @@ class PYCP_API None : public Object{
 		Object* __string__() override;
 		// repr：固定 "None"（不加引号），与 Python 的 repr(None) 一致。
 		Object* __raw_string__() override;
+		// None 为假值、可哈希、与自身相等（单例身份）。
+		Object* __boolean__() override;
+		Object* __hash__() override;
+		Object* __equal__(Object* other) override;
+		Object* __not_equal__(Object* other) override;
 		Object* __inspect__() override;
 
 		void foreach_ref(const std::function<void(Object*)>& visit) override;

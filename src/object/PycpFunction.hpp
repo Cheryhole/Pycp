@@ -37,6 +37,15 @@ enum class FunctionKind{
 //   「容器 <-> 数组」的还原。
 using PycpCompiledFunction = Object* (*)(Object* self, Object** argv, std::size_t argc);
 
+// aot-preview 观感函数专用容器形态：绑定下沉到生成的 pycp_fn_N 包装函数。
+//   function_object : 对应的 BytecodeFunction（提供参数名/形态/默认值）
+//   receiver        : 调用接收者（方法为实例；普通函数为 nullptr）
+//   args / kwargs   : 未绑定的原始实参容器（Borrowed）
+using PycpCompiledFunctionEx = Object* (*)(Object* function_object,
+                                            Object* receiver,
+                                            FixedList* args,
+                                            Map* kwargs);
+
 // 内建打印：全部实参由调用方收集为 FixedList（容器形态）。
 Object* _builtin_print(Object* self, FixedList* args, Map* kwargs);
 struct BuiltinFunction;
@@ -72,6 +81,11 @@ class PYCP_API Function : public Object{
 		// repr：与 __string__ 同形（<function "name" at 0xADDR>）。
 		Object* __raw_string__() override;
 		Object* __inspect__() override;
+		// 身份语义：函数对象按指针相等；可哈希、恒为真值。
+		Object* __equal__(Object* other) override;
+		Object* __not_equal__(Object* other) override;
+		Object* __hash__() override;
+		Object* __boolean__() override;
 
 		// 内部调用：兼容旧 tree-walking 入口（无实参调用）。
 		Object* __call__(Object* args) override;

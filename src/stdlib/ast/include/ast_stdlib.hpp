@@ -12,6 +12,8 @@
 //       节点的 to_string() 文本。
 //   - ast.dump(node)：返回节点的 to_string() 文本。
 //   - ast.type_of(node)：返回节点类型名字符串。
+//   - ast.iter_child_nodes(node)：返回直接子节点 List。
+//   - ast.walk(node)：按 BFS 返回节点自身 + 全部后代（对齐 Python）。
 //
 // 本模块只链接 PycpRuntime；解析能力经宿主注册的 SourceParser 钩子获取
 // （AOT 独立程序未注册钩子，故 ast.parse 不可用）。

@@ -121,6 +121,47 @@ Object* String::__equal__(Object* other) {
 		? Boolean::True() : Boolean::False();
 }
 
+Object* String::__not_equal__(Object* other) {
+	if (other == nullptr || !other->is_type("String")) {
+		return Boolean::True();
+	}
+	return _value != static_cast<String*>(other)->_value
+		? Boolean::True() : Boolean::False();
+}
+
+namespace {
+
+// 序关系共用的 String 右操作数校验（返回底层值副本，避免悬垂引用）。
+std::string _order_str(const char* op, Object* other) {
+	if (other == nullptr || !other->is_type("String")) {
+		throw TypeError(std::string("'") + op +
+		                "' not supported between String and non-String.");
+	}
+	return static_cast<String*>(other)->get_value();
+}
+
+} // namespace
+
+Object* String::__less_than__(Object* other) {
+	std::string r = _order_str("<", other);
+	return _value < r ? Boolean::True() : Boolean::False();
+}
+
+Object* String::__less_equal__(Object* other) {
+	std::string r = _order_str("<=", other);
+	return _value <= r ? Boolean::True() : Boolean::False();
+}
+
+Object* String::__greater_than__(Object* other) {
+	std::string r = _order_str(">", other);
+	return _value > r ? Boolean::True() : Boolean::False();
+}
+
+Object* String::__greater_equal__(Object* other) {
+	std::string r = _order_str(">=", other);
+	return _value >= r ? Boolean::True() : Boolean::False();
+}
+
 Object* String::__list__() {
 	// Pycp.List("abc") -> ["a", "b", "c"]：逐字符转 List。
 	List* lst = Pycp::New<List>();
@@ -496,6 +537,11 @@ const std::vector<MethodEntry>& String_method_table() {
 		{"__addition__",         nullptr},
 		{"__multiplication__",   nullptr},
 		{"__equal__",            nullptr},
+		{"__not_equal__",        nullptr},
+		{"__less_than__",        nullptr},
+		{"__less_equal__",       nullptr},
+		{"__greater_than__",     nullptr},
+		{"__greater_equal__",    nullptr},
 		{"__get_item__",         nullptr},
 		{"__list__",             nullptr},
 		{"__iterator__",         nullptr},

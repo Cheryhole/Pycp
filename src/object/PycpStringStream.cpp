@@ -107,6 +107,19 @@ Object* StringStream::__boolean__() {
 	return buf_.empty() ? Boolean::False() : Boolean::True();
 }
 
+Object* StringStream::__equal__(Object* other) {
+	return other == this ? Boolean::True() : Boolean::False();
+}
+
+Object* StringStream::__not_equal__(Object* other) {
+	return other == this ? Boolean::False() : Boolean::True();
+}
+
+Object* StringStream::__hash__() {
+	return Integer::FromLong(
+	    static_cast<long long>(reinterpret_cast<uintptr_t>(this)));
+}
+
 Object* StringStream::__inspect__() {
 	// 定型为 FixedList。
 	std::vector<Object*> names;
@@ -130,6 +143,9 @@ const std::vector<MethodEntry>& StringStream_method_table() {
 		{"__string__",            nullptr},
 		{"__raw_string__",        nullptr},
 		{"__boolean__",           nullptr},
+		{"__equal__",             nullptr},
+		{"__not_equal__",         nullptr},
+		{"__hash__",              nullptr},
 		{"__inspect__",           nullptr},
 		{"__get_attribute__",     nullptr},
 		{"__set_attribute__",     nullptr},

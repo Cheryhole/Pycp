@@ -57,6 +57,16 @@ public:
 
 	Object* __iterator__() override;    // 每次返回新迭代器（可重复迭代）
 	Object* __get_item__(Object* key) override;
+	// 成员测试（`x in range`）：整数走算术判定，非整数回退逐元素 ==。
+	Object* __contains__(Object* value) override;
+	// 序列语义比较（对齐 Python 3：range(0,3,2) == range(0,4,2)）。
+	Object* __equal__(Object* other) override;
+	Object* __not_equal__(Object* other) override;
+	Object* __less_than__(Object* other) override;
+	Object* __less_equal__(Object* other) override;
+	Object* __greater_than__(Object* other) override;
+	Object* __greater_equal__(Object* other) override;
+	Object* __hash__() override;
 	Object* __boolean__() override;
 	Object* __string__() override;
 	Object* __raw_string__() override;

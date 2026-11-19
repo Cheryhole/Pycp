@@ -1,6 +1,8 @@
 #include "object/PycpFunction.hpp"
 #include "object/PycpFixedList.hpp"   // FixedList：_builtin_print 的可变参数容器
 #include "object/PycpMap.hpp"         // Map：关键字参数容器
+#include "object/PycpInteger.hpp"     // __hash__ 返回值
+#include "object/PycpBoolean.hpp"     // __boolean__ 返回值
 #include "object/PycpExtension.hpp"   // Extension::MakeArgs / EmptyArgs / EmptyKwargs
 #include "object/PycpMagic.hpp"   // BuildNameList / __call__ 等魔术方法名
 
@@ -61,10 +63,29 @@ Object* Function::__inspect__() {
 	// Function / BoundMethod 支持的魔术方法（属性钩子继承自 Object）。
 	std::vector<std::string> names = {
 		"__string__", "__raw_string__", "__call__",
+		"__equal__", "__not_equal__", "__hash__", "__boolean__",
 		"__get_attribute__", "__set_attribute__", "__delete_attribute__",
 		"__inspect__", "__class__",
 	};
 	return BuildNameList(names);
+}
+
+Object* Function::__equal__(Object* other) {
+	// 函数对象按身份比较（对齐 Python：两个不同函数永不相等）。
+	return other == this ? Boolean::True() : Boolean::False();
+}
+
+Object* Function::__not_equal__(Object* other) {
+	return other == this ? Boolean::False() : Boolean::True();
+}
+
+Object* Function::__hash__() {
+	// 身份哈希：指针值稳定且各次运行内唯一。
+	return Integer::FromLong(static_cast<long long>(reinterpret_cast<uintptr_t>(this)));
+}
+
+Object* Function::__boolean__() {
+	return Boolean::True();
 }
 
 Object* Function::invoke(Object* self, FixedList* args, Map* kwargs){

@@ -63,6 +63,9 @@ public:
 	// 静态操作：从模块对象取属性（与旧 ABI 自由函数语义一致）。
 	// 返回 Borrowed 引用；未找到抛 AttributeError。
 	static Object* GetAttr(Module* mod, const std::string& name);
+	// 非抛出查找：仅查命名空间，未命中返回 nullptr（Borrowed）。
+	// 供 AOT 生成代码区分「全局未定义」与「属性缺失」。
+	Object* TryGetAttr(const std::string& name) const;
 
 	// 覆盖基类虚函数：返回模块名。
 	const char* get_name() const override { return name_.c_str(); }
@@ -172,6 +175,11 @@ public:
 	Object* __string__();
 	// repr：与 __string__ 同形（<module "name">）。
 	Object* __raw_string__() override;
+	// 身份语义：模块对象按指针相等；可哈希、恒为真值。
+	Object* __equal__(Object* other) override;
+	Object* __not_equal__(Object* other) override;
+	Object* __hash__() override;
+	Object* __boolean__() override;
 	// GC 子引用遍历：枚举命名空间（namespace_）中的值，供标记-清除从
 	// 模块 root 出发标记可达对象。仅遍历不 Decref（析构不释放值，由
 	// 模块执行环境收尾时统一管理）。

@@ -59,6 +59,7 @@ namespace {
 
 // ---- 0 参 ----
 PYCP_MAGIC0(_magic_integer,  "__integer__",  self->__integer__())
+PYCP_MAGIC0(_magic_float,    "__float__",    self->__float__())
 PYCP_MAGIC0(_magic_string,   "__string__",   self->__string__())
 PYCP_MAGIC0(_magic_raw_string, "__raw_string__", self->__raw_string__())
 PYCP_MAGIC0(_magic_boolean,  "__boolean__",  self->__boolean__())
@@ -110,6 +111,7 @@ struct MagicThunk {
 const std::vector<MagicThunk>& magic_thunks() {
 	static const std::vector<MagicThunk> table = {
 		{"__integer__",          _magic_integer},
+		{"__float__",            _magic_float},
 		{"__string__",           _magic_string},
 		{"__raw_string__",       _magic_raw_string},
 		{"__boolean__",          _magic_boolean},

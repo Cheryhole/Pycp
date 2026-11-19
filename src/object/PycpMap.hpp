@@ -120,6 +120,11 @@ public:
 	Object* __get_item__(Object* key) override;
 	Object* __set_item__(Object* key, Object* value) override;
 	Object* __delete_item__(Object* key) override;
+	// 键成员测试（`k in m`，对齐 Python 的 dict 语义）。
+	Object* __contains__(Object* key) override;
+	// 值语义相等：键集合与对应值全部相等（不比较顺序）。
+	Object* __equal__(Object* other) override;
+	Object* __not_equal__(Object* other) override;
 	Object* __map__() override;
 	Object* __boolean__() override;
 	Object* __string__() override;

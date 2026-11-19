@@ -1,7 +1,7 @@
 # Magic Methods
 
 Magic methods customize operator and protocol behavior for user-defined types. The
-authoritative list is `magic_thunks()` in `src/object/PycpMagic.cpp` (30 entries).
+authoritative list is `magic_thunks()` in `src/object/PycpMagic.cpp` (33 entries).
 
 ## Arithmetic & comparison (1 parameter `value`)
 
@@ -46,6 +46,7 @@ with `==`, raising `TypeError` if the object is not iterable. See
 | Method | Trigger / meaning |
 | --- | --- |
 | `__integer__` | convert to `Integer` |
+| `__float__` | convert to `Float` |
 | `__string__` | convert to `String` (used by `print`) |
 | `__raw_string__` | raw/repr form (used when rendering containers) |
 | `__boolean__` | truthiness test |

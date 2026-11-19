@@ -1,0 +1,38 @@
+// 值语义比较：String / List / FixedList / Map / Range / None
+import io
+import pycp
+
+io.print("str_ne", "a" != "b")
+io.print("str_ne_same", "a" != "a")
+io.print("str_lt", "a" < "b")
+io.print("str_le", "a" <= "a")
+io.print("str_gt", "b" > "a")
+io.print("str_ge", "a" >= "a")
+
+io.print("list_eq", [1, 2] == [1, 2])
+io.print("list_ne", [1, 2] != [1, 3])
+io.print("list_lt", [1, 2] < [1, 3])
+io.print("list_gt_len", [1, 2, 3] > [1, 2])
+io.print("list_mul", [1, 2] * 2)
+
+io.print("fixed_eq", pycp.FixedList([1, 2]) == pycp.FixedList([1, 2]))
+io.print("fixed_ne", pycp.FixedList([1, 2]) != pycp.FixedList([1, 3]))
+io.print("fixed_lt", pycp.FixedList([1, 2]) < pycp.FixedList([1, 3]))
+
+io.print("map_eq", {"a": 1} == {"a": 1})
+io.print("map_ne", {"a": 1} != {"a": 2})
+io.print("map_contains", "a" in {"a": 1})
+io.print("map_miss", "z" in {"a": 1})
+
+io.print("range_eq", pycp.range(0, 3, 2) == pycp.range(0, 4, 2))
+io.print("range_ne", pycp.range(0, 3) != pycp.range(0, 4))
+io.print("range_contains", 2 in pycp.range(0, 5, 2))
+io.print("range_miss", 3 in pycp.range(0, 5, 2))
+
+io.print("none_eq", None == None)
+if None {
+	io.print("none_truthy")
+} else {
+	io.print("none_falsy")
+}
+io.print("VALUE PASS")

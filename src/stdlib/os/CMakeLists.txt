@@ -2,7 +2,7 @@
 # Pycp os 标准库构建脚本（动态库 + 静态库）
 # ---------------------------------------------------------------------
 # 文件系统、进程环境与命令执行原语：mkdir / listdir / join / basename /
-# dirname / exists / is_file / is_dir / getenv / cwd / chdir / exe_dir /
+# dirname / exists / is_file / is_dir / getenv / getcwd / chdir / exe_dir /
 # stdlib_dir / remove / rmdir / rename / copy / move / stat / size / mtime /
 # chmod / system / run + File。
 # File 与 io.File 为同一类型（实现位于运行时 object/PycpFile.cpp）。

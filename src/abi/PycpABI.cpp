@@ -235,23 +235,58 @@ void MarkBinding(void* globals, const std::string& name) {
 	owner->mark_binding(name, attrs);
 }
 
+// 精确 Integer 二元快速路径：省掉虚分派与 as_float/as_decimal 探测。
+// 只对双方都是【精确 Integer】（Boolean 子类由 IsExact 排除）生效；
+// 结果经 Integer::FromLong 命中池，与虚调用的 New<Integer> 语义一致。
+namespace {
+enum class IntOp { ADD, SUB, MUL, DIV };
+inline Object* fast_int_binary(Object* lhs, Object* rhs, IntOp op, bool& handled) {
+	handled = false;
+	if (!IsExact<Integer>(lhs) || !IsExact<Integer>(rhs)) return nullptr;
+	const int64_t a = static_cast<Integer*>(lhs)->get_value();
+	const int64_t b = static_cast<Integer*>(rhs)->get_value();
+	handled = true;
+	switch (op) {
+		case IntOp::ADD: return Integer::FromLong(a + b);
+		case IntOp::SUB: return Integer::FromLong(a - b);
+		case IntOp::MUL: return Integer::FromLong(a * b);
+		case IntOp::DIV:
+			if (b == 0) throw ValueError("Division by zero.");
+			return Integer::FromLong(a / b);
+	}
+	return nullptr;
+}
+} // namespace
+
 Object* Add(Object* lhs, Object* rhs){
 	if (lhs == nullptr || rhs == nullptr) throw TypeError("Cannot add null object.");
+	bool handled = false;
+	if (Object* r = fast_int_binary(lhs, rhs, IntOp::ADD, handled)) return r;
+	if (handled) return Integer::FromLong(0); // 结果恰为 nullptr 不可能（池/新对象非 null）
 	return lhs->__addition__(rhs);
 }
 
 Object* Sub(Object* lhs, Object* rhs){
 	if (lhs == nullptr || rhs == nullptr) throw TypeError("Cannot subtract null object.");
+	bool handled = false;
+	if (Object* r = fast_int_binary(lhs, rhs, IntOp::SUB, handled)) return r;
+	if (handled) return Integer::FromLong(0);
 	return lhs->__subtraction__(rhs);
 }
 
 Object* Mul(Object* lhs, Object* rhs){
 	if (lhs == nullptr || rhs == nullptr) throw TypeError("Cannot multiply null object.");
+	bool handled = false;
+	if (Object* r = fast_int_binary(lhs, rhs, IntOp::MUL, handled)) return r;
+	if (handled) return Integer::FromLong(0);
 	return lhs->__multiplication__(rhs);
 }
 
 Object* Div(Object* lhs, Object* rhs){
 	if (lhs == nullptr || rhs == nullptr) throw TypeError("Cannot divide null object.");
+	bool handled = false;
+	if (Object* r = fast_int_binary(lhs, rhs, IntOp::DIV, handled)) return r;
+	if (handled) return Integer::FromLong(0);
 	return lhs->__division__(rhs);
 }
 
@@ -286,16 +321,10 @@ Object* Compare(Object* lhs, Object* rhs, int op){
 	//（提升规则见各类型魔术方法）；其余组合（含 None、跨类型）与 VM
 	// COMPARE_OP 语义一致：EQ → false、NE → true、其余抛 TypeError。
 	// 结果统一为 Boolean（曾返回 Integer 0/1，与 comparable 路径不一致）。
-	bool both_int_like =
-		(dynamic_cast<Integer*>(lhs) != nullptr) &&
-		(dynamic_cast<Integer*>(rhs) != nullptr);
 	// 类对象 vs 类对象：走 Class::__equal__/__not_equal__ 的身份比较。
-	// 必须显式放行——否则类名非 Integer/String 时（如 `Box == Box`）会被
-	// 下面的 comparable 判为「不可比较」，EQ 恒为 false、NE 恒为 true，
-	// 连同一对象自比较都得到不等。
 	const bool both_class =
 		IsType(lhs, PycpTypeId::Class) && IsType(rhs, PycpTypeId::Class);
-	// 实例 vs 实例（同类）：放行到 Instance::__equal__/__not_equal__，
+	// 实例 vs 实例：放行到 Instance::__equal__/__not_equal__，
 	// 使类中用户定义的 __equal__ 真正生效；未定义时由 Instance 回退
 	// Python 默认的身份语义（而非抛 TypeError）。
 	const bool both_instance =
@@ -305,28 +334,33 @@ Object* Compare(Object* lhs, Object* rhs, int op){
 		       dynamic_cast<Float*>(o) != nullptr ||
 		       dynamic_cast<Decimal*>(o) != nullptr;
 	};
-	bool comparable =
-		((lhs->type_name() == rhs->type_name()) &&
-		 (lhs->is_type("Integer") || lhs->is_type("String"))) ||
-		both_int_like ||
-		both_class ||
-		both_instance ||
-		(is_numeric(lhs) && is_numeric(rhs));
+	const bool numeric_pair = is_numeric(lhs) && is_numeric(rhs);
+	const bool same_type = (lhs->type_name() == rhs->type_name());
 
-	if (comparable) {
+	// 相等 / 不等：同类型（或类/实例/数值族）统一走虚函数分派，
+	// 由各类型实现值语义或身份语义；真正的不同类型按 Python 返回
+	// False / True（不抛错）。
+	if (op == 2 || op == 3) {
+		if (same_type || both_class || both_instance || numeric_pair) {
+			return (op == 2) ? lhs->__equal__(rhs) : lhs->__not_equal__(rhs);
+		}
+		return (op == 2) ? Boolean::False() : Boolean::True();
+	}
+
+	// 序关系：仅数值族、同类型的 String/List/FixedList/Range，以及
+	// 实例（转发用户魔术方法）可比较；其余组合抛 TypeError。
+	bool orderable = numeric_pair || both_instance;
+	if (same_type) {
+		orderable = orderable ||
+			lhs->is_type("String") || lhs->is_type("List") ||
+			lhs->is_type("FixedList") || lhs->is_type("Range");
+	}
+	if (orderable) {
 		switch (op) {
 			case 0: return lhs->__less_than__(rhs);
 			case 1: return lhs->__less_equal__(rhs);
-			case 2: return lhs->__equal__(rhs);
-			case 3: return lhs->__not_equal__(rhs);
 			case 4: return lhs->__greater_than__(rhs);
 			case 5: return lhs->__greater_equal__(rhs);
-			default: break;
-		}
-	} else {
-		switch (op) {
-			case 2: return Boolean::False(); // EQ -> false
-			case 3: return Boolean::True();  // NE -> true
 			default: break;
 		}
 	}
@@ -364,13 +398,26 @@ bool IsFalse(Object* v){
 
 Object* Call(Object* callable, Object** argv, std::size_t argc){
 	if (callable == nullptr) throw TypeError("Cannot call null object.");
-	if (!callable->is_type("Function")){
-		throw TypeError("Object is not callable.");
+	if (callable->is_type("Function")){
+		Function* fn = static_cast<Function*>(callable);
+		// 数组兼容入口：打包位置实参后转调容器形态（未绑定方法调用由该重载
+		// 自行把首个实参提升为接收者）。
+		return fn->invoke(nullptr, argv, argc);
 	}
-	Function* fn = static_cast<Function*>(callable);
-	// 数组兼容入口：打包位置实参后转调容器形态（未绑定方法调用由该重载
-	// 自行把首个实参提升为接收者）。
-	return fn->invoke(nullptr, argv, argc);
+	if (Class* cls = dynamic_cast<Class*>(callable)) {
+		// 类构造：与 CallKw 的 Class 分支一致（无关键字）。
+		return cls->instantiate(argv, argc);
+	}
+	if (Instance* inst = dynamic_cast<Instance*>(callable)) {
+		// 实例可调用：转发到类定义的 __call__（未定义时由 invoke_call 抛错）。
+		const bool no_args = (argv == nullptr || argc == 0);
+		FixedList* args = no_args ? Extension::EmptyArgs()
+		                          : Extension::MakeArgs(argv, argc);
+		Object* r = inst->invoke_call(args, nullptr);
+		if (!no_args) Decref(args);
+		return r;
+	}
+	throw TypeError("Object is not callable.");
 }
 
 Object* CallKw(Object* callable, Object** argv, std::size_t argc, Map* kwargs){
@@ -385,6 +432,15 @@ Object* CallKw(Object* callable, Object** argv, std::size_t argc, Map* kwargs){
 		// 实例构造：位置 + 关键字一并交给 instantiate（BuiltinTypeClass
 		// 的构造回调同样经参数规范表消费 kwargs）。
 		return cls->instantiate(argv, argc, kwargs);
+	}
+	if (Instance* inst = dynamic_cast<Instance*>(callable)) {
+		// 实例可调用：关键字一并透传给类定义的 __call__。
+		const bool no_args = (argv == nullptr || argc == 0);
+		FixedList* args = no_args ? Extension::EmptyArgs()
+		                          : Extension::MakeArgs(argv, argc);
+		Object* r = inst->invoke_call(args, kwargs);
+		if (!no_args) Decref(args);
+		return r;
 	}
 	throw TypeError("object is not callable.");
 }
@@ -700,66 +756,75 @@ Module* ImportModule(const std::string& name, BC::Module** out_source,
 
 // =============================================================
 // C 语言 ABI 转发（保留 PYCP 前缀，extern "C"）
-//   纯转发至各类型的静态方法 / namespace Pycp 内无前缀版本。
-//   C 端以 void* 操作句柄。
+//   历史符号（27 个，全仓无调用方）保留兼容。
+//   C++ 异常不得跨 extern "C" 外泄：以下转发现有 try/catch 包裹，
+//   失败时返回 nullptr（void 入口静默忽略），规范调用方请用 PycpCApi.h
+//   的 Pycp_Result 版本（PycpCAPI_*），可获得错误码与描述。
 // =============================================================
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
+// 旧符号统一经「不抛异常」包装：失败返回 nullptr / 0。
+// 规范调用方请改用 PycpCApi.h 的 Pycp_Result 版本。
+#define PYCP_LEGACY_GUARD(body, fail) \
+	try { body; } catch (...) { return fail; }
+#define PYCP_LEGACY_GUARD_VOID(body) \
+	try { body; } catch (...) {}
+
 PYCP_C_API void* PYCP_Integer_FromLong_void(long long value){
-	return static_cast<void*>(Pycp::Integer::FromLong(value));
+	PYCP_LEGACY_GUARD(return static_cast<void*>(Pycp::Integer::FromLong(value)), nullptr);
 }
 PYCP_C_API void* PYCP_String_FromCString_void(const char* value){
-	return static_cast<void*>(Pycp::String::FromCString(value));
+	PYCP_LEGACY_GUARD(return static_cast<void*>(Pycp::String::FromCString(value)), nullptr);
 }
 PYCP_C_API void* PYCP_Add(void* lhs, void* rhs){
-	return static_cast<void*>(Pycp::Add(static_cast<Pycp::Object*>(lhs), static_cast<Pycp::Object*>(rhs)));
+	PYCP_LEGACY_GUARD(return static_cast<void*>(Pycp::Add(static_cast<Pycp::Object*>(lhs), static_cast<Pycp::Object*>(rhs))), nullptr);
 }
 PYCP_C_API void* PYCP_Sub(void* lhs, void* rhs){
-	return static_cast<void*>(Pycp::Sub(static_cast<Pycp::Object*>(lhs), static_cast<Pycp::Object*>(rhs)));
+	PYCP_LEGACY_GUARD(return static_cast<void*>(Pycp::Sub(static_cast<Pycp::Object*>(lhs), static_cast<Pycp::Object*>(rhs))), nullptr);
 }
 PYCP_C_API void* PYCP_Mul(void* lhs, void* rhs){
-	return static_cast<void*>(Pycp::Mul(static_cast<Pycp::Object*>(lhs), static_cast<Pycp::Object*>(rhs)));
+	PYCP_LEGACY_GUARD(return static_cast<void*>(Pycp::Mul(static_cast<Pycp::Object*>(lhs), static_cast<Pycp::Object*>(rhs))), nullptr);
 }
 PYCP_C_API void* PYCP_Div(void* lhs, void* rhs){
-	return static_cast<void*>(Pycp::Div(static_cast<Pycp::Object*>(lhs), static_cast<Pycp::Object*>(rhs)));
+	PYCP_LEGACY_GUARD(return static_cast<void*>(Pycp::Div(static_cast<Pycp::Object*>(lhs), static_cast<Pycp::Object*>(rhs))), nullptr);
 }
 PYCP_C_API void* PYCP_Pow(void* lhs, void* rhs){
-	return static_cast<void*>(Pycp::Pow(static_cast<Pycp::Object*>(lhs), static_cast<Pycp::Object*>(rhs)));
+	PYCP_LEGACY_GUARD(return static_cast<void*>(Pycp::Pow(static_cast<Pycp::Object*>(lhs), static_cast<Pycp::Object*>(rhs))), nullptr);
 }
 PYCP_C_API void* PYCP_Compare(void* lhs, void* rhs, int op){
-	return static_cast<void*>(Pycp::Compare(static_cast<Pycp::Object*>(lhs), static_cast<Pycp::Object*>(rhs), op));
+	PYCP_LEGACY_GUARD(return static_cast<void*>(Pycp::Compare(static_cast<Pycp::Object*>(lhs), static_cast<Pycp::Object*>(rhs), op)), nullptr);
 }
 PYCP_C_API void* PYCP_Contains(void* container, void* value){
-	return static_cast<void*>(Pycp::Contains(static_cast<Pycp::Object*>(container), static_cast<Pycp::Object*>(value)));
+	PYCP_LEGACY_GUARD(return static_cast<void*>(Pycp::Contains(static_cast<Pycp::Object*>(container), static_cast<Pycp::Object*>(value))), nullptr);
 }
 PYCP_C_API void* PYCP_Not(void* value){
-	return static_cast<void*>(Pycp::Not(static_cast<Pycp::Object*>(value)));
+	PYCP_LEGACY_GUARD(return static_cast<void*>(Pycp::Not(static_cast<Pycp::Object*>(value))), nullptr);
 }
 PYCP_C_API int PYCP_IsFalse(void* v){
-	return Pycp::IsFalse(static_cast<Pycp::Object*>(v)) ? 1 : 0;
+	PYCP_LEGACY_GUARD(return Pycp::IsFalse(static_cast<Pycp::Object*>(v)) ? 1 : 0, 1);
 }
 PYCP_C_API void* PYCP_Call(void* callable, void** argv, std::size_t argc){
-	return static_cast<void*>(Pycp::Call(static_cast<Pycp::Object*>(callable), reinterpret_cast<Pycp::Object**>(argv), argc));
+	PYCP_LEGACY_GUARD(return static_cast<void*>(Pycp::Call(static_cast<Pycp::Object*>(callable), reinterpret_cast<Pycp::Object**>(argv), argc)), nullptr);
 }
 PYCP_C_API void* PYCP_Class_New_void(const char* name){
-	return static_cast<void*>(Pycp::Class::New(std::string(name)));
+	PYCP_LEGACY_GUARD(return static_cast<void*>(Pycp::Class::New(std::string(name))), nullptr);
 }
 PYCP_C_API void* PYCP_Instance_New_void(void* cls){
-	return static_cast<void*>(Pycp::Instance::New(static_cast<Pycp::Class*>(cls)));
+	PYCP_LEGACY_GUARD(return static_cast<void*>(Pycp::Instance::New(static_cast<Pycp::Class*>(cls))), nullptr);
 }
 PYCP_C_API void PYCP_Class_AddMethod(void* cls, const char* name, void* fn){
-	Pycp::Class::AddMethod(static_cast<Pycp::Class*>(cls), std::string(name),
-	                       static_cast<Pycp::Object*>(fn));
+	PYCP_LEGACY_GUARD_VOID(Pycp::Class::AddMethod(static_cast<Pycp::Class*>(cls), std::string(name),
+	                       static_cast<Pycp::Object*>(fn)););
 }
 PYCP_C_API void* PYCP_GetAttr(void* obj, const char* name){
-	return static_cast<void*>(Pycp::GetAttr(static_cast<Pycp::Object*>(obj), std::string(name)));
+	PYCP_LEGACY_GUARD(return static_cast<void*>(Pycp::GetAttr(static_cast<Pycp::Object*>(obj), std::string(name))), nullptr);
 }
 PYCP_C_API void PYCP_SetAttr(void* obj, const char* name, void* value){
-	Pycp::SetAttr(static_cast<Pycp::Object*>(obj), std::string(name),
-	              static_cast<Pycp::Object*>(value));
+	PYCP_LEGACY_GUARD_VOID(Pycp::SetAttr(static_cast<Pycp::Object*>(obj), std::string(name),
+	              static_cast<Pycp::Object*>(value)););
 }
 PYCP_C_API void PYCP_Incref(void* obj){
 	Pycp::Incref(static_cast<Pycp::Object*>(obj));

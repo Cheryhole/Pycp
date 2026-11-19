@@ -70,6 +70,13 @@ public:
 	// 成员测试（`x in fixedlist`）：遍历元素以 == 语义判定。
 	Object* __contains__(Object* value) override;
 	Object* __addition__(Object* other) override;
+	// 值语义比较：逐元素相等；字典序按首个不同元素判定，长度决胜。
+	Object* __equal__(Object* other) override;
+	Object* __not_equal__(Object* other) override;
+	Object* __less_than__(Object* other) override;
+	Object* __less_equal__(Object* other) override;
+	Object* __greater_than__(Object* other) override;
+	Object* __greater_equal__(Object* other) override;
 	Object* __hash__() override;
 	Object* __map__() override;
 	Object* __get_attribute__(const std::string& name) override;

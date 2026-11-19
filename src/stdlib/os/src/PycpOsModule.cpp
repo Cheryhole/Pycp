@@ -11,6 +11,7 @@
 #include "object/PycpFixedList.hpp"
 #include "object/PycpMap.hpp"
 #include "object/PycpExtension.hpp"   // 参数规范框架 / PYCP_EXPORT_MODULE
+#include "object/PycpModuleNativeRegistry.hpp"
 #include "object/PycpFile.hpp"        // File / File_method_table（已上提至运行时）
 #include "object/PycpException.hpp"
 #include "object/PycpGC.hpp"          // Decref
@@ -219,9 +220,9 @@ Object* _builtin_getenv(Object*, FixedList* args, Map* kwargs) {
 	return def;
 }
 
-// cwd() -> String
-Object* _builtin_cwd(Object*, FixedList* args, Map* kwargs) {
-	static const Extension::ArgTable spec = Extension::CompileArgs("cwd", {});
+// getcwd() -> String（对齐 Python 的 os.getcwd）
+Object* _builtin_getcwd(Object*, FixedList* args, Map* kwargs) {
+	static const Extension::ArgTable spec = Extension::CompileArgs("getcwd", {});
 	spec.Bind(args, kwargs);
 	std::error_code ec;
 	return String::FromCString(fs::current_path(ec).generic_string().c_str());
@@ -725,7 +726,7 @@ Module* make_os_module() {
 	mod->set_function("is_file", _builtin_is_file, /*with_keywords=*/true);
 	mod->set_function("is_dir", _builtin_is_dir, /*with_keywords=*/true);
 	mod->set_function("getenv", _builtin_getenv, /*with_keywords=*/true);
-	mod->set_function("cwd", _builtin_cwd, /*with_keywords=*/true);
+	mod->set_function("getcwd", _builtin_getcwd, /*with_keywords=*/true);
 	mod->set_function("chdir", _builtin_chdir, /*with_keywords=*/true);
 	mod->set_function("exe_dir", _builtin_exe_dir, /*with_keywords=*/true);
 	mod->set_function("stdlib_dir", _builtin_stdlib_dir, /*with_keywords=*/true);
@@ -751,6 +752,17 @@ Module* make_os_module() {
 	// （别名）；样板已上提到 stdlib/common/file_common.hpp。
 	BindFileType(mod);
 
+	RegisterModuleNativeFunctions(MODULE_NAME, {
+	    {"mkdir", _builtin_mkdir}, {"listdir", _builtin_listdir}, {"join", _builtin_join},
+	    {"basename", _builtin_basename}, {"dirname", _builtin_dirname},
+	    {"exists", _builtin_exists}, {"is_file", _builtin_is_file}, {"is_dir", _builtin_is_dir},
+	    {"getenv", _builtin_getenv}, {"getcwd", _builtin_getcwd}, {"chdir", _builtin_chdir},
+	    {"exe_dir", _builtin_exe_dir}, {"stdlib_dir", _builtin_stdlib_dir},
+	    {"remove", _builtin_remove}, {"rmdir", _builtin_rmdir}, {"rename", _builtin_rename},
+	    {"copy", _builtin_copy}, {"move", _builtin_move}, {"stat", _builtin_stat},
+	    {"size", _builtin_size}, {"mtime", _builtin_mtime}, {"chmod", _builtin_chmod},
+	    {"system", _builtin_system}, {"run", _builtin_run},
+	});
 	return mod;
 }
 

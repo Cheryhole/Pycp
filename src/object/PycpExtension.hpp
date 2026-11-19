@@ -215,6 +215,12 @@ bool PYCP_API BindParams(const ArgSpec* specs, std::size_t nspec,
                          Object* const* pos, std::size_t npos,
                          Map* kwargs, BoundArgs& out, BindError& err);
 
+// 与 BindParams 配套的统一文案格式化；name 为被包装函数名。
+std::string PYCP_API FormatNativeBindError(const std::string& name, const BindError& err);
+
+// 语言层函数（BytecodeFunction / AOT 生成包装函数）使用的 CPython 风格文案。
+std::string PYCP_API FormatLanguageBindError(const std::string& name, const BindError& err);
+
 // 规范表常量：无上界（存在 *args）时 max_args 取该值。
 constexpr std::size_t kUnbounded = static_cast<std::size_t>(-1);
 
@@ -246,6 +252,10 @@ public:
 	std::size_t size() const { return values_.size(); }
 	// 该名字对应槽位是否由调用方显式给出（Optional 未给出时为 false）。
 	bool given(const char* name) const;
+	// 供运行时层用真实默认值覆盖 None 占位（AOT 的默认值来自函数对象）。
+	void set_value(std::size_t index, Object* value) {
+		if (index < values_.size()) values_[index] = value;
+	}
 
 private:
 	friend class ArgTable;
@@ -268,11 +278,21 @@ public:
 	//   kwargs : 关键字参数字典（可为 nullptr，等价空）
 	ArgResult Bind(FixedList* args, Map* kwargs = nullptr) const;
 
+	// 语言层文案入口：失败时抛 TypeError(FormatLanguageBindError(name_, err))，
+	// 文案与解释器 / BytecodeFunction 一致。供 AOT 生成包装函数一行调用：
+	//   Extension::ArgResult r = spec.BindLanguage(args, kwargs);
+	ArgResult BindLanguage(FixedList* args, Map* kwargs = nullptr) const;
+
+	// 非抛异常版本：失败时填 err，供 AOT 包装函数复用语言层文案。
+	bool TryBind(FixedList* args, Map* kwargs, ArgResult& out, BindError& err) const;
+
 	const std::string& name() const { return name_; }
 	// 位置形参的必填个数 / 上界（关键字-only 形参不计入，与 Python 一致）。
 	std::size_t min_args() const { return min_args_; }
 	std::size_t max_args() const { return max_args_; }
 	bool has_kwargs() const { return kw_index_ != kNone; }
+	// 语义明确的别名（见 BytecodeFunction::has_var_keywords）。
+	bool has_var_keywords() const { return kw_index_ != kNone; }
 	// 是否存在关键字-only 形参（显式 Keyword，或 Rest 之后的 Required / Optional）。
 	bool has_kwonly() const { return kwonly_start_ < specs_.size(); }
 
@@ -280,6 +300,10 @@ private:
 	friend class ArgResult;   // ArgResult 的按名查找需读取 index_ / name_
 	friend PYCP_API ArgTable CompileArgs(const char* fn_name,
 	                                     std::initializer_list<ArgSpec> specs);
+	friend PYCP_API ArgTable CompileArgs(const char* fn_name,
+	                                     const std::vector<ArgSpec>& specs);
+	friend ArgTable CompileArgsImpl(const char* fn_name,
+	                                const ArgSpec* specs, std::size_t count);
 	static constexpr std::size_t kNone = static_cast<std::size_t>(-1);
 
 	std::string                                  name_;      // 函数名（错误消息用）
@@ -300,6 +324,10 @@ private:
 // `static const ArgTable spec = CompileArgs(...);`，此后每次调用零校验开销。
 PYCP_API ArgTable CompileArgs(const char* fn_name,
                               std::initializer_list<ArgSpec> specs);
+
+// 动态规范表（AOT/反射按运行时元信息构造）；语义与 initializer_list 版本一致。
+PYCP_API ArgTable CompileArgs(const char* fn_name,
+                              const std::vector<ArgSpec>& specs);
 
 // =============================================================
 // 容器辅助（调用侧打包实参 / 常驻空容器）

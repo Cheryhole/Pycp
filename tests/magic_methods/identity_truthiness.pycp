@@ -1,0 +1,45 @@
+// 身份语义与真值：Function / Class / Module / Iterator / Instance
+import io
+import pycp
+
+func f() {
+	return 1
+}
+
+func g() {
+	return 1
+}
+
+io.print("func_eq_self", f == f)
+io.print("func_ne_other", f != g)
+
+io.print("module_eq_self", io == io)
+io.print("module_ne_other", io != pycp)
+
+class Plain {
+}
+
+p = Plain()
+q = Plain()
+io.print("inst_eq_self", p == p)
+io.print("inst_ne_other", p != q)
+if p {
+	io.print("inst_truthy", True)
+} else {
+	io.print("inst_truthy", False)
+}
+
+// 可哈希：实例可作为 Map 键取回
+io.print("inst_hashable", {p: 42}[p])
+
+// 迭代器身份语义（两个不同迭代器不相等）
+it1 = [1, 2].__iterator__()
+it2 = [1, 2].__iterator__()
+io.print("iter_ne", it1 != it2)
+if it1 {
+	io.print("iter_truthy", True)
+} else {
+	io.print("iter_truthy", False)
+}
+
+io.print("IDENTITY PASS")

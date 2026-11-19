@@ -10,6 +10,7 @@
 #include "object/PycpMagic.hpp"
 #include "object/PycpFixedList.hpp"
 #include "object/PycpExtension.hpp"   // Extension::CompileArgs / Arg 规范框架
+#include "abi/PycpABI.hpp"            // Compare / IsFalse（值相等）
 
 #include <sstream>
 
@@ -149,6 +150,9 @@ const std::vector<MethodEntry>& Map_method_table() {
 		{"__get_item__",         nullptr},
 		{"__set_item__",         nullptr},
 		{"__delete_item__",      nullptr},
+		{"__contains__",         nullptr},
+		{"__equal__",            nullptr},
+		{"__not_equal__",        nullptr},
 		{"__get_attribute__",    nullptr},
 		{"__set_attribute__",    nullptr},
 		{"__delete_attribute__", nullptr},
@@ -388,6 +392,55 @@ std::size_t Map::size() const {
 Object* Map::__boolean__() {
 	// 非空映射为 True，空映射为 False（视图含成员即非空）。
 	return size() == 0 ? Boolean::False() : Boolean::True();
+}
+
+Object* Map::__contains__(Object* key) {
+	if (is_view_) {
+		// 视图按属性名（String 键）判定。
+		if (key == nullptr || !key->is_type("String")) return Boolean::False();
+		const std::string nm = AsString(key);
+		for (const auto& kv : owner_->member_pairs()) {
+			if (kv.first == nm) return Boolean::True();
+		}
+		return Boolean::False();
+	}
+	if (key == nullptr) return Boolean::False();
+	bool found = false;
+	lookup(key, &found);
+	return found ? Boolean::True() : Boolean::False();
+}
+
+namespace {
+
+// 值相等（经 ABI Compare，支持数值跨类型提升与容器递归）。
+bool _map_value_eq(Object* a, Object* b) {
+	Object* r = Compare(a, b, 2);
+	const bool eq = !IsFalse(r);
+	Decref(r);
+	return eq;
+}
+
+} // namespace
+
+Object* Map::__equal__(Object* other) {
+	if (other == nullptr || !IsType(other, PycpTypeId::Map))
+		return Boolean::False();
+	Map* rhs = static_cast<Map*>(other);
+	if (size() != rhs->size()) return Boolean::False();
+	for (const auto& kv : entries()) {
+		bool found = false;
+		Object* v = rhs->lookup(kv.first, &found);
+		if (!found) return Boolean::False();
+		if (!_map_value_eq(kv.second, v)) return Boolean::False();
+	}
+	return Boolean::True();
+}
+
+Object* Map::__not_equal__(Object* other) {
+	Object* eq = __equal__(other);
+	const bool same = !IsFalse(eq);
+	Decref(eq);
+	return same ? Boolean::False() : Boolean::True();
 }
 
 Object* Map::__string__() {

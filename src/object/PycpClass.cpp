@@ -315,6 +315,15 @@ Object* Class::__not_equal__(Object* other) {
 	                                           : Boolean::True();
 }
 
+Object* Class::__hash__() {
+	// 身份哈希：类对象指针稳定且类型内唯一。
+	return Integer::FromLong(static_cast<long long>(reinterpret_cast<uintptr_t>(this)));
+}
+
+Object* Class::__boolean__() {
+	return Boolean::True();
+}
+
 Object* Class::__inspect__() {
 	// 返回类的字段声明名 + 方法名 + 通用成员（定型为 FixedList）。
 	std::vector<Object*> names;
@@ -642,6 +651,57 @@ Object* Instance::__integer__() {
 		throw TypeError("class '" + std::string(cls_->get_name()) + "' does not define '__integer__'");
 	}
 	return Extension::Invoke(fn, this, {});
+}
+
+Object* Instance::__float__() {
+	if (cls_ != nullptr) {
+		Function* fn = cls_->find_method("__float__");
+		if (fn != nullptr) return Extension::Invoke(fn, this, {});
+	}
+	return Object::__float__();
+}
+
+Object* Instance::__next__() {
+	if (cls_ != nullptr) {
+		Function* fn = cls_->find_method("__next__");
+		if (fn != nullptr) return Extension::Invoke(fn, this, {});
+	}
+	return Object::__next__();
+}
+
+Object* Instance::__boolean__() {
+	// 用户定义 __boolean__ 时转发；否则 Python 默认对象为真。
+	if (cls_ != nullptr) {
+		Function* fn = cls_->find_method("__boolean__");
+		if (fn != nullptr) return Extension::Invoke(fn, this, {});
+	}
+	return Boolean::True();
+}
+
+Object* Instance::__hash__() {
+	// 用户定义 __hash__ 时转发；否则使用身份哈希（Python 默认对象语义）。
+	if (cls_ != nullptr) {
+		Function* fn = cls_->find_method("__hash__");
+		if (fn != nullptr) return Extension::Invoke(fn, this, {});
+	}
+	return Integer::FromLong(static_cast<long long>(reinterpret_cast<uintptr_t>(this)));
+}
+
+Object* Instance::invoke_call(FixedList* args, Map* kwargs) {
+	if (cls_ != nullptr) {
+		Function* fn = cls_->find_method("__call__");
+		if (fn != nullptr) {
+			return fn->invoke(this, args,
+			                  kwargs != nullptr ? kwargs : Extension::EmptyKwargs());
+		}
+	}
+	// 对齐 Python 文案：'<ClassName>' object is not callable.
+	throw TypeError("'" + std::string(cls_ != nullptr ? cls_->get_name() : "?") +
+	                "' object is not callable.");
+}
+
+Object* Instance::__call__(Object* args) {
+	return invoke_call(static_cast<FixedList*>(args), nullptr);
 }
 
 Object* Instance::dispatch_magic(const std::string& name, Object* other) {

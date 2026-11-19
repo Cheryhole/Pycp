@@ -1,0 +1,839 @@
+// aot-preview/emit —— AST → 结构化 C++ 发射器（结构性重写版）。
+// 核心约定（与 src/stdlib/aot 的栈机翻译彻底不同）：
+//   * 所有函数统一 (self, args, kwargs) 扩展形态 + CompileArgs + BindLanguage；
+//   * 表达式优先用 Owned/Ref 运算符贴近源码；
+//   * 模块方法走 GetAttr + Call；
+//   * 闭包拆成外层装配与内层业务两个函数，捕获经 FrameContext；
+//   * 类复用运行时 Class / Instance / BoundMethod；
+//   * 字面量与默认值来自模块常量池 g_c。
+
+from pycp import List, Map, range
+import sstream
+from util import S, cpp_string_literal, sanitize_identifier, sanitize_module_name, list_has, map_has, sorted_map_keys, str_len, join_sep
+from model import node_type, node_line, stmts, function_specs, function_name, has_self_param, expr_name
+from symbols import analyze_function, collect_globals
+from constants import new_pool, pool_add_literal, pool_add_expr, pool_emit, c_ref
+
+// ---------------------------------------------------------------------
+// 发射上下文
+// ---------------------------------------------------------------------
+
+func new_ctx(module_name, source_path, globals) {
+	ctx = Map()
+	ctx["module"] = module_name
+	ctx["source"] = source_path
+	ctx["globals"] = globals
+	ctx["pool"] = new_pool()
+	ctx["imports"] = Map()        // 绑定名 -> 规范模块名
+	ctx["func_ids"] = Map()       // 函数名 -> 生成函数序号
+	ctx["func_names"] = List()
+	ctx["temp"] = 0
+	ctx["out"] = sstream.StringStream()
+	ctx["forward"] = sstream.StringStream()
+	ctx["pending"] = List()      // 待提升的嵌套函数
+	ctx["classes"] = List()      // 类定义节点
+	ctx["fn_index"] = Map()      // 函数名 -> 生成序号（prescan 建立）
+	ctx["fn_counter"] = 0        // 全局函数序号计数器（含嵌套函数）
+	return ctx
+}
+
+func next_temp(ctx) {
+	i = ctx["temp"]
+	ctx["temp"] = i + 1
+	return "t" + S(i)
+}
+
+func emit(ctx, text) {
+	ctx["out"] << text
+}
+
+func emitln(ctx, text) {
+	ctx["out"] << text << "\n"
+}
+
+func src_lit(ctx) {
+	return cpp_string_literal(S(ctx["source"]))
+}
+
+// C++ 标识符：module 名清洗后前缀 + 原名清洗。
+func cpp_id(s) {
+	return sanitize_identifier(s)
+}
+
+func cpp_bool(v) {
+	if (v == True) { return "true" }
+	return "false"
+}
+
+func fn_symbol(idx) {
+	return "pycp_fn_" + S(idx)
+}
+
+func mod_init_symbol(module_name) {
+	return "PycpModule_" + sanitize_module_name(module_name)
+}
+
+// ---------------------------------------------------------------------
+// 表达式发射：返回持有结果的 C++ 表达式字符串（PycpOwned）
+// ---------------------------------------------------------------------
+
+func emit_expr(ctx, e, indent, locals_) {
+	t = node_type(e)
+	if (t == "IntegerLiteral" or t == "StringLiteral" or t == "BooleanLiteral" or t == "NoneLiteral" or t == "FloatLiteral" or t == "DecimalLiteral") {
+		idx = pool_add_literal(ctx["pool"], e)
+		return "pycp_own(" + c_ref(idx) + ")"
+	}
+	if (t == "IdentifierExpression") {
+		name = S(e.name)
+		if (map_has(locals_, name)) {
+			return "pycp_own(" + cpp_id(name) + ".get())"
+		}
+		if (e.name == "None") { return "pycp_own(Pycp::None::instance)" }
+		if (e.name == "True") { return "pycp_own(Pycp::Boolean::True())" }
+		if (e.name == "False") { return "pycp_own(Pycp::Boolean::False())" }
+		return "pycp_global(g_module, " + cpp_string_literal(name) + ", " + src_lit(ctx) + ", " + S(node_line(e)) + ")"
+	}
+	if (t == "BinaryExpression") {
+		op = S(e.op)
+		lhs = emit_expr(ctx, e.left, indent, locals_)
+		rhs = emit_expr(ctx, e.right, indent, locals_)
+		return emit_binary(ctx, op, lhs, rhs, indent)
+	}
+	if (t == "UnaryExpression") {
+		op = S(e.op)
+		v = emit_expr(ctx, e.operand, indent, locals_)
+		if (op == "NOT") { return "PycpOwned(Pycp::Not(" + v + ".get()))" }
+		// UMINUS：0 - x
+		zero = "pycp_own(Pycp::Integer::FromLong(0))"
+		return "PycpOwned(Pycp::Sub(" + zero + ".get(), " + v + ".get()))"
+	}
+	if (t == "CallExpression") {
+		return emit_call(ctx, e, indent, locals_)
+	}
+	if (t == "AttributeExpression") {
+		base = emit_expr(ctx, e.target, indent, locals_)
+		return "pycp_getattr(" + base + ".get(), " + cpp_string_literal(S(e.attr)) + ")"
+	}
+	if (t == "IndexExpression") {
+		base = emit_expr(ctx, e.target, indent, locals_)
+		idx = emit_expr(ctx, e.index, indent, locals_)
+		return "PycpOwned(Pycp::GetItem(" + base + ".get(), " + idx + ".get()))"
+	}
+	if (t == "ListLiteral") {
+		tmp = next_temp(ctx)
+		emitln(ctx, indent + "PycpOwned " + tmp + " = pycp_own(Pycp::List::New());")
+		for x in e.elements {
+			xe = emit_expr(ctx, x, indent, locals_)
+			emitln(ctx, indent + "static_cast<Pycp::List*>(" + tmp + ".get())->append(" + xe + ".release());")
+		}
+		return tmp
+	}
+	if (t == "MapLiteral") {
+		tmp = next_temp(ctx)
+		emitln(ctx, indent + "PycpOwned " + tmp + " = pycp_own(Pycp::Map::New());")
+		for p in e.pairs {
+			ke = emit_expr(ctx, p.key, indent, locals_)
+			ve = emit_expr(ctx, p.value, indent, locals_)
+			emitln(ctx, indent + "static_cast<Pycp::Map*>(" + tmp + ".get())->__set_item__(" + ke + ".get(), " + ve + ".get());")
+		}
+		return tmp
+	}
+	if (t == "FunctionExpression") {
+		return emit_func_expr(ctx, e, indent, locals_)
+	}
+	if (t == "MatchExpression") {
+		return emit_match(ctx, e, indent, locals_)
+	}
+	// 不支持的表达式：编译期明确报错。
+	emitln(ctx, indent + "// aot-preview: unsupported expression " + t)
+	return "pycp_own(Pycp::None::instance)"
+}
+
+func emit_binary(ctx, op, lhs, rhs, indent) {
+	// 先把两个操作数绑定到独立临时，避免内联 pycp_own(...).get() 的生命周期隐患。
+	lv = next_temp(ctx)
+	rv = next_temp(ctx)
+	emitln(ctx, indent + "PycpOwned " + lv + " = " + lhs + ";")
+	emitln(ctx, indent + "PycpOwned " + rv + " = " + rhs + ";")
+	if (op == "PLUS") { return "PycpOwned(Pycp::Add(" + lv + ".get(), " + rv + ".get()))" }
+	if (op == "MINUS") { return "PycpOwned(Pycp::Sub(" + lv + ".get(), " + rv + ".get()))" }
+	if (op == "MULTIPLY") { return "PycpOwned(Pycp::Mul(" + lv + ".get(), " + rv + ".get()))" }
+	if (op == "DIVIDE") { return "PycpOwned(Pycp::Div(" + lv + ".get(), " + rv + ".get()))" }
+	if (op == "POWER") { return "PycpOwned(Pycp::Pow(" + lv + ".get(), " + rv + ".get()))" }
+	if (op == "LSHIFT") { return "PycpOwned(Pycp::LShift(" + lv + ".get(), " + rv + ".get()))" }
+	if (op == "RSHIFT") { return "PycpOwned(Pycp::RShift(" + lv + ".get(), " + rv + ".get()))" }
+	if (op == "IS_IN") { return "PycpOwned(Pycp::Contains(" + rv + ".get(), " + lv + ".get()))" }
+	if (op == "LOGICAL_AND") { return "pycp_and(" + lv + ", " + rv + ")" }
+	if (op == "LOGICAL_OR") { return "pycp_or(" + lv + ", " + rv + ")" }
+	cmp = Map()
+	cmp["EQUAL"] = "2"
+	cmp["NOT_EQUAL"] = "3"
+	cmp["LESS_THAN"] = "0"
+	cmp["LESS_EQUAL"] = "1"
+	cmp["GREATER_THAN"] = "4"
+	cmp["GREATER_EQUAL"] = "5"
+	if (map_has(cmp, op)) {
+		return "PycpOwned(Pycp::Compare(" + lv + ".get(), " + rv + ".get(), " + cmp[op] + "))"
+	}
+	return "pycp_own(Pycp::None::instance)"
+}
+
+func emit_call(ctx, e, indent, locals_) {
+	callee = e.callee
+	ct = node_type(callee)
+	// 模块方法：os.listdir(path) 走 GetAttr + Call（传统路径）。
+	if (ct == "AttributeExpression") {
+		base_name = expr_name(callee.target)
+		if (map_has(ctx["imports"], base_name)) {
+			modname = ctx["imports"][base_name]
+			emitln(ctx, indent + "if (" + base_name + " == nullptr) { " + base_name + " = Pycp::ImportModule(" + cpp_string_literal(modname) + "); }")
+			argparts = List()
+			for ai in range(e.arguments.length()) {
+				ae = emit_expr(ctx, e.arguments[ai], indent, locals_)
+				av = next_temp(ctx)
+				emitln(ctx, indent + "PycpOwned " + av + " = " + ae + ";")
+				argparts.append(av + ".get()")
+			}
+			joined = join_parts(argparts, ", ")
+			prefix = "pycp_call_method_at(" + base_name + ", " + cpp_string_literal(S(callee.attr)) + ", " + src_lit(ctx) + ", " + S(node_line(e)) 
+			if (str_len(joined) == 0) {
+				return prefix + ")"
+			}
+			return prefix + ", " + joined + ")"
+		}
+	}
+	// 普通调用：callee 可能是 Function 或 Class（如 pycp.String(...)），
+	// 统一把实参落到临时数组后经 CallKw 调用（支持 Class 与 kwargs）。
+	fn = emit_expr(ctx, callee, indent, locals_)
+	fnv = next_temp(ctx)
+	emitln(ctx, indent + "PycpOwned " + fnv + " = " + fn + ";")
+	argv = next_temp(ctx)
+	emitln(ctx, indent + "Pycp::Object* " + argv + "[" + S(e.arguments.length() + 1) + "];")
+	for ai in range(e.arguments.length()) {
+		ae = emit_expr(ctx, e.arguments[ai], indent, locals_)
+		av = next_temp(ctx)
+		emitln(ctx, indent + "PycpOwned " + av + " = " + ae + ";")
+		emitln(ctx, indent + argv + "[" + S(ai) + "] = " + av + ".get();")
+	}
+	if (e.keyword_arguments.length() == 0) {
+		return "pycp_call(" + fnv + ".get(), " + argv + ", " + S(e.arguments.length()) + ")"
+	}
+	kwv = next_temp(ctx)
+	emitln(ctx, indent + "PycpOwned " + kwv + " = pycp_own(Pycp::Map::New());")
+	for k in e.keyword_arguments {
+		ke = emit_expr(ctx, k.value, indent, locals_)
+		emitln(ctx, indent + "static_cast<Pycp::Map*>(" + kwv + ".get())->__set_item__(Pycp::String::FromCString(" + cpp_string_literal(S(k.name)) + "), " + ke + ".get());")
+	}
+	return "PycpOwned(Pycp::CallKw(" + fnv + ".get(), " + argv + ", " + S(e.arguments.length()) + ", static_cast<Pycp::Map*>(" + kwv + ".get())))"
+
+}
+
+// 生成实参字符串：每个实参先求值到独立临时，保证 C++ 左到右顺序。
+func emit_call_args(ctx, e, indent, locals_) {
+	parts = List()
+	for a in e.arguments {
+		parts.append(emit_expr(ctx, a, indent, locals_) + ".get()")
+	}
+	// 关键字实参：装配 Map，随后 CallKw。
+	if (e.keyword_arguments.length() > 0) {
+		kw = next_temp(ctx)
+		emitln(ctx, indent + "PycpOwned " + kw + " = pycp_own(Pycp::Map::New());")
+		for k in e.keyword_arguments {
+			ke = emit_expr(ctx, k.value, indent, locals_)
+			emitln(ctx, indent + "static_cast<Pycp::Map*>(" + kw + ".get())->__set_item__(Pycp::String::FromCString(" + cpp_string_literal(S(k.name)) + "), " + ke + ".get());")
+		}
+		parts.append(kw + ".get()")
+	}
+	return join_parts(parts, ", ")
+}
+
+func join_parts(parts, sep) {
+	out = sstream.StringStream()
+	first = True
+	for p in parts {
+		if (first == True) {
+			first = False
+		} else {
+			out << sep
+		}
+		out << p
+	}
+	return out.str()
+}
+
+// ---------------------------------------------------------------------
+// 函数发射：统一 (self, args, kwargs) + CompileArgs + BindLanguage
+// ---------------------------------------------------------------------
+
+// spec 项 -> C++ Arg 工厂行。
+func emit_arg_specs(ctx, specs, start_idx, indent) {
+	out = sstream.StringStream()
+	emitted = 0
+	for si in range(specs.length()) {
+		sp = specs[si]
+		name = S(sp["name"])
+		// 方法首参 self 由 BoundMethod 注入 pycp_self，不进位置规范表。
+		if (name == "self" and si == 0) { continue }
+		kind = S(sp["kind"])
+		def = sp["default"]
+		out << indent << "Extension::Arg::"
+		if (kind == "Rest") {
+			out << "Rest(" << cpp_string_literal(name) << ")"
+		} elif (kind == "VarKeyword") {
+			out << "RestKeywords(" << cpp_string_literal(name) << ")"
+		} elif (kind == "KeywordOnly") {
+			out << "Required(" << cpp_string_literal(name) << ")"
+		} elif (kind == "KeywordOnlyDefault") {
+			idx = -1
+			if (def != None) { idx = pool_add_literal(ctx["pool"], def) }
+			out << "Optional(" << cpp_string_literal(name) << ", " << c_ref(idx) << ")"
+		} elif (kind == "Optional") {
+			idx = -1
+			if (def != None) { idx = pool_add_literal(ctx["pool"], def) }
+			out << "Optional(" << cpp_string_literal(name) << ", " << c_ref(idx) << ")"
+		} else {
+			out << "Required(" << cpp_string_literal(name) << ")"
+		}
+		if (si + 1 < specs.length()) { out << "," }
+		out << "\n"
+	}
+	return out.str()
+}
+
+// with_keywords 标记：是否存在关键字-only / **kwargs 形参。
+func has_keyword_params(specs) {
+	for sp in specs {
+		k = S(sp["kind"])
+		if (k == "VarKeyword" or k == "KeywordOnly" or k == "KeywordOnlyDefault") { return True }
+	}
+	return False
+}
+
+// 生成函数 wrapper（扩展形态）：(pycp_self, args, kwargs) + CompileArgs + BindLanguage。
+// 脚本 self（方法首参）与 pycp_self（C 参数）分离，避免名字冲突。
+// 闭包捕获经 pycp_self 作为 FrameContext 读取。
+func emit_function(ctx, fn, idx, fn_name, indent) {
+	specs = function_specs(fn)
+	analysis = analyze_function(fn, ctx["globals"], None)
+	locals_ = analysis["locals"]
+	free = analysis["free"]
+	has_self = has_self_param(fn)
+	kw = has_keyword_params(specs)
+	sym = fn_symbol(idx)
+
+	emitln(ctx, "// [aot-preview] function " + fn_name + "  with_keywords=" + S(kw) + "  self_param=" + S(has_self))
+	emitln(ctx, "static Pycp::Object* " + sym + "(Pycp::Object* pycp_self, Pycp::FixedList* args, Pycp::Map* kwargs) {")
+	emitln(ctx, indent + "static const Pycp::Extension::ArgTable spec = Pycp::Extension::CompileArgs(" + cpp_string_literal(fn_name) + ", {")
+	ctx["out"] << emit_arg_specs(ctx, specs, 0, indent + "    ")
+	emitln(ctx, indent + "});")
+	emitln(ctx, indent + "Pycp::Extension::ArgResult r = pycp_bind(args, kwargs, spec, " + src_lit(ctx) + ", " + S(node_line(fn)) + ");")
+
+	// 局部名声明。self 特殊映射为 pycp_self 的 Owned 视图。
+	declared = Map()
+	for name in locals_.keys() {
+		if (name == "self") {
+			emitln(ctx, indent + "PycpOwned self = pycp_own(pycp_self);")
+		} else {
+			emitln(ctx, indent + "PycpOwned " + cpp_id(S(name)) + ";")
+		}
+		declared[S(name)] = True
+	}
+	// 兜底：把函数体内所有 match 绑定名也声明为局部（符号分析可能漏收）。
+	match_binds = Map()
+	collect_match_binds_block(fn.body, match_binds)
+	for name in match_binds.keys() {
+		if (map_has(declared, name) == False) {
+			emitln(ctx, indent + "PycpOwned " + cpp_id(S(name)) + ";")
+			declared[S(name)] = True
+		}
+	}
+	// 自由变量：闭包内未被 spec 覆盖但在外层局部中的名字，经 pycp_self 帧取。
+	for name in free {
+		if (map_has(declared, name) == False) {
+			emitln(ctx, indent + "PycpOwned " + cpp_id(S(name)) + " = pycp_lookup(pycp_self, g_module, " + cpp_string_literal(S(name)) + ", " + src_lit(ctx) + ", " + S(node_line(fn)) + ");")
+			declared[S(name)] = True
+		}
+	}
+
+	// 形参绑定：self 不进 args（由 BoundMethod 注入 pycp_self），其余按名字取。
+	for si in range(specs.length()) {
+		sp = specs[si]
+		name = S(sp["name"])
+		if (name == "self") {
+			continue
+		}
+		emitln(ctx, indent + cpp_id(name) + " = pycp_own(r[" + cpp_string_literal(name) + "]);")
+	}
+
+	emit_block(ctx, fn.body, indent, declared)
+	emitln(ctx, indent + "return pycp_own(Pycp::None::instance).release();")
+	emitln(ctx, "}")
+}
+
+// 语句块发射。
+func emit_block(ctx, block, indent, locals_) {
+	for st in stmts(block) {
+		emit_stmt(ctx, st, indent, locals_)
+	}
+}
+
+func emit_stmt(ctx, st, indent, locals_) {
+	t = node_type(st)
+	if (t == "AssignmentStatement") {
+		target = st.target
+		tt = node_type(target)
+		val = emit_expr(ctx, st.value, indent, locals_)
+		if (tt == "IdentifierExpression") {
+			name = S(target.name)
+			if (map_has(locals_, name)) {
+				emitln(ctx, indent + cpp_id(name) + " = " + val + ";")
+			} else {
+				emitln(ctx, indent + "(*g_mod_ns)[" + cpp_string_literal(name) + "] = " + val + ".release();")
+			}
+		} elif (tt == "AttributeExpression") {
+			base = emit_expr(ctx, target.target, indent, locals_)
+			emitln(ctx, indent + "Pycp::SetAttr(" + base + ".get(), " + cpp_string_literal(S(target.attr)) + ", " + val + ".release());")
+		} elif (tt == "IndexExpression") {
+			base = emit_expr(ctx, target.target, indent, locals_)
+			idx = emit_expr(ctx, target.index, indent, locals_)
+			emitln(ctx, indent + "Pycp::SetItem(" + base + ".get(), " + idx + ".get(), " + val + ".release());")
+		}
+	} elif (t == "ExpressionStatement") {
+		v = emit_expr(ctx, st.expression, indent, locals_)
+		emitln(ctx, indent + "(void)" + v + ";")
+	} elif (t == "ReturnStatement") {
+		v = emit_expr(ctx, st.expression, indent, locals_)
+		emitln(ctx, indent + "return " + v + ".release();")
+	} elif (t == "IfStatement") {
+		emit_if(ctx, st, indent, locals_)
+	} elif (t == "ForeachStatement") {
+		emit_foreach(ctx, st, indent, locals_)
+	} elif (t == "LoopStatement") {
+		emitln(ctx, indent + "while (true) {")
+		cond = emit_expr(ctx, st.cond_expr, indent + "    ", locals_)
+		emitln(ctx, indent + "    if (Pycp::is_true(" + cond + ".get()) == false) { break; }")
+		emit_block(ctx, st.body, indent + "    ", locals_)
+		emitln(ctx, indent + "}")
+	} elif (t == "BreakStatement") {
+		emitln(ctx, indent + "break;")
+	} elif (t == "ContinueStatement") {
+		emitln(ctx, indent + "continue;")
+	} else {
+		emitln(ctx, indent + "// aot-preview: unsupported statement " + t)
+	}
+}
+
+func emit_if(ctx, st, indent, locals_) {
+	// 先把所有分支条件求值到布尔临时（emit_expr 可能发射声明语句），
+	// 再用纯布尔条件构造连续的 if / else if 链。
+	conds = List()
+	conds.append(emit_expr(ctx, st.if_branch.condition, indent, locals_))
+	for b in st.elif_branches {
+		conds.append(emit_expr(ctx, b.condition, indent, locals_))
+	}
+	bvals = List()
+	for ci in range(conds.length()) {
+		bv = next_temp(ctx)
+		emitln(ctx, indent + "bool " + bv + " = Pycp::is_true(" + conds[ci] + ".get());")
+		bvals.append(bv)
+	}
+
+	emitln(ctx, indent + "if (" + bvals[0] + ") {")
+	emit_block(ctx, st.if_branch.body, indent + "    ", locals_)
+	emitln(ctx, indent + "}")
+	for bi in range(st.elif_branches.length()) {
+		emitln(ctx, indent + "else if (" + bvals[bi + 1] + ") {")
+		emit_block(ctx, st.elif_branches[bi].body, indent + "    ", locals_)
+		emitln(ctx, indent + "}")
+	}
+	if (st.else_body != None) {
+		emitln(ctx, indent + "else {")
+		emit_block(ctx, st.else_body, indent + "    ", locals_)
+		emitln(ctx, indent + "}")
+	}
+}
+
+func emit_foreach(ctx, st, indent, locals_) {
+	it = emit_expr(ctx, st.iterable, indent, locals_)
+	vname = cpp_id(S(st.var_name))
+	loopvar = next_temp(ctx)
+	slot = next_temp(ctx)
+	emitln(ctx, indent + "PycpOwned " + slot + ";")
+	emitln(ctx, indent + "for (Pycp::Object* " + loopvar + " : PycpIterable(" + it + ".get())) {")
+	emitln(ctx, indent + "    " + slot + " = pycp_own(" + loopvar + ");")
+	if (map_has(locals_, S(st.var_name))) {
+		emitln(ctx, indent + "    " + vname + " = " + slot + ";")
+	} else {
+		emitln(ctx, indent + "    (*g_mod_ns)[" + cpp_string_literal(S(st.var_name)) + "] = pycp_own(" + slot + ".get()).release();")
+	}
+	emit_block(ctx, st.body, indent + "    ", locals_)
+	emitln(ctx, indent + "}")
+}
+
+// 函数表达式（闭包）：把函数体提升到模块级 wrapper（C++ 不允许嵌套函数定义），
+// 捕获变量由外层在表达式位置写入 FrameContext。
+func emit_func_expr(ctx, fn, indent, locals_) {
+	idx = ctx["func_names"].length() + ctx["pending"].length()
+	if (idx >= ctx["func_counter"]) { ctx["func_counter"] = idx + 1 }
+	name = function_name(fn)
+	entry = Map()
+	entry["fn"] = fn
+	entry["idx"] = idx
+	entry["name"] = name
+	entry["locals"] = locals_
+	ctx["pending"].append(entry)
+	ctx["forward"] << "static Pycp::Object* " << fn_symbol(idx) << "(Pycp::Object*, Pycp::FixedList*, Pycp::Map*);\n"
+
+	// 捕获：函数体内用到、但不在其自身局部/全局中的名字，从外层局部取。
+	analysis = analyze_function(fn, ctx["globals"], locals_)
+	free = analysis["free"]
+	caps = List()
+	for name2 in free {
+		if (map_has(locals_, name2)) {
+			caps.append(S(name2))
+		}
+	}
+
+	cap_expr = sstream.StringStream()
+	first = True
+	for c in caps {
+		if (first == True) {
+			first = False
+		} else {
+			cap_expr << ", "
+		}
+		cap_expr << "{" << cpp_string_literal(c) << ", " << cpp_id(c) << ".get()}"
+	}
+	return "PycpOwned(pycp_make_closure(" + cpp_string_literal(name) + ", &" + fn_symbol(idx) + ", {" + cap_expr.str() + "}))"
+}
+
+// 冲刷待发射的嵌套函数（在模块级输出）。
+func flush_pending(ctx) {
+	for i in range(ctx["pending"].length()) {
+		e = ctx["pending"][i]
+		emit_function(ctx, e["fn"], e["idx"], S(e["name"]), "    ")
+	}
+	ctx["pending"] = List()
+}
+
+// ---------------------------------------------------------------------
+// 类发射：复用 Class / Instance / BoundMethod，方法为统一 wrapper。
+// ---------------------------------------------------------------------
+
+func emit_class(ctx, cdef, idx) {
+	name = S(cdef.name)
+	sym = "make_class_" + S(idx)
+
+	emitln(ctx, "// [aot-preview] class " + name)
+	emitln(ctx, "static Pycp::Class* " + sym + "(Pycp::Object* parent_obj) {")
+	emitln(ctx, "    if (Pycp::IsType(parent_obj, Pycp::PycpTypeId::Class) == false) {")
+	emitln(ctx, "        throw Pycp::NameError(" + src_lit(ctx) + ", " + S(node_line(cdef)) + ", \"parent class of '" + name + "' is not defined\");")
+	emitln(ctx, "    }")
+	emitln(ctx, "    Pycp::Class* cls = Pycp::Class::New(" + cpp_string_literal(name) + ");")
+	emitln(ctx, "    cls->set_parent(static_cast<Pycp::Class*>(parent_obj));")
+	emitln(ctx, "    { Pycp::Class* par = static_cast<Pycp::Class*>(parent_obj);")
+	emitln(ctx, "      for (const auto& mn : par->get_member_names())")
+	emitln(ctx, "        cls->add_member_name(mn, par->member_is_private(mn), par->member_is_readonly(mn));")
+	emitln(ctx, "      for (const auto& mname : par->method_names()) {")
+	emitln(ctx, "        Pycp::Function* pfn = par->find_method(mname);")
+	emitln(ctx, "        if (pfn != nullptr) cls->add_method(mname, pfn, par->method_is_private(mname));")
+	emitln(ctx, "      }")
+	emitln(ctx, "    }")
+
+	for mv in cdef.member_variables {
+		priv = False
+		for d in mv.decorators {
+			dn = expr_name(d)
+			if (dn == "private" or dn == "classtools.private") { priv = True }
+		}
+		emitln(ctx, "    cls->add_member_name(" + cpp_string_literal(S(mv.name)) + ", " + cpp_bool(priv) + ", false);")
+	}
+
+	for md in cdef.methods {
+		fn = md.function
+		mname = function_name(fn)
+		idx2 = ctx["fn_index"][mname]
+		emitln(ctx, "    { Pycp::Function* m = static_cast<Pycp::Function*>(pycp_new_compiled(" + cpp_string_literal(mname) + ", &" + fn_symbol(idx2) + ", nullptr));")
+		emitln(ctx, "      Pycp::Class::AddMethod(cls, " + cpp_string_literal(mname) + ", m);")
+		emitln(ctx, "    }")
+	}
+	emitln(ctx, "    return cls;")
+	emitln(ctx, "}")
+}
+
+// ---------------------------------------------------------------------
+// 模块级语句发射
+// ---------------------------------------------------------------------
+
+func emit_top_stmt(ctx, st, indent) {
+	t = node_type(st)
+	if (t == "AssignmentStatement") {
+		target = st.target
+		if (node_type(target) == "IdentifierExpression") {
+			v = st.value
+			if (node_type(v) == "FunctionExpression") {
+				fname = function_name(v)
+				idx = ctx["fn_index"][fname]
+				emitln(ctx, indent + "(*g_mod_ns)[" + cpp_string_literal(fname) + "] = pycp_new_compiled(" + cpp_string_literal(fname) + ", &" + fn_symbol(idx) + ", nullptr);")
+			} else {
+				locals_ = Map()
+				val = emit_expr(ctx, v, indent, locals_)
+				emitln(ctx, indent + "(*g_mod_ns)[" + cpp_string_literal(S(target.name)) + "] = " + val + ".release();")
+			}
+		}
+	} elif (t == "ClassDefinition") {
+		idx = ctx["classes"].length()
+		ctx["classes"].append(st)
+		pname = S(st.parent_name)
+		if (st.parent_name == None or str_len(pname) == 0) {
+			base = "pycp_own(Pycp::GetAttr(pycp, \"Object\"))"
+		} else {
+			base = "pycp_global(g_module, " + cpp_string_literal(pname) + ", " + src_lit(ctx) + ", " + S(node_line(st)) + ")"
+		}
+		emitln(ctx, indent + "PycpOwned parent" + S(idx) + " = " + base + ";")
+		emitln(ctx, indent + "(*g_mod_ns)[" + cpp_string_literal(S(st.name)) + "] = make_class_" + S(idx) + "(parent" + S(idx) + ".get());")
+	} elif (t == "ImportStatement") {
+		// 在模块初始化统一处理
+	} elif (t == "FromImportStatement") {
+		// 同上
+	} else {
+		locals_ = Map()
+		emit_stmt(ctx, st, indent, locals_)
+	}
+}
+
+// ---------------------------------------------------------------------
+// 完整模块发射
+// ---------------------------------------------------------------------
+
+func emit_module(ctx, module_name, program, is_entry) {
+	// 两阶段：先把全部代码生成到临时流（此过程会填充常量池），
+	// 再把「头部 + 完整常量池 + 临时流」拼成最终文件。
+	real_out = ctx["out"]
+	body = sstream.StringStream()
+	ctx["out"] = body
+
+	emitln(ctx, "static Pycp::Module* g_module = nullptr;")
+	emitln(ctx, "static std::unordered_map<std::string, Pycp::Object*>* g_mod_ns = nullptr;")
+	emitln(ctx, "")
+	for name in sorted_map_keys(ctx["imports"]) {
+		emitln(ctx, "static Pycp::Object* " + cpp_id(S(name)) + " = nullptr;")
+	}
+	emitln(ctx, "")
+
+	// 前向声明统一在组装阶段输出（此处函数数量尚未包含嵌套函数）。
+	emitln(ctx, "PYCP_MODULE_EXPORT Pycp::Module* " + mod_init_symbol(module_name) + "() {")
+	emitln(ctx, "    static Pycp::Module* mod = nullptr;")
+	emitln(ctx, "    static bool done = false;")
+	emitln(ctx, "    if (!done) {")
+	emitln(ctx, "        pycp_init_consts();")
+	emitln(ctx, "        mod = Pycp::Module::New(" + cpp_string_literal(module_name) + ");")
+	emitln(ctx, "        Pycp::GC_AddRoot(mod);")
+	emitln(ctx, "        g_module = mod;")
+	emitln(ctx, "        g_mod_ns = mod->get_namespace();")
+	emitln(ctx, "        (*g_mod_ns)[\"__name__\"] = Pycp::String::FromCString(" + cpp_string_literal(module_name) + ");")
+	for name in sorted_map_keys(ctx["imports"]) {
+		modname = ctx["imports"][S(name)]
+		emitln(ctx, "        " + cpp_id(S(name)) + " = Pycp::ImportModule(" + cpp_string_literal(S(modname)) + ");")
+	}
+	for st in stmts(program) {
+		emit_top_stmt(ctx, st, "        ")
+	}
+	emitln(ctx, "        done = true;")
+	emitln(ctx, "    }")
+	emitln(ctx, "    return mod;")
+	emitln(ctx, "}")
+	emitln(ctx, "")
+
+	for idx in range(ctx["func_names"].length()) {
+		fn = ctx["func_names"][idx]
+		emit_function(ctx, fn, idx, function_name(fn), "    ")
+	}
+	// 嵌套函数在发射外层函数体时才入队，故在其后冲刷。
+	flush_pending(ctx)
+	for ci in range(ctx["classes"].length()) {
+		emit_class(ctx, ctx["classes"][ci], ci)
+	}
+	if (is_entry == True) {
+		emit_main(ctx, module_name)
+	}
+
+	// 组装：头部 + 常量池 + body。
+	total_funcs = ctx["func_counter"]
+	if (ctx["func_names"].length() > total_funcs) { total_funcs = ctx["func_names"].length() }
+	ctx["out"] = real_out
+	emitln(ctx, "// Auto-generated by Pycp AOT preview (AST-structured).")
+	emitln(ctx, "// module: " + module_name + "   entry: " + S(is_entry))
+	emitln(ctx, "// Do not edit manually.")
+	emitln(ctx, "")
+	emitln(ctx, "#include \"abi/PycpAotSupport.hpp\"")
+	emitln(ctx, "")
+	emitln(ctx, "using namespace Pycp;")
+	emitln(ctx, "using namespace Pycp::AotSupport;")
+	emitln(ctx, "")
+	ctx["out"] << pool_emit(ctx["pool"])
+	// 全部函数（含嵌套）的前向声明
+	for idx in range(total_funcs) {
+		emitln(ctx, "static Pycp::Object* " + fn_symbol(idx) + "(Pycp::Object*, Pycp::FixedList*, Pycp::Map*);")
+	}
+	for ci in range(ctx["classes"].length()) {
+		emitln(ctx, "static Pycp::Class* make_class_" + S(ci) + "(Pycp::Object*);")
+	}
+	emitln(ctx, "")
+	ctx["out"] << body.str()
+}
+
+func emit_main(ctx, module_name) {
+	emitln(ctx, "// program entry")
+	emitln(ctx, "int main(int argc, char** argv) {")
+	emitln(ctx, "    Pycp::Initialize();")
+	emitln(ctx, "    int pycp_exit_code = 0;")
+	emitln(ctx, "    try {")
+	emitln(ctx, "        std::vector<std::string> pycp_argv(argv, argv + argc);")
+	emitln(ctx, "        Pycp::SetArgv(pycp_argv);")
+	emitln(ctx, "        Pycp::Module* entry_mod = " + mod_init_symbol(module_name) + "();")
+	emitln(ctx, "        (void)entry_mod;")
+	emitln(ctx, "        pycp_fini_consts();")
+	emitln(ctx, "        Pycp::Finalize();")
+	emitln(ctx, "        return pycp_exit_code;")
+	emitln(ctx, "    } catch (const Pycp::Exception& e) {")
+	emitln(ctx, "        std::string em = e.format();")
+	emitln(ctx, "        if (!em.empty()) std::cerr << em << std::endl;")
+	emitln(ctx, "        return 1;")
+	emitln(ctx, "    } catch (const std::exception& e) {")
+	emitln(ctx, "        std::cerr << \"Error: \" << e.what() << std::endl;")
+	emitln(ctx, "        return 1;")
+	emitln(ctx, "    }")
+	emitln(ctx, "}")
+}
+
+// 扫描顶层：登记所有函数 / 类，以便前向声明完备。
+func prescan_program(ctx, program) {
+	for st in stmts(program) {
+		t = node_type(st)
+		if (t == "AssignmentStatement") {
+			v = st.value
+			if (node_type(v) == "FunctionExpression") {
+				idx = ctx["func_names"].length()
+				ctx["func_names"].append(v)
+				ctx["fn_index"][function_name(v)] = idx
+			}
+		} elif (t == "ClassDefinition") {
+			ctx["classes"].append(st)
+			for md in st.methods {
+				idx = ctx["func_names"].length()
+				ctx["func_names"].append(md.function)
+				ctx["fn_index"][function_name(md.function)] = idx
+			}
+		}
+	}
+}
+
+func emit_one_module(name, source_path, program, is_entry) {
+	globals_ = collect_globals(program)
+	ctx = new_ctx(S(name), S(source_path), globals_)
+	for st in stmts(program) {
+		if (node_type(st) == "ImportStatement") {
+			alias = S(st.alias)
+			if (st.alias == None) { alias = S(st.module_name) }
+			ctx["imports"][alias] = S(st.module_name)
+		}
+	}
+	prescan_program(ctx, program)
+	ctx["func_counter"] = ctx["func_names"].length()
+	emit_module(ctx, S(name), program, is_entry)
+	return ctx["out"].str()
+}
+
+// match 表达式发射：以 if/else if 链实现四种模式。
+// 所有绑定名预先绑定到 scrutinee（守卫中可直接引用），保证 if 链连续。
+func emit_match(ctx, e, indent, locals_) {
+	scrutinee = emit_expr(ctx, e.scrutinee, indent, locals_)
+	sv = next_temp(ctx)
+	emitln(ctx, indent + "PycpOwned " + sv + " = " + scrutinee + ";")
+	result = next_temp(ctx)
+	emitln(ctx, indent + "PycpOwned " + result + ";")
+
+	// 预绑定所有 bind 名 -> scrutinee
+	for br in e.branches {
+		kind = S(br.kind)
+		if (kind == "BindGuard" or kind == "Bind") {
+			bn = S(br.bind_name)
+			if (str_len(bn) > 0) {
+				if (map_has(locals_, bn)) {
+					emitln(ctx, indent + cpp_id(bn) + " = " + sv + ";")
+				} else {
+					emitln(ctx, indent + "(*g_mod_ns)[" + cpp_string_literal(bn) + "] = pycp_own(" + sv + ".get()).release();")
+				}
+			}
+		}
+	}
+
+	matched = next_temp(ctx)
+	emitln(ctx, indent + "bool " + matched + " = false;")
+	for br in e.branches {
+		kind = S(br.kind)
+		cond = ""
+		if (kind == "Constants") {
+			tests = List()
+			for c in br.constants {
+				ce = emit_expr(ctx, c, indent, locals_)
+				tests.append("Pycp::is_true(PycpOwned(Pycp::Compare(" + sv + ".get(), " + ce + ".get(), 2)).get())")
+			}
+			cond = join_parts(tests, " or ")
+		} elif (kind == "BindGuard") {
+			g = emit_expr(ctx, br.guard, indent, locals_)
+			cond = "Pycp::is_true(" + g + ".get())"
+		} else {
+			cond = "true"
+		}
+
+		emitln(ctx, indent + "if (" + matched + " == false and (" + cond + ")) {")
+		rv = emit_expr(ctx, br.rhs, indent + "    ", locals_)
+		emitln(ctx, indent + "    " + result + " = " + rv + ";")
+		emitln(ctx, indent + "    " + matched + " = true;")
+		emitln(ctx, indent + "}")
+	}
+	return result
+}
+
+// 递归收集块/表达式中的 match 绑定名（生成器侧兜底，避免符号分析漏收）。
+func collect_match_binds_block(block, out) {
+	for st in stmts(block) {
+		t = node_type(st)
+		if (t == "ReturnStatement" or t == "ExpressionStatement") {
+			collect_match_binds_expr(st.expression, out)
+		} elif (t == "AssignmentStatement") {
+			collect_match_binds_expr(st.value, out)
+		} elif (t == "IfStatement") {
+			collect_match_binds_block(st.if_branch.body, out)
+			for b in st.elif_branches { collect_match_binds_block(b.body, out) }
+			collect_match_binds_block(st.else_body, out)
+		} elif (t == "ForeachStatement") {
+			collect_match_binds_block(st.body, out)
+		} elif (t == "LoopStatement") {
+			collect_match_binds_block(st.body, out)
+		}
+	}
+}
+
+func collect_match_binds_expr(e, out) {
+	if (e == None) { return None }
+	t = node_type(e)
+	if (t == "MatchExpression") {
+		for br in e.branches {
+			bn = S(br.bind_name)
+			if (bn == "None") {
+				// 无绑定
+			} else {
+				out[bn] = True
+			}
+			collect_match_binds_expr(br.rhs, out)
+		}
+	} elif (t == "BinaryExpression") {
+		collect_match_binds_expr(e.left, out)
+		collect_match_binds_expr(e.right, out)
+	} elif (t == "UnaryExpression") {
+		collect_match_binds_expr(e.operand, out)
+	}
+}

@@ -1,5 +1,6 @@
 #include "object/PycpNone.hpp"
 #include "object/PycpInteger.hpp"
+#include "object/PycpBoolean.hpp"
 #include "object/PycpString.hpp"
 #include "object/PycpList.hpp"
 #include "object/PycpMagic.hpp"
@@ -53,10 +54,30 @@ Object* None::__raw_string__(){
 	return String::FromCString("None");
 }
 
+Object* None::__boolean__(){
+	// Python 语义：None 为假值。
+	return Boolean::False();
+}
+
+Object* None::__hash__(){
+	// 稳定常量（对齐"可哈希且各次运行一致"的契约）。
+	return Integer::FromLong(0x4E6F6E65LL);
+}
+
+Object* None::__equal__(Object* other){
+	// 单例身份比较：只有 None 自身与 None 相等。
+	return other == this ? Boolean::True() : Boolean::False();
+}
+
+Object* None::__not_equal__(Object* other){
+	return other == this ? Boolean::False() : Boolean::True();
+}
+
 Object* None::__inspect__() {
 	// None 支持的魔术方法（含继承自 Object 的属性钩子/通用钩子）。
 	std::vector<std::string> names = {
 		"__string__", "__raw_string__", "__integer__", "__boolean__",
+		"__hash__", "__equal__", "__not_equal__",
 		"__get_attribute__", "__set_attribute__", "__delete_attribute__",
 		"__inspect__", "__class__",
 	};

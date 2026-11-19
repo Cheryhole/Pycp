@@ -93,6 +93,12 @@ const std::vector<MethodEntry>& FixedList_method_table() {
 		{"__iterator__",         nullptr},
 		{"__boolean__",          nullptr},
 		{"__addition__",         nullptr},
+		{"__equal__",            nullptr},
+		{"__not_equal__",        nullptr},
+		{"__less_than__",        nullptr},
+		{"__less_equal__",       nullptr},
+		{"__greater_than__",     nullptr},
+		{"__greater_equal__",    nullptr},
 		{"__string__",           nullptr},
 		{"__raw_string__",       nullptr},
 		{"__hash__",             nullptr},
@@ -208,6 +214,70 @@ Object* FixedList::__addition__(Object* other) {
 		items.push_back(rhs->items_[i]);
 	}
 	return FixedList::New(items);
+}
+
+namespace {
+
+// 逐元素字典序比较：首个不等元素决定方向，全部相等时长度决胜。
+int _fixedlist_order(FixedList* a, FixedList* b) {
+	const std::size_t n = a->size() < b->size() ? a->size() : b->size();
+	for (std::size_t i = 0; i < n; ++i) {
+		if (_fixedlist_elem_eq(a->at(i), b->at(i))) continue;
+		Object* lt = Compare(a->at(i), b->at(i), 0);
+		const bool less = !IsFalse(lt);
+		Decref(lt);
+		return less ? -1 : 1;
+	}
+	if (a->size() == b->size()) return 0;
+	return a->size() < b->size() ? -1 : 1;
+}
+
+} // namespace
+
+Object* FixedList::__equal__(Object* other) {
+	if (other == nullptr || !IsType(other, PycpTypeId::FixedList))
+		return Boolean::False();
+	FixedList* rhs = static_cast<FixedList*>(other);
+	if (size() != rhs->size()) return Boolean::False();
+	for (std::size_t i = 0; i < size(); ++i) {
+		if (!_fixedlist_elem_eq(at(i), rhs->at(i))) return Boolean::False();
+	}
+	return Boolean::True();
+}
+
+Object* FixedList::__not_equal__(Object* other) {
+	Object* eq = __equal__(other);
+	const bool same = !IsFalse(eq);
+	Decref(eq);
+	return same ? Boolean::False() : Boolean::True();
+}
+
+Object* FixedList::__less_than__(Object* other) {
+	if (other == nullptr || !IsType(other, PycpTypeId::FixedList))
+		throw TypeError("'<' not supported between FixedList and non-FixedList.");
+	return _fixedlist_order(this, static_cast<FixedList*>(other)) < 0
+		? Boolean::True() : Boolean::False();
+}
+
+Object* FixedList::__less_equal__(Object* other) {
+	if (other == nullptr || !IsType(other, PycpTypeId::FixedList))
+		throw TypeError("'<=' not supported between FixedList and non-FixedList.");
+	return _fixedlist_order(this, static_cast<FixedList*>(other)) <= 0
+		? Boolean::True() : Boolean::False();
+}
+
+Object* FixedList::__greater_than__(Object* other) {
+	if (other == nullptr || !IsType(other, PycpTypeId::FixedList))
+		throw TypeError("'>' not supported between FixedList and non-FixedList.");
+	return _fixedlist_order(this, static_cast<FixedList*>(other)) > 0
+		? Boolean::True() : Boolean::False();
+}
+
+Object* FixedList::__greater_equal__(Object* other) {
+	if (other == nullptr || !IsType(other, PycpTypeId::FixedList))
+		throw TypeError("'>=' not supported between FixedList and non-FixedList.");
+	return _fixedlist_order(this, static_cast<FixedList*>(other)) >= 0
+		? Boolean::True() : Boolean::False();
 }
 
 Object* FixedList::__hash__() {

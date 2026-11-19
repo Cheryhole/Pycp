@@ -20,7 +20,7 @@ func walk(path){
 	}
 }
 
-walk(os.cwd())
+walk(os.getcwd())
 io.print("count", count[0])
 io.print("unique", seen.keys().length())
 io.print("OS_WALK PASS")

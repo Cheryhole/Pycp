@@ -126,7 +126,7 @@ check_reject "函数内重绑同名全局 → NameError" err_global_rebind.pycp 
 
 echo "== 8) AOT / 解释器一致性 =="
 if [[ -d "$DIST/include" && -d "$DIST/lib" ]]; then
-	# os_walk 依赖 cwd，不适合 AOT 等价比对，故排除。
+	# os_walk 依赖 getcwd，不适合 AOT 等价比对，故排除。
 	cases="$SCRIPT_DIR/for_nested.pycp|$SCRIPT_DIR/while_recursion.pycp|$SCRIPT_DIR/match_recursion.pycp|$SCRIPT_DIR/closure_loop_var.pycp|$SCRIPT_DIR/local_isolation.pycp"
 	if cmake -DPYCP="$PYCP" -DCASES="$cases" -DMODES="shared;static" \
 		-DWORK_DIR="$REPO_ROOT/build/recursion_equiv" \

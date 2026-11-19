@@ -68,6 +68,15 @@ public:
 	Object* __list__() override;
 	Object* __map__() override;  // 返回成员字典视图
 	Object* __addition__(Object* other) override;
+	// list * int：重复元素（Python 语义；负数次数得空列表）。
+	Object* __multiplication__(Object* other) override;
+	// 值语义比较：逐元素相等；字典序按首个不同元素判定，长度决胜。
+	Object* __equal__(Object* other) override;
+	Object* __not_equal__(Object* other) override;
+	Object* __less_than__(Object* other) override;
+	Object* __less_equal__(Object* other) override;
+	Object* __greater_than__(Object* other) override;
+	Object* __greater_equal__(Object* other) override;
 	// 成员测试（`x in list`）：遍历元素以 == 语义判定。
 	Object* __contains__(Object* value) override;
 	Object* __boolean__() override;

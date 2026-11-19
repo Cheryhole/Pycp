@@ -1035,6 +1035,14 @@ Object* VM::execute(CodeObject* co,
 					// 返回内置对象。具体行为由 instantiate 多态分派。
 					Class* cls = static_cast<Class*>(callee);
 					ret = cls->instantiate(args.data(), nargs);
+				} else if (dynamic_cast<Instance*>(callee) != nullptr) {
+					// 实例可调用：转发到类定义的 __call__（对齐 Python）。
+					Instance* inst = static_cast<Instance*>(callee);
+					FixedList* call_args = (nargs == 0)
+					    ? Extension::EmptyArgs()
+					    : Extension::MakeArgs(args.data(), nargs);
+					ret = inst->invoke_call(call_args, nullptr);
+					if (nargs != 0) Decref(call_args);
 				} else {
 					for (Object* a : args) Decref(a);
 					Decref(callee);
@@ -1329,10 +1337,71 @@ BytecodeFunction::BytecodeFunction(const std::string& name_,
 	// set_param_info 注入（native 构造无从读取 CodeObject）。
 }
 
+BytecodeFunction::BytecodeFunction(const std::string& name_,
+                                   PycpCompiledFunctionEx native_fn,
+                                   std::shared_ptr<BC::Environment> captured_)
+	: Function(""), vm(nullptr), module(nullptr), code_idx(0),
+	  captured(std::move(captured_)), native_fn_ex_(native_fn) {
+	kind = FunctionKind::Bytecode;
+	name = name_.c_str();
+}
+
 BytecodeFunction::~BytecodeFunction() {
 	for (Object* d : defaults_) {
 		if (d != nullptr) Decref(d);
 	}
+}
+
+void BytecodeFunction::rebuild_arg_table() const {
+	if (!arg_table_dirty_ && arg_table_) return;
+
+	std::vector<Extension::ArgSpec> specs;
+	arg_table_slot_params_.clear();
+	bool kwonly = false;
+	const std::size_t n = fn_nparams_;
+	for (std::size_t i = 0; i < n; ++i) {
+		const char* nm = (i < fn_param_names_.size()) ? fn_param_names_[i].c_str() : "";
+		const uint8_t k = (i < fn_param_kinds_.size())
+		                      ? fn_param_kinds_[i]
+		                      : static_cast<uint8_t>(BC::ParamKindCode::Required);
+		if (k == static_cast<uint8_t>(BC::ParamKindCode::BareStar)) {
+			kwonly = true;
+			continue;
+		}
+		if (k == static_cast<uint8_t>(BC::ParamKindCode::Rest)) {
+			specs.push_back(Extension::Arg::Rest(nm));
+			arg_table_slot_params_.push_back(i);
+			kwonly = true;
+			continue;
+		}
+		if (k == static_cast<uint8_t>(BC::ParamKindCode::RestKeywords)) {
+			specs.push_back(Extension::Arg::RestKeywords(nm));
+			arg_table_slot_params_.push_back(i);
+			continue;
+		}
+		const bool optional = (k == static_cast<uint8_t>(BC::ParamKindCode::Optional));
+		if (kwonly) {
+			specs.push_back(Extension::ArgSpec{
+			    nm, optional ? None::instance : nullptr,
+			    optional ? Extension::ArgKind::Keyword : Extension::ArgKind::Required});
+		} else if (optional) {
+			specs.push_back(Extension::Arg::Optional(nm, None::instance));
+		} else {
+			specs.push_back(Extension::Arg::Required(nm));
+		}
+		arg_table_slot_params_.push_back(i);
+	}
+
+	arg_table_.reset(new Extension::ArgTable(
+	    Extension::CompileArgs(get_name() != nullptr ? get_name() : "", specs)));
+	arg_table_dirty_ = false;
+}
+
+bool BytecodeFunction::has_kwargs() const {
+	for (uint8_t k : fn_param_kinds_) {
+		if (k == static_cast<uint8_t>(BC::ParamKindCode::RestKeywords)) return true;
+	}
+	return false;
 }
 
 void BytecodeFunction::set_param_info(uint16_t nparams, uint16_t default_count,
@@ -1347,6 +1416,7 @@ void BytecodeFunction::set_param_info(uint16_t nparams, uint16_t default_count,
 	}
 	fn_param_names_ = std::move(param_names);
 	fn_param_names_.resize(fn_nparams_);
+	arg_table_dirty_ = true;
 }
 
 void BytecodeFunction::set_defaults(const std::vector<Object*>& vals) {
@@ -1354,6 +1424,7 @@ void BytecodeFunction::set_defaults(const std::vector<Object*>& vals) {
 		if (v != nullptr) Incref(v);
 		defaults_.push_back(v);
 	}
+	arg_table_dirty_ = true;
 }
 
 void BytecodeFunction::foreach_ref(const std::function<void(Object*)>& visit) {
@@ -1466,8 +1537,27 @@ std::string FormatBindError(const std::string& fn_name,
 
 } // namespace
 
+namespace Extension {
+
+std::string FormatLanguageBindError(const std::string& name, const BindError& err) {
+	return ::Pycp::FormatBindError(name, err);
+}
+
+} // namespace Extension
+
 Object* BytecodeFunction::invoke(Object* self, FixedList* args, Map* kwargs) {
 	using BC::ParamKindCode;
+
+	// aot-preview 容器形态：跳过本文件的预绑定，由生成的 pycp_fn_N
+	// 使用统一 BindParams 内核自行完成。这里只恢复方法调用上下文。
+	if (native_fn_ex_ != nullptr) {
+		Object* receiver = self;
+		if (receiver == nullptr && owner_class_ != nullptr && args != nullptr && args->size() > 0) {
+			receiver = args->at(0);
+		}
+		MethodCallContext ctx(owner_class_, receiver);
+		return native_fn_ex_(this, self, args, kwargs);
+	}
 
 	// 1) 位置实参视图：self 前置为第 0 个实参（与旧实现 BoundMethod 把
 	//    接收者塞进 argv[0] 的形态逐字一致）。

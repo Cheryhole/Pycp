@@ -589,8 +589,10 @@ const std::vector<MethodEntry>& File_method_table() {
 		{"__get_attribute__",    nullptr},
 		{"__set_attribute__",    nullptr},
 		{"__delete_attribute__", nullptr},
-		{"__map__",              nullptr},
 		{"__boolean__",          nullptr},
+		{"__equal__",            nullptr},
+		{"__not_equal__",        nullptr},
+		{"__hash__",             nullptr},
 	};
 	return table;
 }
@@ -804,6 +806,24 @@ Object* File::__string__() {
 Object* File::__raw_string__() {
     // repr 与 str 同形：<File "name" mode="r" open>。
     return __string__();
+}
+
+Object* File::__boolean__() {
+    // 文件对象恒为真值（对齐 Python：即使已关闭也为真）。
+    return Boolean::True();
+}
+
+Object* File::__equal__(Object* other) {
+    return other == this ? Boolean::True() : Boolean::False();
+}
+
+Object* File::__not_equal__(Object* other) {
+    return other == this ? Boolean::False() : Boolean::True();
+}
+
+Object* File::__hash__() {
+    return Integer::FromLong(
+        static_cast<long long>(reinterpret_cast<uintptr_t>(this)));
 }
 
 void File::foreach_ref(const std::function<void(Object*)>& visit) {

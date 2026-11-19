@@ -2,6 +2,8 @@
 #include "object/PycpException.hpp"
 #include "object/PycpList.hpp"
 #include "object/PycpFixedList.hpp"
+#include "object/PycpInteger.hpp"
+#include "object/PycpBoolean.hpp"
 #include "object/PycpMagic.hpp"
 #include "object/PycpClass.hpp"
 #include "object/PycpFunction.hpp"
@@ -161,6 +163,12 @@ Module::~Module() {
 Object* Module::GetAttr(Module* mod, const std::string& name) {
 	if (mod == nullptr) throw AttributeError("cannot get attribute from null module.");
 	return mod->__get_attribute__(name);
+}
+
+Object* Module::TryGetAttr(const std::string& name) const {
+	auto it = namespace_.find(name);
+	if (it == namespace_.end()) return nullptr;
+	return it->second;   // Borrowed
 }
 
 Object* Module::resolve_name_value() {
@@ -329,6 +337,10 @@ Object* Module::__inspect__() {
 	// 仅暴露其真实支持的魔术方法。
 	CollectUniqueName(names, "__string__");
 	CollectUniqueName(names, "__raw_string__");
+	CollectUniqueName(names, "__equal__");
+	CollectUniqueName(names, "__not_equal__");
+	CollectUniqueName(names, "__hash__");
+	CollectUniqueName(names, "__boolean__");
 	CollectUniqueName(names, "__inspect__");
 	CollectUniqueName(names, "__name__");
 	CollectUniqueName(names, "__class__");
@@ -360,6 +372,23 @@ Object* Module::__raw_string__(){
 		return hooked;
 	}
 	return __string__();
+}
+
+Object* Module::__equal__(Object* other){
+	// 身份语义：同一模块对象才相等。
+	return other == this ? Boolean::True() : Boolean::False();
+}
+
+Object* Module::__not_equal__(Object* other){
+	return other == this ? Boolean::False() : Boolean::True();
+}
+
+Object* Module::__hash__(){
+	return Integer::FromLong(static_cast<long long>(reinterpret_cast<uintptr_t>(this)));
+}
+
+Object* Module::__boolean__(){
+	return Boolean::True();
 }
 
 void Module::foreach_ref(const std::function<void(Object*)>& visit) {

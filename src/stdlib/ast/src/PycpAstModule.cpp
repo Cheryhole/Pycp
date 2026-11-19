@@ -4,9 +4,16 @@
 #include "object/PycpFunction.hpp"
 #include "object/PycpString.hpp"
 #include "object/PycpNone.hpp"
+#include "object/PycpList.hpp"
+#include "object/PycpFixedList.hpp"
 #include "object/PycpExtension.hpp"   // 参数规范框架 / PYCP_EXPORT_MODULE
+#include "object/PycpModuleNativeRegistry.hpp"
 
 #include "abi/PycpNativeExt.hpp"      // ParseSourceString（宿主注册的解析钩子）
+
+#include <string>
+#include <unordered_set>
+#include <vector>
 
 namespace Pycp {
 
@@ -61,12 +68,104 @@ Object* _builtin_type_of(Object*, FixedList* args, Map* kwargs) {
 	return String::FromCString(node->type_name().c_str());
 }
 
+// AST 节点类型名集合（与 PycpAstReflect.cpp 的 Make 名字保持一致）。
+bool is_ast_node(Object* o) {
+	if (o == nullptr) return false;
+	static const std::unordered_set<std::string> kNodeTypes = {
+	    "Program", "AssignmentStatement", "ReturnStatement",
+	    "ExpressionStatement", "BreakStatement", "ContinueStatement",
+	    "DeleteStatement", "ForeachStatement", "LoopStatement",
+	    "LoopExpression", "MatchExpression", "MatchBranch", "IfStatement",
+	    "IfBranch", "ImportStatement", "FromImportStatement",
+	    "ClassDefinition", "MemberVariable", "MethodDefinition",
+	    "UnaryExpression", "BinaryExpression", "FunctionExpression",
+	    "CallExpression", "IdentifierExpression", "AttributeExpression",
+	    "IndexExpression", "ListLiteral", "MapLiteral", "ClassExpression",
+	    "IntegerLiteral", "FloatLiteral", "DecimalLiteral", "StringLiteral",
+	    "BooleanLiteral", "NoneLiteral", "Param", "Keyword", "Pair",
+	};
+	return kNodeTypes.count(o->type_name()) > 0;
+}
+
+// 收集直接子节点：遍历 member_pairs，跳过 type / lineno；值为节点直接收，
+// 值为 List/FixedList 时展开其中的节点。返回 Borrowed 指针（源节点持有）。
+void collect_child_nodes(Object* node, std::vector<Object*>* out) {
+	if (!is_ast_node(node)) return;
+	for (const auto& kv : node->member_pairs()) {
+		if (kv.first == "type" || kv.first == "lineno") continue;
+		Object* v = kv.second;
+		if (is_ast_node(v)) {
+			out->push_back(v);
+			continue;
+		}
+		if (auto* lst = dynamic_cast<List*>(v)) {
+			for (std::size_t i = 0; i < lst->size(); ++i) {
+				Object* item = lst->at(i);
+				if (is_ast_node(item)) out->push_back(item);
+			}
+		} else if (auto* fl = dynamic_cast<FixedList*>(v)) {
+			for (std::size_t i = 0; i < fl->size(); ++i) {
+				Object* item = fl->at(i);
+				if (is_ast_node(item)) out->push_back(item);
+			}
+		}
+	}
+}
+
+// ast.iter_child_nodes(node) -> List（直接子节点，Owned）
+Object* _builtin_iter_child_nodes(Object*, FixedList* args, Map* kwargs) {
+	static const Extension::ArgTable spec =
+	    Extension::CompileArgs("iter_child_nodes", {
+	        Extension::Arg::Required("node"),
+	    });
+	Extension::ArgResult r = spec.Bind(args, kwargs);
+	Object* node = r["node"];
+	if (!is_ast_node(node)) {
+		throw TypeError("iter_child_nodes: argument 'node' is not an AST node.");
+	}
+	std::vector<Object*> kids;
+	collect_child_nodes(node, &kids);
+	List* out = List::New();
+	for (Object* k : kids) out->append(k);   // append 内部 Incref
+	return out;
+}
+
+// ast.walk(node) -> List（节点自身 + 全部后代，BFS 顺序，对齐 Python）
+Object* _builtin_walk(Object*, FixedList* args, Map* kwargs) {
+	static const Extension::ArgTable spec = Extension::CompileArgs("walk", {
+		Extension::Arg::Required("node"),
+	});
+	Extension::ArgResult r = spec.Bind(args, kwargs);
+	Object* node = r["node"];
+	if (!is_ast_node(node)) {
+		throw TypeError("walk: argument 'node' is not an AST node.");
+	}
+	List* out = List::New();
+	std::vector<Object*> queue;
+	queue.push_back(node);
+	for (std::size_t qi = 0; qi < queue.size(); ++qi) {
+		Object* cur = queue[qi];
+		out->append(cur);   // 结果持有引用
+		std::vector<Object*> kids;
+		collect_child_nodes(cur, &kids);
+		for (Object* k : kids) queue.push_back(k);
+	}
+	return out;
+}
+
 Module* make_ast_module() {
 	Module* mod = Module::New(MODULE_NAME);
 	// 均开启关键字支持：parse 带可选 filename，dump / type_of 允许 node= 关键字。
 	mod->set_function("parse", _builtin_parse, /*with_keywords=*/true);
 	mod->set_function("dump", _builtin_dump, /*with_keywords=*/true);
 	mod->set_function("type_of", _builtin_type_of, /*with_keywords=*/true);
+	mod->set_function("iter_child_nodes", _builtin_iter_child_nodes,
+	                  /*with_keywords=*/true);
+	mod->set_function("walk", _builtin_walk, /*with_keywords=*/true);
+	RegisterModuleNativeFunctions(MODULE_NAME, {
+	    {"parse", _builtin_parse}, {"dump", _builtin_dump}, {"type_of", _builtin_type_of},
+	    {"iter_child_nodes", _builtin_iter_child_nodes}, {"walk", _builtin_walk},
+	});
 	return mod;
 }
 

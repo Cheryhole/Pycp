@@ -243,6 +243,13 @@ const std::vector<MethodEntry>& List_method_table() {
 		{"__list__",             nullptr},
 		{"__boolean__",          nullptr},
 		{"__addition__",         nullptr},
+		{"__multiplication__",   nullptr},
+		{"__equal__",            nullptr},
+		{"__not_equal__",        nullptr},
+		{"__less_than__",        nullptr},
+		{"__less_equal__",       nullptr},
+		{"__greater_than__",     nullptr},
+		{"__greater_equal__",    nullptr},
 		{"__string__",           nullptr},
 		{"__raw_string__",       nullptr},
 		{"__get_item__",         nullptr},
@@ -430,6 +437,85 @@ Object* List::__addition__(Object* other) {
 	for (Object* o : items_) result->append(o);
 	for (Object* o : rhs->items_) result->append(o);
 	return result;
+}
+
+Object* List::__multiplication__(Object* other) {
+	// list * int：元素浅拷贝重复 n 次；负数得空列表（对齐 Python）。
+	Integer* n = dynamic_cast<Integer*>(other);
+	if (n == nullptr) {
+		throw TypeError("can't multiply sequence by non-int of type.");
+	}
+	const int64_t count = n->get_value();
+	List* result = Pycp::New<List>();
+	if (count <= 0) return result;
+	for (int64_t k = 0; k < count; ++k) {
+		for (Object* o : items_) result->append(o);
+	}
+	return result;
+}
+
+namespace {
+
+// 逐元素字典序比较：首个不等元素决定方向，全部相等时长度决胜。
+// 元素不可排序时由 Compare 抛 TypeError（与 Python 一致）。
+int _list_order(List* a, List* b) {
+	const std::size_t n = a->size() < b->size() ? a->size() : b->size();
+	for (std::size_t i = 0; i < n; ++i) {
+		if (_list_elem_eq(a->at(i), b->at(i))) continue;
+		Object* lt = Compare(a->at(i), b->at(i), 0);
+		const bool less = !IsFalse(lt);
+		Decref(lt);
+		return less ? -1 : 1;
+	}
+	if (a->size() == b->size()) return 0;
+	return a->size() < b->size() ? -1 : 1;
+}
+
+} // namespace
+
+Object* List::__equal__(Object* other) {
+	if (other == nullptr || !other->is_type("List")) return Boolean::False();
+	List* rhs = static_cast<List*>(other);
+	if (size() != rhs->size()) return Boolean::False();
+	for (std::size_t i = 0; i < size(); ++i) {
+		if (!_list_elem_eq(at(i), rhs->at(i))) return Boolean::False();
+	}
+	return Boolean::True();
+}
+
+Object* List::__not_equal__(Object* other) {
+	Object* eq = __equal__(other);
+	const bool same = !IsFalse(eq);
+	Decref(eq);
+	return same ? Boolean::False() : Boolean::True();
+}
+
+Object* List::__less_than__(Object* other) {
+	if (other == nullptr || !other->is_type("List"))
+		throw TypeError("'<' not supported between List and non-List.");
+	return _list_order(this, static_cast<List*>(other)) < 0
+		? Boolean::True() : Boolean::False();
+}
+
+Object* List::__less_equal__(Object* other) {
+	if (other == nullptr || !other->is_type("List"))
+		throw TypeError("'<=' not supported between List and non-List.");
+	return _list_order(this, static_cast<List*>(other)) <= 0
+		? Boolean::True() : Boolean::False();
+}
+
+Object* List::__greater_than__(Object* other) {
+	if (other == nullptr || !other->is_type("List"))
+		throw TypeError("'>' not supported between List and non-List.");
+	return _list_order(this, static_cast<List*>(other)) > 0
+		? Boolean::True() : Boolean::False();
+}
+
+Object* List::__greater_equal__(Object* other) {
+	if (other == nullptr || !other->is_type("List"))
+		throw TypeError("'>=' not supported between List and non-List.");
+	return _list_order(this, static_cast<List*>(other)) >= 0
+		? Boolean::True() : Boolean::False();
 }
 
 Object* List::__string__() {

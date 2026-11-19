@@ -1,4 +1,6 @@
 #include "object/PycpIterator.hpp"
+#include "object/PycpInteger.hpp"
+#include "object/PycpBoolean.hpp"
 
 namespace Pycp {
 
@@ -126,5 +128,27 @@ Object* FixedListIterator::__inspect__() {
 void FixedListIterator::foreach_ref(const std::function<void(Object*)>& visit) {
 	if (source_ != nullptr) visit(source_);
 }
+
+// 三种迭代器的身份语义实现完全一致：shared 的宏避免 18 个样板函数。
+#define PYCP_DEFINE_ITERATOR_IDENTITY(CLASS)                                  \
+	Object* CLASS::__string__() { return Object::__string__(); }               \
+	Object* CLASS::__raw_string__() { return Object::__raw_string__(); }       \
+	Object* CLASS::__boolean__() { return Boolean::True(); }                   \
+	Object* CLASS::__equal__(Object* other) {                                  \
+		return other == this ? Boolean::True() : Boolean::False();             \
+	}                                                                          \
+	Object* CLASS::__not_equal__(Object* other) {                              \
+		return other == this ? Boolean::False() : Boolean::True();             \
+	}                                                                          \
+	Object* CLASS::__hash__() {                                                \
+		return Integer::FromLong(                                              \
+		    static_cast<long long>(reinterpret_cast<uintptr_t>(this)));        \
+	}
+
+PYCP_DEFINE_ITERATOR_IDENTITY(ListIterator)
+PYCP_DEFINE_ITERATOR_IDENTITY(StringIterator)
+PYCP_DEFINE_ITERATOR_IDENTITY(FixedListIterator)
+
+#undef PYCP_DEFINE_ITERATOR_IDENTITY
 
 } // namespace Pycp

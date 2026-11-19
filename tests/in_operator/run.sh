@@ -3,13 +3,13 @@
 # `in` 运算符 / __contains__ 测试套件
 # ---------------------------------------------------------------------
 # 覆盖：
-#   1) List：存在 / 不存在 / 空 / 重复 / 嵌套(身份) / 类型不匹配(不报错)
+#   1) List：存在 / 不存在 / 空 / 重复 / 嵌套(值相等) / 类型不匹配(不报错)
 #   2) FixedList：存在 / 不存在 / 空
-#   3) Map.keys() / Map.values()：命中 / 未命中（裸 Map 不支持，见错误路径）
+#   3) Map.keys() / Map.values()：命中 / 未命中；裸 Map 按键成员测试
 #   4) String：子串命中 / 未命中 / 空子串
 #   5) 自定义 class 定义 __contains__：`in` 通用分派到类方法
 #   6) 迭代回退：类仅实现 __iterator__（无 __contains__）时遍历比较
-#   7) 错误路径：x in 5 / x in <裸 Map> → TypeError
+#   7) 错误路径：x in 5 → TypeError
 #   8) AOT / 解释器一致性（正例，shared + static）
 #
 # 用法：bash tests/in_operator/run.sh
@@ -75,7 +75,7 @@ check_reject() {
 echo "== 1) List / FixedList / Map 视图 / String 成员测试 =="
 check_ok "List/FixedList/Map.keys/Map.values/String 成员测试" contains.pycp \
 	"list_hit True" "list_miss False" "list_empty False" "list_dup True" \
-	"list_nested False" "list_typemismatch False" "list_last True" \
+	"list_nested True" "list_typemismatch False" "list_last True" \
 	"fixed_hit True" "fixed_miss False" "fixed_empty False" \
 	"keys_hit True" "keys_miss False" "values_hit True" "values_miss False" \
 	"str_hit True" "str_miss False" "str_empty_sub True" \
@@ -92,8 +92,8 @@ check_ok "无 __contains__ 但有 __iterator__ → 遍历比较" iter_fallback.p
 echo "== 4) 错误路径 =="
 check_reject "x in 5（不可迭代且无 __contains__）→ TypeError" err_not_iterable.pycp \
 	"TypeError" "not iterable"
-check_reject "x in <裸 Map> 不支持 → TypeError" err_bare_map.pycp \
-	"TypeError" "not iterable"
+check_ok "x in <裸 Map> 按键成员测试" err_bare_map.pycp \
+	"bare_map_hit True" "bare_map_miss False"
 
 echo "== 5) AOT / 解释器一致性 =="
 if [[ -d "$DIST/include" && -d "$DIST/lib" ]]; then

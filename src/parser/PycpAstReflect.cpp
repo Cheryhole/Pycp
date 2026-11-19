@@ -292,7 +292,7 @@ public:
 		if (auto* fe = dynamic_cast<FunctionExpression*>(n)) {
 			ApiNode* o = Make("FunctionExpression", fe);
 			o->SetField("name", Str(fe->name));
-			o->SetField("params", ParamList(fe->params));
+			o->SetField("params", ParamList(fe->params, fe->lineno));
 			o->SetField("body", Maybe(fe->body));
 			o->SetField("decorators", ExprList(fe->decorators));
 			return o;
@@ -301,7 +301,7 @@ public:
 			ApiNode* o = Make("CallExpression", ce);
 			o->SetField("callee", Maybe(ce->callee));
 			o->SetField("arguments", ExprList(ce->arguments));
-			o->SetField("keyword_arguments", KeywordList(ce->keyword_arguments));
+			o->SetField("keyword_arguments", KeywordList(ce->keyword_arguments, ce->lineno));
 			return o;
 		}
 		if (auto* id = dynamic_cast<IdentifierExpression*>(n)) {
@@ -328,7 +328,7 @@ public:
 		}
 		if (auto* ml = dynamic_cast<MapLiteral*>(n)) {
 			ApiNode* o = Make("MapLiteral", ml);
-			o->SetField("pairs", PairList(ml->pairs));
+			o->SetField("pairs", PairList(ml->pairs, ml->lineno));
 			return o;
 		}
 		if (auto* cl = dynamic_cast<ClassExpression*>(n)) {
@@ -431,12 +431,12 @@ private:
 	}
 
 	// 形参列表 -> List（合成 "Param" 节点）
-	Object* ParamList(const std::vector<Param>& v) {
+	Object* ParamList(const std::vector<Param>& v, int fallback_line) {
 		List* lst = List::New();
 		for (const Param& prm : v) {
 			ApiNode* po = New<ApiNode>(std::string("Param"), holder_, nullptr);
 			po->SetField("type", Str("Param"));
-			po->SetField("lineno", Int(prm.line));
+			po->SetField("lineno", Int(prm.line > 0 ? prm.line : fallback_line));
 			po->SetField("name", OptStr(prm.name));
 			po->SetField("kind", Str(ParamKindName(prm.kind)));
 			po->SetField("default", Maybe(prm.default_value));
@@ -447,12 +447,13 @@ private:
 	}
 
 	// 关键字实参列表 -> List（合成 "Keyword" 节点）
-	Object* KeywordList(const std::vector<std::pair<std::string*, Expression*>>& v) {
+	Object* KeywordList(const std::vector<std::pair<std::string*, Expression*>>& v,
+	                    int line) {
 		List* lst = List::New();
 		for (const auto& kv : v) {
 			ApiNode* ko = New<ApiNode>(std::string("Keyword"), holder_, nullptr);
 			ko->SetField("type", Str("Keyword"));
-			ko->SetField("lineno", Int(-1));
+			ko->SetField("lineno", Int(line));
 			ko->SetField("name", OptStr(kv.first));
 			ko->SetField("value", Maybe(kv.second));
 			lst->append(ko);
@@ -462,13 +463,14 @@ private:
 	}
 
 	// map 字面量的键值对 -> List（合成 "Pair" 节点）
-	Object* PairList(const std::vector<std::pair<Expression*, Expression*>>* v) {
+	Object* PairList(const std::vector<std::pair<Expression*, Expression*>>* v,
+	                 int line) {
 		List* lst = List::New();
 		if (v != nullptr) {
 			for (const auto& pr : *v) {
 				ApiNode* po = New<ApiNode>(std::string("Pair"), holder_, nullptr);
 				po->SetField("type", Str("Pair"));
-				po->SetField("lineno", Int(-1));
+				po->SetField("lineno", Int(line));
 				po->SetField("key", Maybe(pr.first));
 				po->SetField("value", Maybe(pr.second));
 				lst->append(po);
