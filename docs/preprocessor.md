@@ -10,7 +10,7 @@ start of a line. (A lone `#` is **not** a comment — see
 | --- | --- | --- |
 | `# replace` | `# replace NAME with VALUE` | textual substitution of `NAME` with the rest of the line (C `#define`-like) |
 | `# stop replacing` | `# stop replacing NAME` | stop substituting `NAME` (idempotent) |
-| `# define` | `# define NAME [VALUE]` | record a macro definition (for conditionals; value not text-substituted) |
+| `# define` | `# define NAME` | record a macro definition (for conditionals); a value such as `# define A 1` is an error |
 | `# undefine` | `# undefine NAME` | remove a macro definition (idempotent) |
 
 ```pycp
@@ -49,7 +49,11 @@ io.print("release build")
 
 | Directive | Syntax | Effect |
 | --- | --- | --- |
-| `# set` | `# set NAME to VALUE` | set output metadata: `lineno` overrides the line-directive line, `filename` overrides the file name (quotes optional); other names are ignored |
+| `# lineno` | `# lineno N` | override the line number of the next generated line directive (one-shot) |
+| `# filename` | `# filename "PATH"` | override the file name in subsequent line directives (persistent; quotes optional) |
+
+These directives require whitespace after `#`. The no-space forms `#lineno` and
+`#filename` are ordinary code expressions (see below).
 
 ## Diagnostics
 
@@ -61,9 +65,11 @@ io.print("release build")
 
 ## Inline line directives
 
-Inside ordinary code, `#lineno` and `#filename` expand to the current physical line
-number and source path (quoted). The preprocessor emits `// __pycp_pp# <lineno>
-"<file>"` line directives so the main lexer reports correct positions.
+Inside ordinary code, `#lineno` and `#filename` (no space after `#`) expand to the
+current physical line number and source path (quoted). The preprocessor emits
+`// __pycp_pp# <lineno> "<file>"` line directives so the main lexer reports correct
+positions. Note that `# lineno` / `# filename` (with a space) are directives, not
+inline expressions.
 
 ## Quirks
 

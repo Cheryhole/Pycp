@@ -11,14 +11,13 @@
 
 /*
 在常规代码中，
-# lineno 和 # filename
-可以作为直接返回行号、文件名的关键字使用，类似于
-# replace lineno with <lineno> 当前行号
-# replace filename with <filename> 当前文件名
+#lineno 和 #filename
+可以作为直接返回行号、文件名的关键字使用，等价于
+把 lineno / filename 分别替换为当前行号 / 当前文件名。
 */
 
-# set lineno to 20
-# set filename to "changed_preprocessing.pycp"
+# lineno 20
+# filename "changed_preprocessing.pycp"
 
 # if defined _PREPROCESSING
 io.print("_PREPROCESSING is defined.")

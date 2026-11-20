@@ -1,5 +1,5 @@
 # replace A with 1
-# set lineno to 100
-# set filename to "virtual_file.pycp"
+# lineno 100
+# filename "virtual_file.pycp"
 
 x = A

@@ -139,6 +139,8 @@ check_simple "词法错误（超长十六进制）带源码行" err_lex.pycp \
 # 预处理错误位置为 line 0（无源码行可回显）-> 优雅回退为两行
 check_simple "预处理 # expand 未定义：回退两行" err_preprocess.pycp \
 	'File "err_preprocess.pycp", line 0' 'expand:'
+check_simple "预处理 # define 带值：报错" err_define_value.pycp \
+	'define does not take a value'
 # 整个输出里 SyntaxError 只应出现一次
 OUT="$( cd "$CUR_DIR" && timeout "$FIXTURE_TIMEOUT" "$PYCP" err_syntax.pycp 2>&1 )"
 cnt="$(printf '%s\n' "$OUT" | grep -c 'SyntaxError')"

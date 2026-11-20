@@ -1,9 +1,9 @@
 // PycpPreprocessor.cpp — 预处理接口文件（角色等同 PycpParser.cpp 之于主解析器）。
 //
 // 预处理分两层：
-//   1) 指令行（# replace / # define / # set / # expand / # if / # send 等）
-//      交给 Flex/Bison 生成的 PycpPreprocessorLexer / PycpPreprocessorParser
-//      解析执行（与主语言前端同构），见 PycpPreprocessorParser.y；
+//   1) 指令行（# replace / # define / # lineno / # filename / # expand /
+//      # if / # send 等）交给 Flex/Bison 生成的 PycpPreprocessorLexer /
+//      PycpPreprocessorParser 解析执行（与主语言前端同构），见 PycpPreprocessorParser.y；
 //   2) 普通代码行由本文件的文本状态机 ExpandText 做标识符级宏展开：
 //      字符串字面量、// 行注释、/* */ 块注释内不替换；替换结果递归展开；
 //      代码中的 #lineno / #filename 展开为当前物理行号 / 当前文件路径。
@@ -213,11 +213,16 @@ bool IsLineDirective(const std::string& line) {
 
 // '#' 后的第一个标识符（#lineno / # replace ... 的首词）。
 std::string FirstWordAfterHash(const std::string& trimmed) {
-    std::size_t i = 1;
-    while (i < trimmed.size() && (trimmed[i] == ' ' || trimmed[i] == '\t')) ++i;
-    const std::size_t j = i;
-    while (i < trimmed.size() && IsIdentChar(trimmed[i])) ++i;
-    return trimmed.substr(j, i - j);
+	std::size_t i = 1;
+	while (i < trimmed.size() && (trimmed[i] == ' ' || trimmed[i] == '\t')) ++i;
+	const std::size_t j = i;
+	while (i < trimmed.size() && IsIdentChar(trimmed[i])) ++i;
+	return trimmed.substr(j, i - j);
+}
+
+// '#' 后是否紧跟空白："# lineno" 为指令；"#lineno" 为代码内联展开。
+bool HashFollowedBySpace(const std::string& trimmed) {
+	return trimmed.size() > 1 && (trimmed[1] == ' ' || trimmed[1] == '\t');
 }
 
 // 判断一行是否为预处理指令行（需交给 Flex/Bison 解析器消费）：
@@ -229,8 +234,11 @@ bool IsDirectiveLine(const std::string& line) {
     if (trimmed.empty() || trimmed[0] != '#') return false;
     if (IsLineDirective(line)) return false;
     const std::string first = FirstWordAfterHash(trimmed);
-    if (first == "lineno" || first == "filename") return false;
-    // 行首 #lineno / #filename（无空格）按普通代码处理，不在此识别。
+    // #lineno / #filename（无空格）是代码内联展开，不是指令；
+    // # lineno / # filename（有空格）才是指令。
+    if ((first == "lineno" || first == "filename") && !HashFollowedBySpace(trimmed)) {
+        return false;
+    }
     // 其他首词（已知指令或未知标识符）均视为指令行。
     return true;
 }
@@ -478,7 +486,7 @@ bool ProcessLine(const std::string& line,
 
     // 行首 #lineno / #filename（无空格）：作为普通表达式展开，而非指令。
     const std::string first = FirstWordAfterHash(trimmed);
-    if (first == "lineno" || first == "filename") {
+    if ((first == "lineno" || first == "filename") && !HashFollowedBySpace(trimmed)) {
         if (!is_block_skipped) {
             const std::size_t before = out.size();
             std::vector<std::string> active;
@@ -551,12 +559,12 @@ bool processImpl(const std::string& source,
     // 输出端行号与物理行号不一致时插入 "# <lineno> \"<path>\"" 行指令，
     // 让主 lexer 把后续代码行号对齐到物理行号（C #line 语义），
     // 替代"指令行留空行补行号"的做法。
-    // 行指令中的 lineno/filename 优先取自 # set 设置的输出元数据
-    // （out_lineno / out_filename），未设置时回退物理值。
+    // 行指令中的 lineno/filename 优先取自 # lineno / # filename 设置的输出
+    // 元数据（out_lineno / out_filename），未设置时回退物理值。
     // out_line 维护"主 lexer 视角的下一行行号"：输出一行后 +1；
     // 输出行指令后置为 target（行指令声明下一行是源第 target 行）。
     // 构造行指令文本（形如 "// __pycp_pp# <lineno> \"<file>\"\n"），不立即写入 out。
-    // target 为当前物理行号；若 # set lineno 已设置，则取其一一次性基准值（用后清空，
+    // target 为当前物理行号；若 # lineno 已设置，则取其一一次性基准值（用后清空，
     // 之后行号随物理行递增）。返回文本的同时更新 out_line（主 lexer 视角的下一输出行号）。
     const auto make_line_directive = [&](int target) -> std::string {
         int lineno;

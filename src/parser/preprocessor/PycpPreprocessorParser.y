@@ -8,12 +8,12 @@
 //
 // 支持的指令：
 //   # replace NAME with VALUE   定义标识符替换（C #define 的文本替换语义）
-//   # define NAME [VALUE]       定义宏（仅记录定义，供后续条件编译判断，
-//                               不参与文本替换）
+//   # define NAME               定义宏（仅记录定义，供后续条件编译判断，
+//                               不参与文本替换；带值如 # define A 1 为非法）
 //   # stop replacing NAME       停止对 NAME 的文本替换（等价 C #undef 作用于替换表）
 //   # undefine NAME             取消宏定义（等价 C #undef 作用于宏表）
-//   # set NAME to VALUE         设置输出元数据：NAME=lineno 覆盖行指令行号，
-//                               NAME=filename 覆盖行指令文件名；其他名忽略
+//   # lineno N                  覆盖下一条行指令的行号（一次性）
+//   # filename "PATH"           覆盖后续行指令的文件名（持久）
 //   # expand NAME               NAME 经 # replace 定义为文件路径，将文件内容
 //                               完整展开插入输出（文件缺失报 file not found 终止）
 //   # if COND / # elif COND     条件编译：COND 为真时激活当前块
@@ -61,8 +61,8 @@ extern int Pycpplex();
 %token PP_REPLACING "replacing"
 %token PP_UNDEFINE "undefine"
 %token PP_WITH "with"
-%token PP_SET "set"
-%token PP_TO "to"
+%token PP_LINENO "lineno"
+%token PP_FILENAME "filename"
 // expand 指令在主循环中处理，避免 bison 重入；此处不进入 bison 文法。
 // %token PP_EXPAND "expand"
 %token PP_IF "if"
@@ -80,8 +80,6 @@ extern int Pycpplex();
 %token <str> PP_VALUE
 
 %type <str> replace_value
-%type <str> optional_value
-%type <str> set_value
 %type <str> send_text
 %type <cond> cond
 
@@ -94,7 +92,8 @@ directive:
     | define_directive
     | stop_replacing_directive
     | undefine_directive
-    | set_directive
+    | lineno_directive
+    | filename_directive
     | if_directive
     | elif_directive
     | else_directive
@@ -120,12 +119,30 @@ replace_directive:
         }
     ;
 
-// # define NAME [VALUE]
-// VALUE 可缺省；即使给出也不参与文本替换，仅记录定义。
+// # define NAME
+// 仅接受宏名；带值（如 # define A 1）非法。空值（行尾空白）等价于无值。
 define_directive:
-    PP_DEFINE PP_IDENTIFIER optional_value
+    PP_DEFINE PP_IDENTIFIER
         {
             const std::string* name = $2;
+            if (!Pycpp::IsValidMacroName(*name)) {
+                Pycpp::ReportDirectiveError(*Pycpp::g_ctx,
+                    "invalid macro name: " + *name);
+                delete $2;
+                YYERROR;
+            }
+            Pycpp::g_ctx->defined_macros->insert(*name);
+            delete $2;
+        }
+    | PP_DEFINE PP_IDENTIFIER PP_VALUE
+        {
+            const std::string* name = $2;
+            if (!$3->empty()) {
+                Pycpp::ReportDirectiveError(*Pycpp::g_ctx,
+                    "define does not take a value: #define " + *name);
+                delete $2; delete $3;
+                YYERROR;
+            }
             if (!Pycpp::IsValidMacroName(*name)) {
                 Pycpp::ReportDirectiveError(*Pycpp::g_ctx,
                     "invalid macro name: " + *name);
@@ -157,34 +174,43 @@ undefine_directive:
         }
     ;
 
-// # set NAME to VALUE
-// NAME=lineno  → 覆盖后续行指令的行号（out_lineno）
-// NAME=filename → 覆盖后续行指令的文件名（out_filename），VALUE 可为带引号字符串
-// 其他 NAME 静默忽略。
-set_directive:
-    PP_SET PP_IDENTIFIER PP_TO set_value
+// # lineno N
+// 一次性覆盖下一条行指令的行号；N 必须为完整整数。
+lineno_directive:
+    PP_LINENO PP_VALUE
         {
-            const std::string* name = $2;
-            const std::string* raw = $4;
-            if (*name == "lineno") {
-                try {
-                    Pycpp::g_ctx->out_lineno = std::stoi(*raw);
-                } catch (...) {
-                    Pycpp::ReportDirectiveError(*Pycpp::g_ctx,
-                        "set lineno requires an integer, got: " + *raw);
-                    delete $2; delete $4;
-                    YYERROR;
-                }
-            } else if (*name == "filename") {
-                std::string v = *raw;
-                // 去首尾引号（与代码层 #filename 输出一致，行指令要求带引号）。
-                if (v.size() >= 2 && v.front() == '"' && v.back() == '"') {
-                    v = v.substr(1, v.size() - 2);
-                }
-                Pycpp::g_ctx->out_filename = v;
+            const std::string* raw = $2;
+            std::size_t consumed = 0;
+            int value = 0;
+            bool ok = true;
+            try {
+                value = std::stoi(*raw, &consumed);
+            } catch (...) {
+                ok = false;
             }
-            // 其他 NAME：忽略（保留为未来扩展点）。
-            delete $2; delete $4;
+            if (!ok || consumed != raw->size()) {
+                Pycpp::ReportDirectiveError(*Pycpp::g_ctx,
+                    "lineno requires an integer, got: " + *raw);
+                delete $2;
+                YYERROR;
+            }
+            Pycpp::g_ctx->out_lineno = value;
+            delete $2;
+        }
+    ;
+
+// # filename "PATH"
+// 持久覆盖后续行指令的文件名；首尾双引号可省略。
+filename_directive:
+    PP_FILENAME PP_VALUE
+        {
+            const std::string* raw = $2;
+            std::string v = *raw;
+            if (v.size() >= 2 && v.front() == '"' && v.back() == '"') {
+                v = v.substr(1, v.size() - 2);
+            }
+            Pycpp::g_ctx->out_filename = v;
+            delete $2;
         }
     ;
 
@@ -299,15 +325,6 @@ unknown_directive:
     ;
 
 replace_value:
-    PP_VALUE { $$ = $1; }
-    ;
-
-optional_value:
-      %empty { $$ = new std::string(); }
-    | PP_VALUE { $$ = $1; }
-    ;
-
-set_value:
     PP_VALUE { $$ = $1; }
     ;
 

@@ -17,12 +17,12 @@ namespace Pycp {
 // 支持的指令：
 //   # replace NAME with VALUE        标识符文本替换（同 C #define 的替换语义，
 //                                      字符串字面量 / 注释 / 更长标识符子串内不替换）
-//   # define NAME [VALUE]            定义宏：仅记录定义状态，供后续 # if defined 判断，
-//                                      不参与文本替换
+//   # define NAME                   定义宏：仅记录定义状态，供后续 # if defined 判断，
+//                                      不参与文本替换；带值（# define A 1）非法
 //   # stop replacing NAME            停止对 NAME 的替换（作用于替换表，幂等）
 //   # undefine NAME                  取消 NAME 的宏定义（作用于宏表，幂等）
-//   # set lineno to N                覆盖后续行指令行号（输出元数据，不改代码文本）
-//   # set filename to "PATH"         覆盖后续行指令文件名（输出元数据）
+//   # lineno N                       覆盖下一条行指令行号（一次性，输出元数据）
+//   # filename "PATH"                覆盖后续行指令文件名（持久，输出元数据）
 //   # expand NAME                    NAME 经 # replace 定义为文件路径，将文件内容
 //                                      完整展开插入输出（缺失报 file not found 终止）
 //   # if COND / # elif COND          条件编译：COND 成立时激活当前块，块内代码行保留
@@ -32,7 +32,8 @@ namespace Pycp {
 //                                      TEXT 支持 #{lineno}/#{filename}/#{MACRO} 插值，
 //                                      \#{MACRO} 转义为原样
 //   # <lineno> "<filename>"          行指令，原样保留（供主 lexer 调整行号/文件名）
-// 代码中 #lineno / #filename 展开为当前物理行号（裸整数）/ 当前文件路径（带引号字符串）。
+// 代码中 #lineno / #filename（# 后无空格）展开为当前物理行号（裸整数）/
+// 当前文件路径（带引号字符串）；带空格的 # lineno / # filename 是指令。
 // 未实现的指令报 unknown preprocessor directive 并终止。
 // 返回 false 表示失败（错误已按 "File \"<path>\", line <n>" 两行格式输出到 stderr）。
 class Preprocessor {
@@ -65,8 +66,8 @@ struct Context {
     // 条件编译块栈（# if 压栈，# end 弹栈），支持多行嵌套。
     std::vector<CondFrame> cond_stack;
 
-    // 输出元数据（由 # set 设置）：out_lineno < 0 表示用物理行号；
-    // out_filename 为空表示用物理路径。仅影响行指令，不改代码文本。
+    // 输出元数据（由 # lineno / # filename 设置）：out_lineno < 0 表示用物理
+    // 行号；out_filename 为空表示用物理路径。仅影响行指令，不改代码文本。
     int out_lineno = -1;
     std::string out_filename;
 
