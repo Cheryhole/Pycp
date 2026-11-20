@@ -1,0 +1,23 @@
+import pycp
+
+class Shape {
+	kind = ""
+	size = 0
+
+	func __initialize__(self, kind, size) {
+		self.kind = kind
+		self.size = size
+	}
+
+	func area(self) {
+		return match self.kind {
+			"circle" => 3 * self.size * self.size
+			"square" => self.size * self.size
+			other => 0
+		}
+	}
+
+	func describe(self) {
+		return self.kind + ":" + pycp.String(self.area())
+	}
+}

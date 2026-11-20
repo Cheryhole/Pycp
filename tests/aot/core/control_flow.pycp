@@ -1,0 +1,38 @@
+// 控制流：if/elif/else、for/continue/break、loop if。
+import io
+import pycp
+
+func classify(v) {
+	for x in pycp.range(1) {
+		if v == 1 {
+			io.print("one")
+		} elif v == 2 {
+			io.print("two")
+		} else {
+			io.print("other")
+		}
+	}
+}
+
+classify(1)
+classify(2)
+classify(3)
+
+total = 0
+for i in pycp.range(10) {
+	if i == 3 {
+		continue
+	}
+	if i == 7 {
+		break
+	}
+	total = total + i
+}
+io.print("total", total)
+
+loops = 0
+loop if loops < 3 {
+	loops = loops + 1
+}
+io.print("loops", loops)
+io.print("CONTROL PASS")

@@ -176,7 +176,7 @@ private:
 	std::size_t code_idx;                       // code_objects 索引
 	std::shared_ptr<BC::Environment> captured;  // 定义时环境（闭包）
 	// native 模式目标函数指针。旧 AOT 产物使用数组形态（绑定在 invoke 内完成）；
-	// aot-preview 观感产物使用容器形态（绑定下沉到生成的 pycp_fn_N）。
+	// AOT 观感产物使用容器形态（绑定下沉到生成的 pycp_fn_N）。
 	PycpCompiledFunction   native_fn_   = nullptr;
 	PycpCompiledFunctionEx native_fn_ex_ = nullptr;
 
@@ -210,7 +210,7 @@ public:
 	BytecodeFunction(const std::string& name, PycpCompiledFunction native_fn,
 	                 std::shared_ptr<BC::Environment> captured);
 
-	// aot-preview 观感产物：参数绑定由生成的 pycp_fn_N 自行完成。
+	// AOT 观感产物：参数绑定由生成的 pycp_fn_N 自行完成。
 	BytecodeFunction(const std::string& name, PycpCompiledFunctionEx native_fn,
 	                 std::shared_ptr<BC::Environment> captured);
 

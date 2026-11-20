@@ -84,7 +84,7 @@ cd "$REPO_ROOT" || exit 2
 if "$PYCP" -m aot tests/argv/argv_demo.pycp build/argv_work/aot >/dev/null 2>&1; then
 	cp -r "$DIST/stdlib" build/argv_work/stdlib
 	CXXFLAGS="-std=c++17 -I build/dist/include"
-	# 与项目 aot_import/run.sh 一致的链接方式（共享运行时 + rpath）。
+	# 与 tests/aot/import/run.sh 一致的链接方式（共享运行时 + rpath）。
 	LDFLAGS="-L build/dist/lib -lPycpRuntime -Wl,-rpath,build/dist/lib"
 	if g++ $CXXFLAGS build/argv_work/aot/__pycp_main.gen.cpp $LDFLAGS \
 	     -o build/argv_work/aot_argv 2>/dev/null; then

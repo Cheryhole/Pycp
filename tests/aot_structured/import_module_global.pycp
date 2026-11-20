@@ -1,8 +1,0 @@
-// import 绑定写入模块命名空间：直接名与别名都应能经 self["x"] 解析
-import io
-import pycp
-import pycp as p
-
-io.print("direct_len", pycp.argv.length() > 0)
-io.print("alias_len", p.argv.length() > 0)
-io.print("IMPORT PASS")

@@ -139,10 +139,9 @@ ss.clear()                           // empties, returns the stream itself
 - Internally backed by `std::string`, so appending is amortised O(1) — unlike
   repeated concatenation of immutable `String`s, which is O(n²).
 
-In practice the AOT compiler itself (`src/stdlib/aot`) accumulates all of its
-generated C++ through `StringStream`: every `out = out + …` became `out << …`, which
-turned the emitter's O(n²) concatenation into linear appends (self-hosting AOT went
-from ~8.1 s to ~1.9 s).
+In practice the AOT compiler itself (`src/stdlib/aot`) accumulates generated C++
+through `StringStream`: `out = out + …` becomes `out << …`, turning repeated
+immutable-string concatenation into amortised linear appends.
 
 ## Quirks
 

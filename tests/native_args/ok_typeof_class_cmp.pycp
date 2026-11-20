@@ -31,7 +31,7 @@ func main() {
 	io.print("cls-int-ne=" + pycp.String(pycp.Integer != 1))
 	io.print("cls-str-ne=" + pycp.String(pycp.Integer != pycp.String))
 
-	// 分支可用性：module_example 的 method_b 写法
+	// 分支可用性：模块方法调用写法
 	v = 42
 	if pycp.typeof(v) != pycp.Integer {
 		io.print("branch=Non-Integer")

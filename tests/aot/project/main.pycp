@@ -1,0 +1,22 @@
+import io
+import pycp
+import shapes
+import stats
+import helpers
+
+shapes_list = [shapes.Shape("circle", 2), shapes.Shape("square", 3), shapes.Shape("unknown", 4)]
+for s in shapes_list {
+	io.print(s.describe())
+}
+
+values = helpers.squares(5)
+io.print("total", stats.total(values))
+stats.report("stats", values)
+io.print("clamp", helpers.clamp(12, 0, 10))
+
+label = match stats.total(values) {
+	30 => "thirty"
+	other => "other"
+}
+io.print("match", label)
+io.print("AOT PROJECT PASS")

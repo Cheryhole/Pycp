@@ -1,0 +1,35 @@
+// 表达式：求值顺序、优先级、比较/逻辑真值。
+import io
+
+log = []
+
+func mark(tag) {
+	log.append(tag)
+	return 1
+}
+
+func add(a, b) {
+	return a + b
+}
+
+io.print("sum", add(mark("a"), mark("b")))
+io.print("log", log)
+
+io.print("pow", 2 ** 3 + 1)
+io.print("shift", 1 << 2 + 1)
+io.print("cmp", 1 + 1 == 2)
+io.print("mix", (2 ** 3) << 1)
+io.print("neg", -(2 ** 2))
+
+if 1 < 2 {
+	io.print("lt yes")
+}
+if 1 == 2 {
+	io.print("eq yes")
+}
+else {
+	io.print("eq no")
+}
+io.print("cmp", 1 == 2, 2 > 1)
+io.print("logic", (1 and 2) == 2, (0 or 3) == 3)
+io.print("EXPR PASS")

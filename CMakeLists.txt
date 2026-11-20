@@ -9,13 +9,12 @@
 #   src/parser   AST + 词法/语法 + 预处理
 #   src/codegen  字节码代码生成
 #   src/loader   模块加载器
-#   src/aot      原生编译（迁移期临时保留的 C++ 实现）
 #   src/main     可执行入口
-#   src/stdlib   原生标准库扩展
+#   src/stdlib   原生标准库扩展 + 纯 Pycp AOT 生成器
 #
 # 两个库：
 #   PycpRuntime  = object + bytecode + vm + abi（静态库 + 动态库）
-#   PycpFrontend = parser + codegen + loader + aot（静态库，由宿主链接）
+#   PycpFrontend = parser + codegen + loader（静态库，由宿主链接）
 #
 # 用法：
 #   cmake -S . -B build
@@ -366,9 +365,8 @@ endforeach()
 # 纯 pycp 实现的标准库包（模块文件夹）-> dist/stdlib/<包名>/
 # 运行期由 GetStdlibDir() 按名查找，故必须保持包目录层级。
 # 多包以 '|' 分隔（见 cmake/PycpDist.cmake 的 pycp_dist_split）。
-# aot-preview 是 AOT 结构化产物的实验分支副本，与 aot 并列部署、互不影响。
 set(PYCP_DIST_STDLIB_PACKAGE_DIRS
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/stdlib/aot|${CMAKE_CURRENT_SOURCE_DIR}/src/stdlib/aot-preview")
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/stdlib/aot")
 
 # 收集动作由独立脚本执行（建目录 / 覆盖复制 / 路径规范化 / 缺失即报错），
 # 多值参数以 '|' 分隔，避免路径中的分号被 CMake 列表吞掉。
@@ -398,9 +396,6 @@ add_custom_target(pycp-dist ALL
     COMMAND ${CMAKE_COMMAND} -E copy_directory
         ${CMAKE_CURRENT_SOURCE_DIR}/src/stdlib/aot
         ${CMAKE_BINARY_DIR}/stdlib/aot
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
-        ${CMAKE_CURRENT_SOURCE_DIR}/src/stdlib/aot-preview
-        ${CMAKE_BINARY_DIR}/stdlib/aot-preview
     COMMENT "Collecting final artifacts into ${PYCP_DIST_OUT_DIR}"
     VERBATIM
 )

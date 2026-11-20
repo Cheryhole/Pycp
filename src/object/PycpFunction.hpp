@@ -37,7 +37,7 @@ enum class FunctionKind{
 //   「容器 <-> 数组」的还原。
 using PycpCompiledFunction = Object* (*)(Object* self, Object** argv, std::size_t argc);
 
-// aot-preview 观感函数专用容器形态：绑定下沉到生成的 pycp_fn_N 包装函数。
+// AOT 观感函数专用容器形态：绑定下沉到生成的 pycp_fn_N 包装函数。
 //   function_object : 对应的 BytecodeFunction（提供参数名/形态/默认值）
 //   receiver        : 调用接收者（方法为实例；普通函数为 nullptr）
 //   args / kwargs   : 未绑定的原始实参容器（Borrowed）

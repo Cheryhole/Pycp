@@ -1,0 +1,48 @@
+// 作用域：模块全局读写、关键字参数、闭包捕获、类 self。
+import io
+
+base = 10
+
+func add_base(x) {
+	return base + x
+}
+io.print("read_global", add_base(5))
+
+counter = 0
+loop if counter < 3 {
+	counter = counter + 1
+}
+io.print("module_write", counter)
+
+func kw_scope(a, b = 2) {
+	return a + b
+}
+io.print("kw_call", kw_scope(1, b = 5))
+io.print("kw_default", kw_scope(1))
+
+func outer_scope(a) {
+	x = a
+	func inner(y) {
+		return x + y
+	}
+	return inner
+}
+closure_fn = outer_scope(10)
+io.print("closure_scope", closure_fn(5))
+
+class Counter {
+	n = 0
+
+	func __initialize__(self, n) {
+		self.n = n
+	}
+
+	func inc(self, by) {
+		self.n = self.n + by
+		return self.n
+	}
+}
+c = Counter(1)
+io.print("class_inc", c.inc(2))
+io.print("class_field", c.n)
+io.print("SCOPE PASS")

@@ -1,30 +1,14 @@
-// =============================================================
-// aot.util：AOT 代码生成的公共工具（纯 pycp 实现）
-// -------------------------------------------------------------
-// 只依赖 bytecode 的字符原语与 pycp 基础类型，不依赖任何 C++ AOT 实现。
-// 说明：pycp 语言没有 ord/chr、位运算、字符串比较运算与 sort，故这里用
-// bytecode.char_code / code_char 与整除减法补齐所需的最小能力。
-// =============================================================
+// aot/util —— 纯 Pycp 字符串 / 集合工具（结构性重写版）。
+// 依赖仅 bytecode 字符原语与 pycp 基础类型；用 sstream 累积避免 O(n^2) 拼接。
 
 from pycp import String, range
 import bytecode
 import sstream
 
-// 统一字符串化（pycp.String 的简写）。
 func S(x) {
 	return String(x)
 }
 
-// 拼接字符串片段列表。
-func join(parts) {
-	out = sstream.StringStream()
-	for p in parts {
-		out << p
-	}
-	return out.str()
-}
-
-// 字符串长度（pycp 的 String 无 length()，按字符迭代计数）。
 func str_len(s) {
 	n = 0
 	for ch in s {
@@ -33,7 +17,6 @@ func str_len(s) {
 	return n
 }
 
-// 子串（pycp 无切片，逐字符拼接）。
 func substr(s, start, stop) {
 	out = sstream.StringStream()
 	for idx in range(str_len(s)) {
@@ -46,15 +29,14 @@ func substr(s, start, stop) {
 	return out.str()
 }
 
-// 子串首次出现下标；无则 None（与 Python str.find 语义对齐）。
+// 首次出现下标；未找到返回 None。
 func find(s, sub) {
 	n = str_len(s)
 	m = str_len(sub)
 	if (m == 0) {
 		return 0
 	}
-	lim = n - m + 1
-	for p in range(lim) {
+	for p in range(n - m + 1) {
 		if (substr(s, p, p + m) == sub) {
 			return p
 		}
@@ -62,7 +44,6 @@ func find(s, sub) {
 	return None
 }
 
-// 字符串前缀判定（pycp 无 str.startswith）。
 func starts_with(s, pre) {
 	n = str_len(pre)
 	if (str_len(s) < n) {
@@ -71,7 +52,6 @@ func starts_with(s, pre) {
 	return substr(s, 0, n) == pre
 }
 
-// 2 位小写十六进制（n 取值 0..255）。
 func hex2(n) {
 	digits = "0123456789abcdef"
 	hi = n / 16
@@ -79,7 +59,6 @@ func hex2(n) {
 	return digits[hi] + digits[lo]
 }
 
-// 字节是否为 [A-Za-z0-9_]。
 func is_ident_byte(c) {
 	return match c {
 		95 => True
@@ -90,29 +69,17 @@ func is_ident_byte(c) {
 	}
 }
 
-// C++ 字符串字面量（含外层引号）。与 C++ AOT 的 cpp_string_literal 逐字节一致：
-//   \ -> \\ ， " -> \" ，换行/回车/制表 -> \n \r \t ；
-//   其余字节 < 0x20 写作 \xHH ；>= 0x20（含 0x7f 与 UTF-8 多字节）原样保留。
+// C++ 字符串字面量（含引号）：转义控制字符与引号、反斜杠。
 func cpp_string_literal(s) {
 	out = sstream.StringStream()
 	out << "\""
 	for ch in s {
 		match ch {
-			"\\" => {
-				out << "\\\\"
-			}
-			"\"" => {
-				out << "\\\""
-			}
-			"\n" => {
-				out << "\\n"
-			}
-			"\r" => {
-				out << "\\r"
-			}
-			"\t" => {
-				out << "\\t"
-			}
+			"\\" => { out << "\\\\" }
+			"\"" => { out << "\\\"" }
+			"\n" => { out << "\\n" }
+			"\r" => { out << "\\r" }
+			"\t" => { out << "\\t" }
 			_ => {
 				c = bytecode.char_code(ch)
 				if (c < 32) {
@@ -127,8 +94,7 @@ func cpp_string_literal(s) {
 	return out.str()
 }
 
-// 模块名 -> C++ 标识符片段：仅保留 [A-Za-z0-9_]，其余字节按 _xx（小写十六进制）
-// 转义，保证生成的标识符合法（与 sanitize_identifier 的 C++ 版一致）。
+// 任意字符串 -> 合法 C++ 标识符片段。
 func sanitize_identifier(s) {
 	out = sstream.StringStream()
 	for ch in s {
@@ -142,29 +108,32 @@ func sanitize_identifier(s) {
 	return out.str()
 }
 
-// 字节序字典序比较（等价 C++ std::string 的 operator<）。
+// 模块名清洗：'.' -> '__'（导出符号 / CMake target 用；模块名本身不变）。
+func sanitize_module_name(name) {
+	out = sstream.StringStream()
+	for ch in name {
+		match ch {
+			"." => { out << "__" }
+			_ => { out << ch }
+		}
+	}
+	return out.str()
+}
+
 func str_less(a, b) {
 	n = str_len(a)
 	m = str_len(b)
 	lim = n
-	if (m < lim) {
-		lim = m
-	}
+	if (m < lim) { lim = m }
 	for i in range(lim) {
 		ca = bytecode.char_code(a[i])
 		cb = bytecode.char_code(b[i])
-		if (ca < cb) {
-			return True
-		}
-		if (ca > cb) {
-			return False
-		}
+		if (ca < cb) { return True }
+		if (ca > cb) { return False }
 	}
 	return n < m
 }
 
-// 字符串列表按字节序升序排序（插入排序；用于对齐 C++ std::map 的遍历顺序，
-// 保证生成文件与注册器编号可复现）。
 func sort_strings(lst) {
 	out = []
 	for item in lst {
@@ -179,15 +148,12 @@ func sort_strings(lst) {
 			}
 			res.append(cur)
 		}
-		if (inserted == False) {
-			res.append(item)
-		}
+		if (inserted == False) { res.append(item) }
 		out = res
 	}
 	return out
 }
 
-// 用 sep 连接列表元素（元素须为字符串）。
 func join_sep(lst, sep) {
 	out = sstream.StringStream()
 	first = True
@@ -202,57 +168,38 @@ func join_sep(lst, sep) {
 	return out.str()
 }
 
-// List 是否含指定元素（pycp 无 in 运算符）。
 func list_has(lst, v) {
-	if (lst == None) {
-		return False
-	}
+	if (lst == None) { return False }
 	for x in lst {
-		if (x == v) {
-			return True
-		}
+		if (x == v) { return True }
 	}
 	return False
 }
 
-// Map 是否含指定键（pycp 的 Map 下标缺失时行为不确定，故显式探测）。
 func map_has(m, key) {
-	if (m == None) {
-		return False
-	}
+	if (m == None) { return False }
 	for k in m.keys() {
-		if (k == key) {
-			return True
-		}
+		if (k == key) { return True }
 	}
 	return False
 }
 
-// Map 的字符串键列表（按字节序排序）。
 func sorted_map_keys(m) {
 	keys = []
-	if (m == None) {
-		return keys
-	}
+	if (m == None) { return keys }
 	for k in m.keys() {
 		keys.append(S(k))
 	}
 	return sort_strings(keys)
 }
 
-// 模块名清洗（AOT 符号 / CMake target 名共用）：'.' -> '__'。
-// 与 C++ SanitizeModuleName 对齐；模块名本身（import 键 / __name__）保持原名。
-func sanitize_module_name(name) {
+// 数值转 0 填充的十进制串（用于生成稳定临时名）。
+func pad_num(n, width) {
+	s = S(n)
 	out = sstream.StringStream()
-	for ch in name {
-		match ch {
-			"." => {
-				out << "__"
-			}
-			_ => {
-				out << ch
-			}
-		}
+	for i in range(width - str_len(s)) {
+		out << "0"
 	}
+	out << s
 	return out.str()
 }

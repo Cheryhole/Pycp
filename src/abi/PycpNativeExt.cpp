@@ -308,7 +308,7 @@ Module* load_native_from_path(const std::string& path, const std::string& name) 
 }
 
 Module* LoadLinkedModule(const std::string& name) {
-	// 与 AOT 生成端（PycpAot.cpp::module_init_symbol）同源 sanitize：
+	// 与 AOT 生成端（module_init_symbol）同源 sanitize：
 	// 包内子模块名含 '.'（pkg.obj_a），而 C 标识符不允许点号。
 	const std::string entry_symbol =
 		std::string(Pycp::AOT_MODULE_INIT_PREFIX) + Pycp::SanitizeModuleName(name);

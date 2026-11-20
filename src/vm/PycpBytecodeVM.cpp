@@ -330,7 +330,7 @@ Pycp::Module* VM::load_module(const std::string& name) {
 }
 
 // 程序角色：把入口 __name__ 设为 "__main__"（可写）。
-//   与 AOT 入口（PycpAot.cpp 注入 __name__）保持同形，避免解释态「靠
+//   与 AOT 入口（生成代码注入 __name__）保持同形，避免解释态「靠
 //   pycp.__name__ 回退」与 AOT「已注入 globals」两条路径不一致。
 //   __name__ **不是**只读绑定：包清单可写 `__name__ = "..."` 覆盖为
 //   自定义模块名；真正的只读只由 @readonly 装饰器显式声明产生。
@@ -1548,7 +1548,7 @@ std::string FormatLanguageBindError(const std::string& name, const BindError& er
 Object* BytecodeFunction::invoke(Object* self, FixedList* args, Map* kwargs) {
 	using BC::ParamKindCode;
 
-	// aot-preview 容器形态：跳过本文件的预绑定，由生成的 pycp_fn_N
+	// AOT 容器形态：跳过本文件的预绑定，由生成的 pycp_fn_N
 	// 使用统一 BindParams 内核自行完成。这里只恢复方法调用上下文。
 	if (native_fn_ex_ != nullptr) {
 		Object* receiver = self;

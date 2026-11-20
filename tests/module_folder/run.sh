@@ -139,7 +139,7 @@ if [[ -d "$DIST/include" && -d "$DIST/lib" ]]; then
 
 	echo "== 5) AOT：用途与形态错误 =="
 	check_emit "库角色写 set_executable_name → 转译中止" 1 \
-		"translating as a library package" \
+		"not allowed for a library package" \
 		-- "$PYCP" -m aot aot_badgen_pkg "$WORK/badgen_aot"
 	check_emit "__codegen__ 指定的 static 被 ≥2 链接目标引用 → 转译中止" 1 \
 		"declared static by __codegen__" \
@@ -162,7 +162,7 @@ if [[ -d "$DIST/include" && -d "$DIST/lib" ]]; then
 	fi
 	if cmake -S "$WORK/pkg_aot" -B "$WORK/pkg_aot/build" -DPYCP_DIST="$DIST" >/dev/null 2>&1 &&
 	   cmake --build "$WORK/pkg_aot/build" -j"$(nproc)" >/dev/null 2>&1; then
-		out="$("$WORK/pkg_aot/build/use_lib" x 2>&1)"
+		out="$( cd "$WORK/pkg_aot/build" && ./use_lib x 2>&1 )"
 		rc=$?
 		if [[ $rc -eq 0 && "$out" == *"name=CustomLibName"* &&
 		      "$out" == *"str=LIBPKG<CustomLibName>"* &&

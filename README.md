@@ -153,8 +153,7 @@ from foo import a, b
 | `os` | 文件系统、进程环境与命令执行（`run` 支持 shell 字符串与 argv 列表） |
 | `ast` | 源码字符串编译（AST 级） |
 | `bytecode` | 源码字符串编译（字节码级） |
-| `aot` | AOT 编译器（字节码栈机翻译，纯 Pycp 包，经 `pycp -m aot` 使用） |
-| `aot-preview` | AOT 编译器（AST 结构化直译，纯 Pycp 包，经 `pycp -m aot-preview` 使用） |
+| `aot` | AOT 编译器（AST 结构化直译，纯 Pycp 包，经 `pycp -m aot` 使用） |
 
 ## AOT 编译
 
@@ -174,10 +173,9 @@ cd hello && cmake -S . -B build && cmake --build build
 - 全静态自包含：`--compile-runtime=static --compile-modules=static`。
 - 被 ≥2 个链接目标引用的 `static` 模块会自动提升为 `shared`（`--compile-runtime=static` 与任何动态模块组合直接报错）。
 
-两种生成器：
+生成器：
 
-- `pycp -m aot`：把字节码逐指令翻译为 C++（栈机形态，兼容基线）。
-- `pycp -m aot-preview`：从 AST 直接发射结构化 C++，产物贴近源码结构。函数按声明/调用点生成两态签名：无关键字 `(self, argv)`、有关键字 `(self, argv, kw)`，并用 `Pycp::FnFlags` 显式登记 `HasSelf` / `HasKeywords`；参数统一由 `Extension::CompileArgs` 声明。模块/类/闭包内的 `self` 是 `Pycp::Scope` 代理，外部变量读写写成 `self["x"]`；局部变量保持 `Pycp::Object*`，由 `Pycp::OwnedScope` 注册并统一释放，返回值用 `scope.result(...)` 移交。模块方法调用统一为 `Pycp::Call(ns, "name", args...)` / `CallKw`；默认参数进模块常量池并在初始化时 `GC::AddRoot`；AOT 作为 release 只保留错误类型与简述，不生成 `file/line`，函数体内不再重复 `ImportModule` 判空，终止语句后不追加不可达 `return`。闭包拆成外层装配与内层业务函数并经 `FrameContext` 传捕获，类复用运行时 `Class`/`Instance`/`BoundMethod`。CLI 形态选项与 `-m aot` 一致；`--preview-structured` / `--show-structured` 仅作兼容开关保留。
+- `pycp -m aot`：从 AST 直接发射结构化 C++，产物贴近源码结构。函数按声明/调用点生成两态签名：无关键字 `(self, argv)`、有关键字 `(self, argv, kw)`，并用 `Pycp::FnFlags` 显式登记 `HasSelf` / `HasKeywords`；参数统一由 `Extension::CompileArgs` 声明。模块/类/闭包内的 `self` 是 `Pycp::Scope` 代理，外部变量读写写成 `self["x"]`；局部变量保持 `Pycp::Object*`，由 `Pycp::OwnedScope` 注册并统一释放，返回值用 `scope.result(...)` 移交。模块方法调用统一为 `Pycp::Call(ns, "name", args...)` / `CallKw`；默认参数进模块常量池并在初始化时 `GC::AddRoot`；AOT 作为 release 只保留错误类型与简述，不生成 `file/line`，函数体内不再重复 `ImportModule` 判空，终止语句后不追加不可达 `return`。闭包拆成外层装配与内层业务函数并经 `FrameContext` 传捕获，类复用运行时 `Class`/`Instance`/`BoundMethod`。
 
 ### C++ 与脚本对象互操作
 

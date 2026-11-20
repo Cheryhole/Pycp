@@ -48,7 +48,7 @@ Interpretation:
   future work but is deliberately unused in `Decref`.
 
 No order-of-magnitude improvement is claimed. The CAPI layer adds one
-`extern "C"` hop for `aot-preview` fast paths; across a shared library the
+`extern "C"` hop for AOT-generated code; across a shared library the
 compiler generally cannot inline it, which offsets part of the object-model
 gain. This is intentional — the CAPI buys a stable ABI and exception safety,
 not raw speed.

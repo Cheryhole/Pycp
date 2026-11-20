@@ -1,25 +1,6 @@
-// plan.pycp —— 模块形态决策（对应前端的 PycpModulePlan）。
-//
-// 决定每个模块以「静态」（编进某个链接目标：主程序或某个动态库镜像）还是
-// 「动态」（独立共享模块、运行期加载）形态参与链接。规则（README「AOT 形态与链接」）：
-//   - 入口模块恒静态（其符号恒在主程序 exe 内）；
-//   - __codegen__ / CLI --compile-module 显式声明的形态优先（overrides）；
-//   - 其余取默认形态（default_kind，由 CLI --compile-modules 控制，默认 shared）；
-//   - **冲突自动裁决**：被 >=2 个链接目标（主程序 / 多个动态库）引用的「静态」
-//     模块强制改为 shared —— 否则同一模块会被复制进多个目标，产生两份模块对象
-//     与注册表覆盖。若该静态来自 __codegen__，则不静默改写脚本意图：记入
-//     conflicts，由调用方报错中止；若来自 CLI --compile-module:<name>=static，
-//     则保留裁决并在原因里附 [overrides ...] 标记。
-//
-// 输入：
-//   modules_list     : List[模块名]
-//   deps_map         : Map[模块名 -> List[依赖模块名]]（仅模块集内部依赖）
-//   entry            : 入口模块名
-//   default_kind     : "shared" | "static"
-//   overrides        : Map[模块名 -> "static"|"shared"]（__codegen__ 与 CLI 合并，CLI 优先）
-//   strict_names     : List[模块名]（由 __codegen__ 声明为 static；发生裁决即报错）
-//   cli_static_names : List[模块名]（由 CLI --compile-module:<name>=static 声明）
-// 输出：Map { kinds: Map[名->kind], reasons: Map[名->原因串], conflicts: List[串] }
+// aot/plan —— 模块形态静态/动态决策（结构性重写版）。
+// 输入：modules_list, deps_map, entry, default_kind, overrides, strict_names,
+//       cli_static_names。输出：{ kinds, reasons, conflicts }。
 
 from pycp import List, Map, range
 from util import map_has, list_has, join_sep, S
@@ -29,9 +10,6 @@ func build_plan(modules_list, deps_map, entry, default_kind, overrides, strict_n
 	out_reasons = Map()
 	conflicts = List()
 
-	// 1) 初值：默认 / 覆盖（__codegen__ 与 CLI 合并，CLI 优先）/ 入口。
-	//    reason 记录「导致该形态的开关」，与旧 C++ AOT 的注释格式一致
-	//    （--compile-modules=<kind> / --compile-module:<name>=<kind>）。
 	for m in modules_list {
 		kind = default_kind
 		reason = "--compile-modules=" + default_kind
@@ -49,36 +27,29 @@ func build_plan(modules_list, deps_map, entry, default_kind, overrides, strict_n
 		out_reasons[m] = reason
 	}
 
-	// 2) 冲突自动裁决：静态模块被 >=2 个链接目标引用 -> 强制 shared。
-	//    链接目标 = 主程序（入口）+ 每个「动态」宿主模块；静态宿主与主程序同属
-	//    一个目标，故不计入。裁决会改变宿主形态，可能引发下一轮，故取固定点。
-	iter_max = modules_list.length() + 2
-	for iter in range(iter_max) {
+	// 静态模块被 >=2 个链接目标引用 -> 提升 shared（固定点迭代）。
+	for iter in range(modules_list.length() + 2) {
 		changed = False
 		for m in modules_list {
 			if (m == entry) {
-				// 入口即主程序自身，恒静态
+				// 入口恒静态
 			} elif (out_kinds[m] == "static") {
 				targets = List()
 				if (map_has(deps_map, entry)) {
 					for ed in deps_map[entry] {
-						if (ed == m) {
-							targets.append("the program")
-						}
+						if (ed == m) { targets.append("the program") }
 					}
 				}
 				for a in modules_list {
 					if (a == m) {
-						// 自身不算宿主
+						// 自身不计
 					} elif (a == entry) {
 						// 主程序已单独计
 					} elif (out_kinds[a] == "shared") {
 						host_deps = deps_map[a]
 						if (host_deps != None) {
 							for hd in host_deps {
-								if (hd == m) {
-									targets.append(a)
-								}
+								if (hd == m) { targets.append(a) }
 							}
 						}
 					}
@@ -93,16 +64,13 @@ func build_plan(modules_list, deps_map, entry, default_kind, overrides, strict_n
 					}
 					out_reasons[m] = "referenced by " + S(targets.length()) + " link targets; forced to shared" + mark
 					if (list_has(strict_names, m)) {
-						detail = m + ": declared static by __codegen__ but referenced by " + S(targets.length()) + " link targets (" + join_sep(targets, ", ") + ")"
-						conflicts.append(detail)
+						conflicts.append(m + ": declared static by __codegen__ but referenced by " + S(targets.length()) + " link targets (" + join_sep(targets, ", ") + ")")
 					}
 					changed = True
 				}
 			}
 		}
-		if (changed == False) {
-			break
-		}
+		if (changed == False) { break }
 	}
 
 	result = Map()

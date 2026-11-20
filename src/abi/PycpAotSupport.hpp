@@ -2,7 +2,7 @@
 #define PYCP_AOT_SUPPORT_HPP
 
 // =====================================================================
-// PycpAotSupport —— aot-preview 生成代码公共支撑头（header-only）
+// PycpAotSupport —— AOT 生成代码公共支撑头（header-only）
 // ---------------------------------------------------------------------
 // 生成文件 #include "abi/PycpAotSupport.hpp" 后即可获得：
 //   * PycpOwned / PycpFastStack / pycp_push / pycp_pop
@@ -281,7 +281,7 @@ inline void release_frame(std::shared_ptr<::Pycp::BC::Environment>& env) {
 } // namespace AotSupport
 } // namespace Pycp
 
-// 兼容 aot-preview 既有生成片段的短名；这些名称仅供生成代码使用。
+// 兼容 AOT 既有生成片段的短名；这些名称仅供生成代码使用。
 using PycpOwned = Pycp::AotSupport::Owned;
 
 template <std::size_t N>
@@ -353,7 +353,7 @@ inline void pycp_release_frame(std::shared_ptr<::Pycp::BC::Environment>& env) {
 }
 
 // =====================================================================
-// 新 aot-preview 生成代码公共 helper（全部 header-only，不新增导出符号）
+// 新 AOT 生成代码公共 helper（全部 header-only，不新增导出符号）
 // =====================================================================
 
 // 扩展形态的一行绑定：失败抛语言层文案（与解释器一致），并补上源码位置。

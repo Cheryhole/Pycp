@@ -1,0 +1,45 @@
+// 函数：闭包、关键字参数/默认值、*args/**kwargs、递归。
+import io
+import pycp
+
+func outer(n) {
+	f = func() {
+		return n + 1
+	}
+	return f()
+}
+io.print("closure", outer(5))
+
+func kw(a, b = 2) {
+	return a + b
+}
+io.print("kw", kw(1, b = 5))
+io.print("default", kw(3))
+
+func show(a, b = 2, *rest, kw = 3, **extra) {
+	io.print(a)
+	io.print(b)
+	io.print(rest)
+	io.print(kw)
+	io.print(extra)
+}
+show(1)
+show(1, 5)
+show(1, 5, 7, 8, kw = 9, z = 10)
+
+func fac(n) {
+	if n <= 1 {
+		return 1
+	}
+	return n * fac(n - 1)
+}
+
+func fib(n) {
+	if n < 2 {
+		return n
+	}
+	return fib(n - 1) + fib(n - 2)
+}
+io.print("fac", fac(10))
+io.print("fib", fib(12))
+io.print("FUNCTION PASS")

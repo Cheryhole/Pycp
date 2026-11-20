@@ -200,22 +200,9 @@ match cmd {
 
 ### In practice: the AOT compiler
 
-The AOT compiler itself (`src/stdlib/aot/emit.pycp`) uses `match` for its opcode
-dispatch, with the alternatives lists grouping opcodes that share a body:
-
-```pycp
-match op {
-    "LOAD_CONST" or "LOAD_VAR" or "LOAD_NONE" or "LOAD_TRUE" or "LOAD_FALSE" or "MAKE_FUNCTION" or "LOAD_MODULE" or "DUP_TOP" or "MAKE_CLASS" => {
-        depth = depth + 1
-    }
-    "BINARY_ADD" or "BINARY_SUB" or "BINARY_MUL" or "BINARY_DIV" or "BINARY_POW" or "COMPARE_OP" or "CONTAINS_OP" or "UNARY_NEG" or "UNARY_NOT" or "POP_TOP" or "RETURN" or "JUMP_IF_FALSE" or "JUMP_IF_TRUE" or "STORE_ATTR" or "GET_ITEM" => {
-        if (depth > 0) { depth = depth - 1 }
-    }
-    // … instructions whose effect depends on depth / operand …
-    // Instructions that do not change the stack depth: no-op (see Limitations).
-    _ => 0
-}
-```
+The AST-structured AOT emitter (`src/stdlib/aot/emit.pycp`) lowers `match`
+expressions into ordered `if` / `else if` chains with explicit `is_true`
+guards, rather than relying on C++ control-flow syntax.
 
 ## break
 

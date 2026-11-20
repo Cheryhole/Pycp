@@ -1,9 +1,0 @@
-// 关键字参数 / 默认值：CALL_KW 与 MAKE_FUNCTION 不在白名单 → 回退保底路径。
-import io
-
-func f(a, b = 2) {
-	return a + b
-}
-
-io.print("kw", f(1, b = 5))
-io.print("default", f(3))
