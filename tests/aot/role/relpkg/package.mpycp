@@ -1,0 +1,4 @@
+import moduletools
+from sub import value
+
+moduletools.as_library()

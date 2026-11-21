@@ -130,6 +130,9 @@ if bash "$SCRIPT_DIR/import/run.sh"; then pass=$((pass+1)); else fail=$((fail+1)
 echo "== 6) 示例项目 =="
 if bash "$SCRIPT_DIR/project/run.sh"; then pass=$((pass+1)); else fail=$((fail+1)); fi
 
+echo "== 7) 包角色与相对导入 =="
+if bash "$SCRIPT_DIR/role/run.sh"; then pass=$((pass+1)); else fail=$((fail+1)); fi
+
 echo ""
 echo "RESULT: pass=$pass fail=$fail xfail=$xfail_count"
 [[ $fail -eq 0 ]]

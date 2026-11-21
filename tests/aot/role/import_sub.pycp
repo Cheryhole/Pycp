@@ -1,0 +1,5 @@
+import io
+import relpkg
+
+io.print("rel", relpkg.value())
+io.print("REL IMPORT PASS")

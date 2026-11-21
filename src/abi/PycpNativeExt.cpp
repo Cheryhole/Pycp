@@ -352,11 +352,30 @@ static void rewrite_package_imports(BC::Module* bc, const std::string& pkg,
 	for (std::string& dep : bc->imports) {
 		const std::string sibling = pkg_dir + "/" + dep + Pycp::EXT_PYCP;
 		const std::string sibling_bc = pkg_dir + "/" + dep + Pycp::EXT_CPYCP;
+		const std::string sibling_pkg =
+			pkg_dir + "/" + dep + "/" + Pycp::MODULE_MANIFEST_FILENAME;
 		if (std::filesystem::is_regular_file(sibling, ec) ||
-		    std::filesystem::is_regular_file(sibling_bc, ec)) {
+		    std::filesystem::is_regular_file(sibling_bc, ec) ||
+		    std::filesystem::is_regular_file(sibling_pkg, ec)) {
 			dep = pkg + Pycp::MODULE_NAME_SEPARATOR + dep;
 		}
 	}
+}
+
+// 子模块（aot.sdk）的父包兄弟导入改写：
+//   name = "aot.sdk"      -> pkg = "aot",      pkg_dir = <dir>/aot
+//   name = "aot.sub.mod"  -> pkg = "aot.sub",  pkg_dir = <dir>/aot/sub
+// 顶层模块（无点号）不处理。仅当父包目录存在同名 .pycp/.cpycp 时才改写，
+// 与包清单的规则一致。
+static void rewrite_submodule_imports(BC::Module* bc, const std::string& name,
+                                      const std::string& dir) {
+	if (bc == nullptr) return;
+	const std::size_t dot = name.find_last_of(Pycp::MODULE_NAME_SEPARATOR);
+	if (dot == std::string::npos) return;
+	const std::string pkg = name.substr(0, dot);
+	const std::string rel = module_rel_path(pkg);
+	const std::string pkg_dir = dir.empty() ? rel : dir + "/" + rel;
+	rewrite_package_imports(bc, pkg, pkg_dir);
 }
 
 // .cpycp -> 堆分配的 BC::Module（所有权交 VM，由 owned_modules_ 管理）。
@@ -418,6 +437,8 @@ Module* LoadNativeModuleFrom(const std::string& dir, const std::string& name,
 			if (compiler != nullptr) {
 				BC::Module* bc = compiler(src_path.c_str());
 				if (bc != nullptr) {
+					// 子模块：把同包兄弟导入改写为 pkg.sub。
+					rewrite_submodule_imports(bc, name, dir);
 					// 已编译为字节码但尚未执行顶层，交由 VM 完成
 					// （与 registry 路径一致）。
 					*out_source = bc;
@@ -431,6 +452,7 @@ Module* LoadNativeModuleFrom(const std::string& dir, const std::string& name,
 		if (std::filesystem::is_regular_file(bc_path, ec)) {
 			BC::Module* bc = load_bytecode_module(bc_path);
 			if (bc != nullptr) {
+				rewrite_submodule_imports(bc, name, dir);
 				*out_source = bc;
 				return nullptr;
 			}

@@ -454,6 +454,15 @@ Pycp::Module* VM::load_from_bc_module(const std::string& name, Module* bc) {
 		const Pycp::PackageRole role = Pycp::GetPackageRole();
 		Pycp::SetPackageRole(saved_role, saved_declared); // 先恢复，再抛错
 		if (declared && role == Pycp::PackageRole::kProgram) {
+			// 失败清理：顶层已执行完，但该模块不允许被 import；
+			// 移除缓存/根/globals 反查并释放，避免后续 import 命中
+			// 半初始化模块，或留下悬空的 globals -> Module 登记。
+			module_cache_.erase(name);
+			bc_owner_.erase(bc);
+			Pycp::BindGlobalsModule(modobj->get_namespace(), nullptr);
+			GC::RemoveRoot(modobj);
+			Decref(modobj); // module_cache_ 持有的引用
+			Decref(modobj); // Module::New 返回的初始引用
 			throw ImportError("module '" + name +
 			                  "' is declared as a program (moduletools.as_program()); "
 			                  "run it with 'pycp -m " + name +

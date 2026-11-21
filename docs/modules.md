@@ -39,10 +39,17 @@ submodule source files (`.pycp`). The manifest is itself a normal Pycp source fi
 - A package's program entry point is a top-level `func main(argv)` in the manifest;
   its return value is converted via `__integer__()` and used as the process exit code
   (`None` → `0`).
+- Imports inside a package resolve **same-directory sibling modules first**: a
+  submodule `pkg/sub.pycp` that writes `from util import x` binds `x` from
+  `pkg/util.pycp`, even if an unrelated `util.pycp` exists in the current directory.
+  Only modules that actually exist next to the importer are rewritten to `pkg.util`;
+  builtin modules such as `io` and `pycp` keep their normal lookup.
 
 ## Role conflicts
 
-- A module declared as a **program** cannot be `import`ed (ImportError).
+- A module declared as a **program** cannot be `import`ed (ImportError). The
+  rejection happens after the package manifest's top level has executed, because
+  `as_program()` is itself a manifest statement.
 - A module declared as a **library** cannot be executed with `-m` (RuntimeError).
 - An AOT library that sets an executable name is an error.
 
