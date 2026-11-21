@@ -1,0 +1,16 @@
+import argparse
+import io
+
+p = argparse.ArgumentParser("errors")
+p.add_argument("name")
+p.add_argument("--count", type = "int", default = 1)
+p.add_argument("--mode", choices = ["fast", "safe"], default = "fast")
+
+a = p.parse_args(["--count", "x", "bob"])
+io.print("bad_int", a == None, p.exit_status)
+
+b = p.parse_args(["--unknown", "bob"])
+io.print("unknown", b == None, p.exit_status)
+
+c = p.parse_args([])
+io.print("missing", c == None, p.exit_status)

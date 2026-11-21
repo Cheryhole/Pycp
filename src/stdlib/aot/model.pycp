@@ -2,8 +2,8 @@
 // 反射节点为 Object 子类，字段经点号访问（见 src/parser/PycpAstReflect.cpp）。
 // 本模块只读取 AST，不生成 C++。
 
-from pycp import List, Map, range
-from util import S, list_has, cpp_string_literal
+import pycp
+from util import list_has, cpp_string_literal
 
 // ---- 基本判定 ----
 
@@ -14,7 +14,7 @@ func is_node(n, t) {
 
 func node_type(n) {
 	if (n == None) { return "" }
-	return S(n.type)
+	return pycp.String(n.type)
 }
 
 func node_line(n) {
@@ -25,16 +25,16 @@ func node_line(n) {
 // ---- 语句列表 ----
 
 func stmts(block) {
-	if (block == None) { return List() }
+	if (block == None) { return [] }
 	if (block.type == "Program") { return block.statements }
-	return List()
+	return []
 }
 
 // ---- 参数形态 -> ArgSpec 种类 ----
 // 返回 "Required" / "Optional" / "Rest" / "KeywordOnly" / "VarKeyword"
 
 func param_kind(p) {
-	k = S(p.kind)
+	k = pycp.String(p.kind)
 	if (k == "VarPositional") { return "Rest" }
 	if (k == "VarKeyword") { return "VarKeyword" }
 	if (k == "KeywordOnly") {
@@ -47,8 +47,8 @@ func param_kind(p) {
 
 // 生成 CompileArgs 用的一行源码（spec 项由 emit 拼接，这里只给种类与默认值节点）。
 func param_spec(p) {
-	res = Map()
-	res["name"] = S(p.name)
+	res = {}
+	res["name"] = pycp.String(p.name)
 	res["kind"] = param_kind(p)
 	res["default"] = p.default
 	res["line"] = node_line(p)
@@ -57,7 +57,7 @@ func param_spec(p) {
 
 // 函数形参列表 -> spec 描述 List。
 func function_specs(fn) {
-	out = List()
+	out = []
 	for p in fn.params {
 		out.append(param_spec(p))
 	}
@@ -65,7 +65,7 @@ func function_specs(fn) {
 }
 
 func function_name(fn) {
-	n = S(fn.name)
+	n = pycp.String(fn.name)
 	if (n == "") { return "@anonymous" }
 	return n
 }
@@ -73,13 +73,13 @@ func function_name(fn) {
 // Param 是否声明为 self（方法首参；AOT 包装函数由 invoke 注入，不进位置实参段）。
 func has_self_param(fn) {
 	if (fn.params.length() == 0) { return False }
-	return S(fn.params[0].name) == "self"
+	return pycp.String(fn.params[0].name) == "self"
 }
 
 // ---- 装饰器 ----
 
 func decorator_names(node) {
-	out = List()
+	out = []
 	ds = node.decorators
 	if (ds == None) { return out }
 	for d in ds {
@@ -92,11 +92,11 @@ func decorator_names(node) {
 func expr_name(e) {
 	if (e == None) { return "" }
 	t = node_type(e)
-	if (t == "IdentifierExpression") { return S(e.name) }
+	if (t == "IdentifierExpression") { return pycp.String(e.name) }
 	if (t == "AttributeExpression") {
 		base = expr_name(e.target)
 		if (base == "") { return "" }
-		return base + "." + S(e.attr)
+		return base + "." + pycp.String(e.attr)
 	}
 	return ""
 }
@@ -112,25 +112,25 @@ func is_literal(e) {
 // 常量折叠用：仅整数 / 字符串 / 布尔 / None 直接进常量池。
 func literal_key(e) {
 	t = node_type(e)
-	if (t == "IntegerLiteral") { return "i:" + S(e.value) }
-	if (t == "StringLiteral") { return "s:" + S(e.value) }
-	if (t == "BooleanLiteral") { return "b:" + S(e.value) }
+	if (t == "IntegerLiteral") { return "i:" + pycp.String(e.value) }
+	if (t == "StringLiteral") { return "s:" + pycp.String(e.value) }
+	if (t == "BooleanLiteral") { return "b:" + pycp.String(e.value) }
 	if (t == "NoneLiteral") { return "n:" }
-	if (t == "FloatLiteral") { return "f:" + S(e.value) }
-	if (t == "DecimalLiteral") { return "d:" + S(e.value) }
+	if (t == "FloatLiteral") { return "f:" + pycp.String(e.value) }
+	if (t == "DecimalLiteral") { return "d:" + pycp.String(e.value) }
 	return ""
 }
 
 func literal_cpp(e) {
 	t = node_type(e)
-	if (t == "IntegerLiteral") { return "Integer::FromLong(" + S(e.value) + "LL)" }
-	if (t == "StringLiteral") { return "String::FromCString(" + cpp_string_literal(S(e.value)) + ")" }
+	if (t == "IntegerLiteral") { return "Integer::FromLong(" + pycp.String(e.value) + "LL)" }
+	if (t == "StringLiteral") { return "String::FromCString(" + cpp_string_literal(pycp.String(e.value)) + ")" }
 	if (t == "BooleanLiteral") {
 		if (e.value == True) { return "Boolean::True()" }
 		return "Boolean::False()"
 	}
 	if (t == "NoneLiteral") { return "None::instance" }
-	if (t == "FloatLiteral") { return "Float::FromDouble(" + S(e.value) + ")" }
-	if (t == "DecimalLiteral") { return "Decimal::FromString(" + cpp_string_literal(S(e.value)) + ")" }
+	if (t == "FloatLiteral") { return "Float::FromDouble(" + pycp.String(e.value) + ")" }
+	if (t == "DecimalLiteral") { return "Decimal::FromString(" + cpp_string_literal(pycp.String(e.value)) + ")" }
 	return "None::instance"
 }

@@ -1,0 +1,6 @@
+// argparse/package.mpycp —— 纯 Pycp 命令行参数解析库（核心子集）。
+// 用法：import argparse
+import moduletools
+from parser import ArgumentParser
+
+moduletools.as_library()

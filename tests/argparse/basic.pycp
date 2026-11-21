@@ -1,0 +1,19 @@
+import argparse
+import io
+
+p = argparse.ArgumentParser("basic", "basic argparse test")
+p.add_argument("name")
+p.add_argument("out_dir", nargs = "?", default = "out")
+p.add_argument("--count", type = "int", default = 1)
+p.add_argument("--verbose", action = "store_true")
+p.add_argument("--tag", action = "append")
+p.add_argument("--mode", choices = ["fast", "safe"], default = "fast")
+
+args = p.parse_args(["alice", "--count", "3", "--verbose", "--tag", "a", "--tag", "b", "--mode", "safe"])
+io.print("name", args["name"])
+io.print("out", args["out_dir"])
+io.print("count", args["count"])
+io.print("verbose", args["verbose"])
+io.print("tag", args["tag"])
+io.print("mode", args["mode"])
+io.print("BASIC PASS")

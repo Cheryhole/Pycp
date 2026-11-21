@@ -3,10 +3,10 @@
 //   modules / entry_deps / aux_sources / builtin_static_lib_paths /
 //   builtin_static / builtin_shared。输出 CMakeLists.txt 文本。
 
-from pycp import List, Map, range
-import os
+from pycp import range
+import pycp
 import sstream
-from util import S, sanitize_module_name, map_has, str_len
+from util import sanitize_module_name, map_has, str_len
 
 func cmake_escape(s) {
 	out = sstream.StringStream()
@@ -37,13 +37,13 @@ func module_target(name) {
 }
 
 func static_closure(start, modules, deps) {
-	kinds = Map()
+	kinds = {}
 	for mt in modules {
 		kinds[mt["name"]] = mt["kind"]
 	}
-	out = List()
-	visited = Map()
-	stack = List()
+	out = []
+	visited = {}
+	stack = []
 	d = deps[start]
 	if (d != None) {
 		for x in d { stack.append(x) }
@@ -80,8 +80,8 @@ func emit_cmake(spec) {
 	aux = spec["aux_sources"]
 	bsl = spec["builtin_static_lib_paths"]
 
-	mod_static = List()
-	mod_shared = List()
+	mod_static = []
+	mod_shared = []
 	for mt in modules {
 		if (mt["kind"] == "shared") {
 			mod_shared.append(mt)
@@ -90,16 +90,16 @@ func emit_cmake(spec) {
 		}
 	}
 
-	deps = Map()
+	deps = {}
 	for mt in modules {
 		deps[mt["name"]] = mt["deps"]
 	}
 	deps[exe] = entry_deps
 
-	closure = Map()
+	closure = {}
 	closure[exe] = static_closure(exe, modules, deps)
 	for mt in modules {
-		closure[mt["name"]] = static_closure(S(mt["name"]), modules, deps)
+		closure[mt["name"]] = static_closure(pycp.String(mt["name"]), modules, deps)
 	}
 
 	txt = sstream.StringStream()
@@ -140,7 +140,7 @@ func emit_cmake(spec) {
 
 	if (modules.length() > 0) {
 		for mt in modules {
-			t = module_target(S(mt["name"]))
+			t = module_target(pycp.String(mt["name"]))
 			if (mt["kind"] == "shared") {
 				txt << "add_library(" << t << " SHARED \"" << mt["source_file"] << "\")\n"
 				txt << "set_target_properties(" << t << " PROPERTIES OUTPUT_NAME \"" << mt["name"] << "\" PREFIX \"\")\n"
@@ -161,40 +161,40 @@ func emit_cmake(spec) {
 	if (rt_shared == False) {
 		txt << "target_compile_definitions(" << exe << " PRIVATE PYCP_STATIC)\n"
 		for mt in mod_static {
-			txt << "target_compile_definitions(" << module_target(S(mt["name"])) << " PRIVATE PYCP_STATIC)\n"
+			txt << "target_compile_definitions(" << module_target(pycp.String(mt["name"])) << " PRIVATE PYCP_STATIC)\n"
 		}
 		txt << "\n"
 	}
 
 	txt << "target_link_libraries(" << exe << " PRIVATE\n"
 	for n in closure[exe] {
-		txt << "    " << module_target(S(n)) << "\n"
+		txt << "    " << module_target(pycp.String(n)) << "\n"
 	}
 	for lib in bsl {
-		txt << "    \"" << cmake_path(S(lib)) << "\"\n"
+		txt << "    \"" << cmake_path(pycp.String(lib)) << "\"\n"
 	}
 	if (rt_shared) {
 		txt << "    PycpRuntime\n"
 	} else {
-		txt << "    \"" << cmake_path(S(sdk["static_runtime"])) << "\"\n"
-		if (str_len(S(sdk["static_mpdec"])) > 0) {
-			txt << "    \"" << cmake_path(S(sdk["static_mpdec"])) << "\"\n"
+		txt << "    \"" << cmake_path(pycp.String(sdk["static_runtime"])) << "\"\n"
+		if (str_len(pycp.String(sdk["static_mpdec"])) > 0) {
+			txt << "    \"" << cmake_path(pycp.String(sdk["static_mpdec"])) << "\"\n"
 		}
 	}
 	txt << ")\n\n"
 
 	for mt in mod_static {
-		cl = closure[S(mt["name"])]
+		cl = closure[pycp.String(mt["name"])]
 		if (cl.length() > 0) {
-			txt << "target_link_libraries(" << module_target(S(mt["name"])) << " PUBLIC\n"
-			for n in cl { txt << "    " << module_target(S(n)) << "\n" }
+			txt << "target_link_libraries(" << module_target(pycp.String(mt["name"])) << " PUBLIC\n"
+			for n in cl { txt << "    " << module_target(pycp.String(n)) << "\n" }
 			txt << ")\n"
 		}
 	}
 	for mt in mod_shared {
-		t = module_target(S(mt["name"]))
+		t = module_target(pycp.String(mt["name"]))
 		txt << "target_link_libraries(" << t << " PRIVATE\n"
-		for n in closure[S(mt["name"])] { txt << "    " << module_target(S(n)) << "\n" }
+		for n in closure[pycp.String(mt["name"])] { txt << "    " << module_target(pycp.String(n)) << "\n" }
 		txt << "    PycpRuntime\n"
 		txt << ")\n"
 		txt << "set_target_properties(" << t << " PROPERTIES\n"

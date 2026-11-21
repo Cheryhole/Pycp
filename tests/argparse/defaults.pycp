@@ -1,0 +1,19 @@
+import argparse
+import io
+
+p = argparse.ArgumentParser("defaults")
+p.add_argument("path", nargs = "?", default = ".")
+p.add_argument("--quiet", action = "store_false")
+p.add_argument("-v", action = "count")
+p.add_argument("--keep", action = "store_true", default = True)
+
+a = p.parse_args([])
+io.print("path", a["path"])
+io.print("quiet", a["quiet"])
+io.print("v", a["v"])
+io.print("keep", a["keep"])
+
+b = p.parse_args(["-v", "-v", "--", "file"])
+io.print("ddash", b["path"])
+io.print("v2", b["v"])
+io.print("DEFAULTS PASS")

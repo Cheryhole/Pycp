@@ -4,12 +4,12 @@
 // 供 emit 决定：局部 -> C++ Owned 变量；自由变量 -> FrameContext 捕获；
 // 其余 -> 模块命名空间 g_mod_ns 查询。
 
-from pycp import List, Map, range
+import pycp
 import sstream
-from util import list_has, map_has, S
+from util import map_has
 from model import node_type, stmts, expr_name
 
-func _name_set() { return Map() }
+func _name_set() { return {} }
 
 func _add(set, name) {
 	if (name == "") { return None }
@@ -21,7 +21,7 @@ func _add(set, name) {
 func collect_target(target, out) {
 	t = node_type(target)
 	if (t == "IdentifierExpression") {
-		_out_add(out, S(target.name))
+		_out_add(out, pycp.String(target.name))
 	} elif (t == "AttributeExpression") {
 		collect_expr_uses(target.target, out)
 	} elif (t == "IndexExpression") {
@@ -40,7 +40,7 @@ func collect_expr_match_binds(e, out) {
 	t = node_type(e)
 	if (t == "MatchExpression") {
 		for br in e.branches {
-			bn = S(br.bind_name)
+			bn = pycp.String(br.bind_name)
 			if (bn == "None") {
 				// 无绑定名
 			} else {
@@ -74,7 +74,7 @@ func collect_stmt_targets(st, out) {
 		for b in st.elif_branches { collect_block_targets(b.body, out) }
 		collect_block_targets(st.else_body, out)
 	} elif (t == "ForeachStatement") {
-		_add(out, S(st.var_name))
+		_add(out, pycp.String(st.var_name))
 		collect_block_targets(st.body, out)
 	} elif (t == "LoopStatement") {
 		collect_block_targets(st.body, out)
@@ -82,7 +82,7 @@ func collect_stmt_targets(st, out) {
 		collect_block_targets(st.body, out)
 	} elif (t == "MatchExpression") {
 		for br in st.branches {
-			bn = S(br.bind_name)
+			bn = pycp.String(br.bind_name)
 			if (bn == "None") {
 				// 无绑定名
 			} else {
@@ -105,7 +105,7 @@ func collect_expr_uses(e, out) {
 	if (e == None) { return None }
 	t = node_type(e)
 	if (t == "IdentifierExpression") {
-		_add(out, S(e.name))
+		_add(out, pycp.String(e.name))
 	} elif (t == "BinaryExpression") {
 		collect_expr_uses(e.left, out)
 		collect_expr_uses(e.right, out)
@@ -190,27 +190,27 @@ func analyze_function(fn, globals, parent_locals) {
 	uses = _name_set()
 
 	for p in fn.params {
-		_add(locals_, S(p.name))
+		_add(locals_, pycp.String(p.name))
 	}
 	collect_block_targets(fn.body, locals_)
 	// 兜底：递归扫描所有语句中的 match 绑定名（含嵌套在 return 中的 match）。
 	_walk_stmt_binds(fn.body, locals_)
 	collect_block_uses(fn.body, uses)
 
-	free = List()
+	free = []
 	for name in uses.keys() {
 		if (map_has(locals_, name) == False) {
 			if (map_has(globals, name) == False) {
 				if (parent_locals == None) {
-					free.append(S(name))
+					free.append(pycp.String(name))
 				} elif (map_has(parent_locals, name)) {
-					free.append(S(name))
+					free.append(pycp.String(name))
 				}
 			}
 		}
 	}
 
-	res = Map()
+	res = {}
 	res["locals"] = locals_
 	res["uses"] = uses
 	res["free"] = free
@@ -239,7 +239,7 @@ func _walk_expr_binds(e, out) {
 	t = node_type(e)
 	if (t == "MatchExpression") {
 		for br in e.branches {
-			bn = S(br.bind_name)
+			bn = pycp.String(br.bind_name)
 			if (bn == "None") {
 				// 无绑定名
 			} else {
@@ -275,21 +275,21 @@ func collect_globals(program) {
 	for st in stmts(program) {
 		t = node_type(st)
 		if (t == "ImportStatement") {
-			alias = S(st.alias)
+			alias = pycp.String(st.alias)
 			if (st.alias == None) {
-				alias = _import_bind_name(S(st.module_name))
+				alias = _import_bind_name(pycp.String(st.module_name))
 			}
 			_add(g, alias)
 		} elif (t == "FromImportStatement") {
 			for n in st.names {
-				_add(g, S(n))
+				_add(g, pycp.String(n))
 			}
 		} elif (t == "AssignmentStatement") {
 			if (node_type(st.target) == "IdentifierExpression") {
-				_add(g, S(st.target.name))
+				_add(g, pycp.String(st.target.name))
 			}
 		} elif (t == "ClassDefinition") {
-			_add(g, S(st.name))
+			_add(g, pycp.String(st.name))
 		}
 	}
 	return g

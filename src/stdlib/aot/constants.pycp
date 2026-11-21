@@ -1,15 +1,16 @@
 // aot/constants —— 常量池：按 (kind, value) 去重，生成 g_c 初始化与释放。
 // 默认值（Arg::Optional）也通过本池分配，保证所有调用共享同一对象。
 
-from pycp import List, Map, range
+from pycp import range
+import pycp
 import sstream
-from util import S, map_has
+from util import map_has
 from model import literal_key, literal_cpp
 
 func new_pool() {
-	p = Map()
-	p["index"] = Map()      // key -> 下标
-	p["exprs"] = List()     // 每个键对应的 C++ 构造表达式
+	p = {}
+	p["index"] = {}      // key -> 下标
+	p["exprs"] = []     // 每个键对应的 C++ 构造表达式
 	return p
 }
 
@@ -36,17 +37,17 @@ func pool_emit(pool) {
 	n = pool["exprs"].length()
 	out = sstream.StringStream()
 	out << "// module constant pool: deduplicated literals and default values\n"
-	out << "static Pycp::Object* g_c[" << S(n) << "];\n\n"
+	out << "static Pycp::Object* g_c[" << pycp.String(n) << "];\n\n"
 	out << "static void pycp_init_consts() {\n"
 	for i in range(n) {
-		out << "    g_c[" << S(i) << "] = " << pool["exprs"][i] << ";\n"
-		out << "    Pycp::GC::AddRoot(g_c[" << S(i) << "]);\n"
+		out << "    g_c[" << pycp.String(i) << "] = " << pool["exprs"][i] << ";\n"
+		out << "    Pycp::GC::AddRoot(g_c[" << pycp.String(i) << "]);\n"
 	}
 	out << "}\n\n"
 	out << "static void pycp_fini_consts() {\n"
 	for i in range(n) {
-		out << "    Pycp::GC::RemoveRoot(g_c[" << S(i) << "]);\n"
-		out << "    Pycp::Decref(g_c[" << S(i) << "]);\n"
+		out << "    Pycp::GC::RemoveRoot(g_c[" << pycp.String(i) << "]);\n"
+		out << "    Pycp::Decref(g_c[" << pycp.String(i) << "]);\n"
 	}
 	out << "}\n\n"
 	return out.str()
@@ -55,5 +56,5 @@ func pool_emit(pool) {
 // 常量池引用表达式。
 func c_ref(idx) {
 	if (idx < 0) { return "Pycp::None::instance" }
-	return "g_c[" + S(idx) + "]"
+	return "g_c[" + pycp.String(idx) + "]"
 }

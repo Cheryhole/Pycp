@@ -1,0 +1,516 @@
+// argparse/parser —— Python argparse 的核心子集（纯 Pycp）。
+//
+// 支持：位置参数、可选位置参数（nargs="?"）、长短选项、--opt=value、
+//       --opt value、-- 终止符；store/store_true/store_false/count/append；
+//       default/required/choices/type(str|int|float)/help/dest/metavar。
+// 不支持：subparsers、互斥组、参数缩写、复杂 nargs、formatter/action 类。
+//
+// parse_args / parse_known_args 接收「不含程序名」的参数列表。
+// 帮助返回 None + exit_status=0；解析错误返回 None + exit_status=2。
+
+import io
+import pycp
+
+class ArgumentParser {
+	func _str_len(self, s) {
+		n = 0
+		for ch in s {
+			n = n + 1
+		}
+		return n
+	}
+
+	func _substr(self, s, start, stop) {
+		out = ""
+		i = 0
+		for ch in s {
+			if i >= start {
+				if i < stop {
+					out = out + ch
+				}
+			}
+			i = i + 1
+		}
+		return out
+	}
+
+	func _starts_with(self, s, pre) {
+		n = self._str_len(pre)
+		if self._str_len(s) < n {
+			return False
+		}
+		return self._substr(s, 0, n) == pre
+	}
+
+	func _is_digit(self, ch) {
+		return "0123456789".find(ch) >= 0
+	}
+
+	func _is_int(self, s) {
+		n = self._str_len(s)
+		if n == 0 {
+			return False
+		}
+		i = 0
+		if s[0] == "+" or s[0] == "-" {
+			i = 1
+		}
+		if i >= n {
+			return False
+		}
+		loop if i < n {
+			if self._is_digit(s[i]) == False {
+				return False
+			}
+			i = i + 1
+		}
+		return True
+	}
+
+	func _is_float(self, s) {
+		n = self._str_len(s)
+		if n == 0 {
+			return False
+		}
+		i = 0
+		if s[0] == "+" or s[0] == "-" {
+			i = 1
+		}
+		if i >= n {
+			return False
+		}
+		dots = 0
+		digits = 0
+		loop if i < n {
+			if s[i] == "." {
+				dots = dots + 1
+				if dots > 1 {
+					return False
+				}
+			} elif self._is_digit(s[i]) {
+				digits = digits + 1
+			} else {
+				return False
+			}
+			i = i + 1
+		}
+		return dots <= 1 and digits > 0
+	}
+
+	func _dash_to_underscore(self, s) {
+		out = ""
+		for ch in s {
+			if ch == "-" {
+				out = out + "_"
+			} else {
+				out = out + ch
+			}
+		}
+		return out
+	}
+
+	func _join_names(self, names) {
+		out = ""
+		first = True
+		for n in names {
+			if first == True {
+				first = False
+			} else {
+				out = out + ", "
+			}
+			out = out + n
+		}
+		return out
+	}
+
+	func _list_has(self, lst, v) {
+		if lst == None {
+			return False
+		}
+		for x in lst {
+			if x == v {
+				return True
+			}
+		}
+		return False
+	}
+
+	func _copy_list(self, lst) {
+		out = []
+		if lst == None {
+			return out
+		}
+		for x in lst {
+			out.append(x)
+		}
+		return out
+	}
+
+	func _map_has(self, m, key) {
+		for k in m.keys() {
+			if k == key {
+				return True
+			}
+		}
+		return False
+	}
+
+
+	prog = ""
+	description = ""
+	options = []
+	positionals = []
+	by_name = None
+	exit_status = 0
+	add_help = True
+
+	func __initialize__(self, prog = "prog", description = "", add_help = True) {
+		self.prog = pycp.String(prog)
+		self.description = pycp.String(description)
+		self.options = []
+		self.positionals = []
+		self.by_name = pycp.Map()
+		self.exit_status = 0
+		self.add_help = add_help
+		if add_help == True {
+			self.add_argument("-h", "--help", action = "help", help = "show this help message and exit")
+		}
+	}
+
+	func _derive_dest(self, name) {
+		if self._starts_with(name, "--") {
+			return self._dash_to_underscore(self._substr(name, 2, self._str_len(name)))
+		}
+		if self._starts_with(name, "-") {
+			return self._dash_to_underscore(self._substr(name, 1, self._str_len(name)))
+		}
+		return self._dash_to_underscore(name)
+	}
+
+	func add_argument(self, *names, **kwargs) {
+		name_list = []
+		first = ""
+		for n in names {
+			name_list.append(pycp.String(n))
+			if first == "" {
+				first = pycp.String(n)
+			}
+		}
+		kind = "positional"
+		if self._starts_with(first, "-") {
+			kind = "optional"
+		}
+		dest = self._derive_dest(first)
+		if self._map_has(kwargs, "dest") {
+			dest = pycp.String(kwargs["dest"])
+		}
+		action = "store"
+		if self._map_has(kwargs, "action") {
+			action = pycp.String(kwargs["action"])
+		}
+		nargs = None
+		if self._map_has(kwargs, "nargs") {
+			nargs = kwargs["nargs"]
+		}
+		arg_spec = pycp.Map()
+		arg_spec["names"] = name_list
+		arg_spec["dest"] = dest
+		arg_spec["kind"] = kind
+		arg_spec["action"] = action
+		arg_spec["nargs"] = nargs
+		arg_spec["type"] = "str"
+		if self._map_has(kwargs, "type") {
+			arg_spec["type"] = pycp.String(kwargs["type"])
+		}
+		arg_spec["choices"] = None
+		if self._map_has(kwargs, "choices") {
+			arg_spec["choices"] = kwargs["choices"]
+		}
+		arg_spec["help"] = ""
+		if self._map_has(kwargs, "help") {
+			arg_spec["help"] = pycp.String(kwargs["help"])
+		}
+		arg_spec["metavar"] = dest
+		if self._map_has(kwargs, "metavar") {
+			arg_spec["metavar"] = pycp.String(kwargs["metavar"])
+		}
+		arg_spec["required"] = False
+		if kind == "positional" {
+			if nargs != "?" {
+				arg_spec["required"] = True
+			}
+		}
+		if self._map_has(kwargs, "required") {
+			arg_spec["required"] = kwargs["required"]
+		}
+		arg_spec["default"] = None
+		if self._map_has(kwargs, "default") {
+			arg_spec["default"] = kwargs["default"]
+		}
+		if action == "store_true" and self._map_has(kwargs, "default") == False {
+			arg_spec["default"] = False
+		} elif action == "store_false" and self._map_has(kwargs, "default") == False {
+			arg_spec["default"] = True
+		} elif action == "count" and self._map_has(kwargs, "default") == False {
+			arg_spec["default"] = 0
+		} elif action == "append" and self._map_has(kwargs, "default") == False {
+			arg_spec["default"] = []
+		}
+		if kind == "positional" {
+			self.positionals.append(arg_spec)
+		} else {
+			self.options.append(arg_spec)
+			for n in name_list {
+				self.by_name[n] = arg_spec
+			}
+		}
+		return arg_spec
+	}
+
+	func _usage(self) {
+		out = self.prog
+		for arg_spec in self.positionals {
+			if arg_spec["nargs"] == "?" {
+				out = out + " [" + arg_spec["metavar"] + "]"
+			} else {
+				out = out + " " + arg_spec["metavar"]
+			}
+		}
+		if self.options.length() > 0 {
+			out = out + " [options]"
+		}
+		return out
+	}
+
+	func print_help(self) {
+		io.print("usage: " + self._usage())
+		if self.description != "" {
+			io.print("")
+			io.print(self.description)
+		}
+		if self.positionals.length() > 0 {
+			io.print("")
+			io.print("positional arguments:")
+			for arg_spec in self.positionals {
+				io.print("  " + arg_spec["metavar"] + "  " + arg_spec["help"])
+			}
+		}
+		if self.options.length() > 0 {
+			io.print("")
+			io.print("options:")
+			for arg_spec in self.options {
+				io.print("  " + self._join_names(arg_spec["names"]) + "  " + arg_spec["help"])
+			}
+		}
+	}
+
+	func _error(self, msg) {
+		self.exit_status = 2
+		io.stderr.write("usage: " + self._usage() + "\n")
+		io.stderr.write(self.prog + ": error: " + msg + "\n")
+	}
+
+	func _init_result(self, result, arg_spec) {
+		d = arg_spec["dest"]
+		a = arg_spec["action"]
+		if arg_spec["default"] != None {
+			if a == "append" {
+				result[d] = self._copy_list(arg_spec["default"])
+			} else {
+				result[d] = arg_spec["default"]
+			}
+		} elif a == "store_true" {
+			result[d] = False
+		} elif a == "store_false" {
+			result[d] = True
+		} elif a == "count" {
+			result[d] = 0
+		} elif a == "append" {
+			result[d] = []
+		} else {
+			result[d] = None
+		}
+	}
+
+	func _display(self, arg_spec) {
+		return self._join_names(arg_spec["names"])
+	}
+
+	func _coerce(self, arg_spec, raw) {
+		out = pycp.Map()
+		out["ok"] = True
+		out["value"] = raw
+		choices = arg_spec["choices"]
+		if choices != None {
+			if self._list_has(choices, raw) == False {
+				out["ok"] = False
+				out["error"] = "argument " + self._display(arg_spec) + ": invalid choice: '" + raw + "'"
+				return out
+			}
+		}
+		t = arg_spec["type"]
+		if t == "int" {
+			if self._is_int(raw) == False {
+				out["ok"] = False
+				out["error"] = "argument " + self._display(arg_spec) + ": invalid int value: '" + raw + "'"
+				return out
+			}
+			out["value"] = pycp.Integer(raw)
+		} elif t == "float" {
+			if self._is_float(raw) == False {
+				out["ok"] = False
+				out["error"] = "argument " + self._display(arg_spec) + ": invalid float value: '" + raw + "'"
+				return out
+			}
+			out["value"] = pycp.Float(raw)
+		}
+		return out
+	}
+
+	func parse_known_args(self, argv) {
+		self.exit_status = 0
+		result = pycp.Map()
+		seen = pycp.Map()
+		for arg_spec in self.positionals {
+			self._init_result(result, arg_spec)
+		}
+		for arg_spec in self.options {
+			if arg_spec["action"] != "help" {
+				self._init_result(result, arg_spec)
+			}
+		}
+
+		unknown = []
+		pos_index = 0
+		i = 0
+		after_dashdash = False
+		loop if i < argv.length() {
+			a = pycp.String(argv[i])
+			if after_dashdash == True {
+				if pos_index < self.positionals.length() {
+					arg_spec = self.positionals[pos_index]
+					result[arg_spec["dest"]] = a
+					seen[arg_spec["dest"]] = True
+					pos_index = pos_index + 1
+				} else {
+					unknown.append(a)
+				}
+				i = i + 1
+			} elif a == "--" {
+				after_dashdash = True
+				i = i + 1
+			} elif self._starts_with(a, "-") {
+				eq = a.find("=")
+				name = a
+				inline_val = None
+				if eq != None and eq >= 0 {
+					name = self._substr(a, 0, eq)
+					inline_val = self._substr(a, eq + 1, self._str_len(a))
+				}
+				if self._map_has(self.by_name, name) == False {
+					unknown.append(a)
+					i = i + 1
+				} else {
+					arg_spec = self.by_name[name]
+					act = arg_spec["action"]
+					d = arg_spec["dest"]
+					if act == "help" {
+						self.print_help()
+						self.exit_status = 0
+						return None
+					} elif act == "store_true" {
+						result[d] = True
+						seen[d] = True
+						i = i + 1
+					} elif act == "store_false" {
+						result[d] = False
+						seen[d] = True
+						i = i + 1
+					} elif act == "count" {
+						if result[d] == None {
+							result[d] = 0
+						}
+						result[d] = result[d] + 1
+						seen[d] = True
+						i = i + 1
+					} else {
+						raw = inline_val
+						if raw == None {
+							if i + 1 >= argv.length() {
+								self._error("argument " + self._display(arg_spec) + ": expected one argument")
+								return None
+							}
+							raw = pycp.String(argv[i + 1])
+							i = i + 2
+						} else {
+							i = i + 1
+						}
+						conv = self._coerce(arg_spec, raw)
+						if conv["ok"] == False {
+							self._error(conv["error"])
+							return None
+						}
+						if act == "append" {
+							if result[d] == None {
+								result[d] = []
+							}
+							result[d].append(conv["value"])
+						} else {
+							result[d] = conv["value"]
+						}
+						seen[d] = True
+					}
+				}
+			} else {
+				if pos_index < self.positionals.length() {
+					arg_spec = self.positionals[pos_index]
+					conv = self._coerce(arg_spec, a)
+					if conv["ok"] == False {
+						self._error(conv["error"])
+						return None
+					}
+					result[arg_spec["dest"]] = conv["value"]
+					seen[arg_spec["dest"]] = True
+					pos_index = pos_index + 1
+				} else {
+					unknown.append(a)
+				}
+				i = i + 1
+			}
+		}
+
+		missing = []
+		for arg_spec in self.positionals {
+			if arg_spec["required"] == True and self._map_has(seen, arg_spec["dest"]) == False {
+				missing.append(arg_spec["dest"])
+			}
+		}
+		for arg_spec in self.options {
+			if arg_spec["required"] == True and self._map_has(seen, arg_spec["dest"]) == False {
+				missing.append(arg_spec["dest"])
+			}
+		}
+		if missing.length() > 0 {
+			self._error("the following arguments are required: " + self._join_names(missing))
+			return None
+		}
+
+		out = pycp.Map()
+		out["args"] = result
+		out["unknown"] = unknown
+		return out
+	}
+
+	func parse_args(self, argv) {
+		parsed = self.parse_known_args(argv)
+		if parsed == None {
+			return None
+		}
+		unknown = parsed["unknown"]
+		if unknown.length() > 0 {
+			self._error("unrecognized arguments: " + self._join_names(unknown))
+			return None
+		}
+		return parsed["args"]
+	}
+}

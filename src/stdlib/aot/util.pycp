@@ -1,13 +1,10 @@
 // aot/util —— 纯 Pycp 字符串 / 集合工具（结构性重写版）。
 // 依赖仅 bytecode 字符原语与 pycp 基础类型；用 sstream 累积避免 O(n^2) 拼接。
 
-from pycp import String, range
+import pycp
+from pycp import range
 import bytecode
 import sstream
-
-func S(x) {
-	return String(x)
-}
 
 func str_len(s) {
 	n = 0
@@ -188,14 +185,14 @@ func sorted_map_keys(m) {
 	keys = []
 	if (m == None) { return keys }
 	for k in m.keys() {
-		keys.append(S(k))
+		keys.append(pycp.String(k))
 	}
 	return sort_strings(keys)
 }
 
 // 数值转 0 填充的十进制串（用于生成稳定临时名）。
 func pad_num(n, width) {
-	s = S(n)
+	s = pycp.String(n)
 	out = sstream.StringStream()
 	for i in range(width - str_len(s)) {
 		out << "0"

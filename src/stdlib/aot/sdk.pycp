@@ -1,7 +1,7 @@
 // aot/sdk —— AOT 运行时 SDK 定位（结构性重写版）。
 // 从可执行文件同级目录起寻找含 include/、lib/、stdlib/ 的根，并探测静态扩展库。
 
-from pycp import List, Map, range
+from pycp import range
 import os
 from util import str_len, substr, find, str_less
 
@@ -22,7 +22,7 @@ func _static_ext_module_name(fname) {
 
 func _sort_strings(lst) {
 	n = lst.length()
-	out = List()
+	out = []
 	for si in range(n) {
 		out.append(lst[si])
 	}
@@ -47,7 +47,7 @@ func _sort_strings(lst) {
 }
 
 func validate_sdk_root(root) {
-	res = Map()
+	res = {}
 	res["valid"] = False
 	res["root"] = root
 	res["include_dir"] = os.join(root, "include")
@@ -56,10 +56,10 @@ func validate_sdk_root(root) {
 	res["static_runtime"] = ""
 	res["static_mpdec"] = ""
 	res["root_dll"] = ""
-	res["builtin_modules"] = List()
-	res["stdlib_static_libs"] = List()
-	res["builtin_lib_map"] = Map()
-	res["tried"] = List()
+	res["builtin_modules"] = []
+	res["stdlib_static_libs"] = []
+	res["builtin_lib_map"] = {}
+	res["tried"] = []
 
 	if (os.is_dir(root) == False) {
 		res["tried"].append("not a directory: " + root)
@@ -118,7 +118,7 @@ func validate_sdk_root(root) {
 
 func locate() {
 	exe_dir = os.exe_dir()
-	cands = List()
+	cands = []
 	cands.append(exe_dir)
 	cands.append(os.join(exe_dir, "dist"))
 	parent = os.dirname(exe_dir)
@@ -136,9 +136,9 @@ func locate() {
 		}
 	}
 
-	result = Map()
+	result = {}
 	result["valid"] = False
-	result["tried"] = List()
+	result["tried"] = []
 	for c in cands {
 		if (c == "") {
 			// 跳过

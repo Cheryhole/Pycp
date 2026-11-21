@@ -2,13 +2,14 @@
 // 输入：modules_list, deps_map, entry, default_kind, overrides, strict_names,
 //       cli_static_names。输出：{ kinds, reasons, conflicts }。
 
-from pycp import List, Map, range
-from util import map_has, list_has, join_sep, S
+from pycp import range
+import pycp
+from util import map_has, list_has, join_sep
 
 func build_plan(modules_list, deps_map, entry, default_kind, overrides, strict_names, cli_static_names) {
-	out_kinds = Map()
-	out_reasons = Map()
-	conflicts = List()
+	out_kinds = {}
+	out_reasons = {}
+	conflicts = []
 
 	for m in modules_list {
 		kind = default_kind
@@ -34,7 +35,7 @@ func build_plan(modules_list, deps_map, entry, default_kind, overrides, strict_n
 			if (m == entry) {
 				// 入口恒静态
 			} elif (out_kinds[m] == "static") {
-				targets = List()
+				targets = []
 				if (map_has(deps_map, entry)) {
 					for ed in deps_map[entry] {
 						if (ed == m) { targets.append("the program") }
@@ -62,9 +63,9 @@ func build_plan(modules_list, deps_map, entry, default_kind, overrides, strict_n
 					} elif (list_has(cli_static_names, m)) {
 						mark = " [overrides --compile-module:" + m + "=static]"
 					}
-					out_reasons[m] = "referenced by " + S(targets.length()) + " link targets; forced to shared" + mark
+					out_reasons[m] = "referenced by " + pycp.String(targets.length()) + " link targets; forced to shared" + mark
 					if (list_has(strict_names, m)) {
-						conflicts.append(m + ": declared static by __codegen__ but referenced by " + S(targets.length()) + " link targets (" + join_sep(targets, ", ") + ")")
+						conflicts.append(m + ": declared static by __codegen__ but referenced by " + pycp.String(targets.length()) + " link targets (" + join_sep(targets, ", ") + ")")
 					}
 					changed = True
 				}
@@ -73,7 +74,7 @@ func build_plan(modules_list, deps_map, entry, default_kind, overrides, strict_n
 		if (changed == False) { break }
 	}
 
-	result = Map()
+	result = {}
 	result["kinds"] = out_kinds
 	result["reasons"] = out_reasons
 	result["conflicts"] = conflicts

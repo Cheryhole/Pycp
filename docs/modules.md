@@ -52,6 +52,8 @@ submodule source files (`.pycp`). The manifest is itself a normal Pycp source fi
   `as_program()` is itself a manifest statement.
 - A module declared as a **library** cannot be executed with `-m` (RuntimeError).
 - An AOT library that sets an executable name is an error.
+- Pure-Pycp standard library packages currently include `aot` (program) and
+  `argparse` (library).
 
 ## Lookup order
 

@@ -6,13 +6,15 @@
 //   -h/--help
 
 import io
-from pycp import List, Map, range, String
+from pycp import range
+import pycp
+import argparse
 import bytecode
 import os
 import ast
 import moduletools
 import sstream
-from util import S, sorted_map_keys, map_has, list_has, starts_with, str_len, substr, find, sanitize_identifier, sanitize_module_name, cpp_string_literal
+from util import sorted_map_keys, map_has, list_has, starts_with, str_len, substr, find, sanitize_module_name, cpp_string_literal
 
 from sdk import locate
 from plan import build_plan
@@ -23,7 +25,7 @@ moduletools.as_program()
 
 func cfg(key) {
 	c = bytecode.aot_config()
-	return S(c[key])
+	return pycp.String(c[key])
 }
 
 func entry_basename(p) {
@@ -76,7 +78,7 @@ func read_source(path) {
 	f = os.File(path, "rb")
 	s = f.read()
 	f.close()
-	return S(s)
+	return pycp.String(s)
 }
 
 // 静态模块链接拉入 / 注册桩：生成的 CMake 把每个依赖编为静态库；入口只经
@@ -92,7 +94,7 @@ func emit_module_reg(names, entry_name, kinds) {
 	out << "#include \"abi/PycpABI.hpp\"\n\n"
 	for nm in names {
 		if (nm != entry_name and map_has(kinds, nm) and kinds[nm] == "static") {
-			out << "extern \"C\" Pycp::Module* PycpModule_" << sanitize_module_name(S(nm)) << "();\n"
+			out << "extern \"C\" Pycp::Module* PycpModule_" << sanitize_module_name(pycp.String(nm)) << "();\n"
 		}
 	}
 	out << "\nnamespace {\n"
@@ -100,7 +102,7 @@ func emit_module_reg(names, entry_name, kinds) {
 	out << "  PycpAotModuleReg() {\n"
 	for nm in names {
 		if (nm != entry_name and map_has(kinds, nm) and kinds[nm] == "static") {
-			out << "    Pycp::RegisterAotModule(" << cpp_string_literal(S(nm)) << ", &PycpModule_" << sanitize_module_name(S(nm)) << ");\n"
+			out << "    Pycp::RegisterAotModule(" << cpp_string_literal(pycp.String(nm)) << ", &PycpModule_" << sanitize_module_name(pycp.String(nm)) << ");\n"
 		}
 	}
 	out << "  }\n"
@@ -110,28 +112,31 @@ func emit_module_reg(names, entry_name, kinds) {
 	return out.str()
 }
 
-func print_help() {
-	io.print("usage: pycp -m aot <entry.pycp | module folder> [out_dir] [options]")
-	io.print("")
-	io.print("Translate .pycp source(s) into a CMake C++ project using the AST-structured")
-	io.print("generator: unified CompileArgs function wrappers, constant pool, GetAttr+Call")
-	io.print("module access, Owned operators, FrameContext closures and native Class objects.")
-	io.print("")
-	io.print("positional:  entry (required), out_dir (default ./<entry basename>/)")
-	io.print("options:")
-	io.print("  --compile-runtime=shared|static       runtime link mode (default shared)")
-	io.print("  --compile-modules=shared|static       module default kind (default shared)")
-	io.print("  --compile-module:<name>=shared|static per-module override")
-	io.print("  --show-imports                        print import / kind table")
-	io.print("  --aot-direct-calls=on|off             accepted for compatibility")
-	io.print("  --aot-static-import=on|off            accepted for compatibility")
-	io.print("  -h, --help                            show this help and exit")
+func build_parser() {
+	p = argparse.ArgumentParser("pycp -m aot",
+		"Translate .pycp source(s) into a CMake C++ project using the AST-structured generator.")
+	p.add_argument("entry", help = "path to a .pycp file, a module folder, or a package name")
+	p.add_argument("out_dir", nargs = "?", default = "",
+		help = "output directory (default ./<entry basename>/)")
+	p.add_argument("--compile-runtime", choices = ["shared", "static"], default = "shared",
+		help = "link mode of libPycpRuntime (default shared)")
+	p.add_argument("--compile-modules", choices = ["shared", "static"], default = "shared",
+		help = "global kind of translated modules (default shared)")
+	p.add_argument("--compile-module", action = "append", dest = "compile_module",
+		help = "per-module override: <name>=shared|static (legacy alias: --compile-module:<name>=...)")
+	p.add_argument("--show-imports", action = "store_true",
+		help = "print the import resolution manifest and module kind table")
+	p.add_argument("--aot-direct-calls", choices = ["on", "off"], default = "off",
+		help = "emit direct calls for proven non-capturing module functions")
+	p.add_argument("--aot-static-import", choices = ["on", "off"], default = "on",
+		help = "use link-time module handles for statically linked builtins")
+	return p
 }
 
 func write_all(out_dir, entry_name, sources, cmake_txt, pkgs) {
 	os.mkdir(out_dir)
 	for mk in sources.keys() {
-		nm = S(mk)
+		nm = pycp.String(mk)
 		fname = module_cpp_filename(entry_name, nm, pkgs)
 		ensure_parent_dirs(out_dir, fname)
 		fpath = os.join(out_dir, fname)
@@ -145,61 +150,54 @@ func write_all(out_dir, entry_name, sources, cmake_txt, pkgs) {
 }
 
 func main(argv) {
-	n = argv.length()
-	help = False
-	for hi in range(n) {
-		if (argv[hi] == "--help" or argv[hi] == "-h") { help = True }
+	// argv[0] 是包名；argparse 接收不含程序名的参数列表。
+	// 兼容旧写法 --compile-module:<name>=kind，先归一化为两个 token。
+	raw = []
+	for i in range(1, argv.length()) {
+		a = pycp.String(argv[i])
+		if starts_with(a, "--compile-module:") {
+			raw.append("--compile-module")
+			raw.append(substr(a, 17, str_len(a)))
+		} else {
+			raw.append(a)
+		}
 	}
-	if (help == True) {
-		print_help()
-		return 0
+	p = build_parser()
+	args = p.parse_args(raw)
+	if args == None {
+		return p.exit_status
 	}
-	if (n < 2) {
-		print_help()
-		return 2
-	}
-	entry_path = argv[1]
-	out_dir = ""
-	if (n >= 3) {
-		if (starts_with(argv[2], "-") == False) { out_dir = argv[2] }
-	}
+
+	entry_path = pycp.String(args["entry"])
+	out_dir = pycp.String(args["out_dir"])
 	if (out_dir == "") { out_dir = entry_basename(entry_path) }
 
-	// 解析形态选项（保留与旧入口同名）。
-	runtime_link = "shared"
-	default_kind = "shared"
-	overrides = Map()
-	show_imports = False
-	static_import = True
-	for ai in range(n) {
-		if (ai >= 3) {
-			a = argv[ai]
-			match a {
-				v if starts_with(v, "--compile-runtime=") => { runtime_link = substr(v, 18, str_len(v)) }
-				v if starts_with(v, "--compile-modules=") => { default_kind = substr(v, 18, str_len(v)) }
-				v if starts_with(v, "--compile-module:") => {
-					body = substr(v, 17, str_len(v))
-					eq = find(body, "=")
-					if (eq != None) { overrides[substr(body, 0, eq)] = substr(body, eq + 1, str_len(body)) }
-				}
-				"--show-imports" => { show_imports = True }
-				v if starts_with(v, "--aot-direct-calls=") => 0
-				v if starts_with(v, "--aot-static-import=") => { static_import = (substr(v, 20, str_len(v)) == "on") }
-				_ => 0
+	runtime_link = pycp.String(args["compile_runtime"])
+	default_kind = pycp.String(args["compile_modules"])
+	show_imports = args["show_imports"]
+	static_import = (pycp.String(args["aot_static_import"]) == "on")
+	overrides = {}
+	cm = args["compile_module"]
+	if cm != None {
+		for item in cm {
+			body = pycp.String(item)
+			eq = find(body, "=")
+			if (eq != None) {
+				overrides[substr(body, 0, eq)] = substr(body, eq + 1, str_len(body))
 			}
 		}
 	}
 
 	// 1) 递归加载入口及依赖，取得模块名表 / 源码路径 / 包清单信息。
 	res = bytecode.load_set(entry_path)
-	entry_name = S(res["entry_name"])
+	entry_name = pycp.String(res["entry_name"])
 	modules_map = res["modules"]
 	pkgs = res["package_names"]
-	if (pkgs == None) { pkgs = List() }
+	if (pkgs == None) { pkgs = [] }
 
 	man = bytecode.eval_manifest(modules_map, entry_name, pkgs)
 	has_codegen = man["has_codegen"]
-	role = S(man["role"])
+	role = pycp.String(man["role"])
 	role_declared = man["role_declared"]
 	executable_name = man["executable_name"]
 	module_kinds = man["module_kinds"]
@@ -230,20 +228,20 @@ func main(argv) {
 	}
 
 	// 2) 合并形态覆盖。
-	plan_overrides = Map()
+	plan_overrides = {}
 	if (module_kinds != None) {
-		for mk in module_kinds.keys() { plan_overrides[S(mk)] = module_kinds[mk] }
+		for mk in module_kinds.keys() { plan_overrides[pycp.String(mk)] = module_kinds[mk] }
 	}
 	for ok in overrides.keys() { plan_overrides[ok] = overrides[ok] }
-	strict_names = List()
-	cli_static_names = List()
+	strict_names = []
+	cli_static_names = []
 	if (module_kinds != None) {
 		for sk in module_kinds.keys() {
-			if (module_kinds[sk] == "static") { strict_names.append(S(sk)) }
+			if (module_kinds[sk] == "static") { strict_names.append(pycp.String(sk)) }
 		}
 	}
 	for ck in overrides.keys() {
-		if (overrides[ck] == "static") { cli_static_names.append(S(ck)) }
+		if (overrides[ck] == "static") { cli_static_names.append(pycp.String(ck)) }
 	}
 
 	// 3) SDK 定位。
@@ -256,12 +254,12 @@ func main(argv) {
 
 	// 4) 依赖图（模块集内）。
 	names = sorted_map_keys(modules_map)
-	deps_map = Map()
+	deps_map = {}
 	for nm in names {
 		rmod = modules_map[nm]
-		dl = List()
+		dl = []
 		for imp in rmod.imports {
-			if (map_has(modules_map, imp)) { dl.append(S(imp)) }
+			if (map_has(modules_map, imp)) { dl.append(pycp.String(imp)) }
 		}
 		deps_map[nm] = dl
 	}
@@ -286,11 +284,11 @@ func main(argv) {
 	}
 
 	// 6) 读取源码 -> AST -> 发射 C++。
-	parsed = Map()
-	sources = Map()
+	parsed = {}
+	sources = {}
 	for nm in names {
 		rmod = modules_map[nm]
-		src_path = S(rmod.source_path)
+		src_path = pycp.String(rmod.source_path)
 		src = read_source(src_path)
 		program = ast.parse(src, src_path)
 		parsed[nm] = program
@@ -302,9 +300,9 @@ func main(argv) {
 	// 7) 静态内置扩展注册桩。
 	builtin_mods = sdk_info["builtin_modules"]
 	lib_map = sdk_info["builtin_lib_map"]
-	builtin_static = List()
-	builtin_shared = List()
-	builtin_static_lib_paths = List()
+	builtin_static = []
+	builtin_shared = []
+	builtin_static_lib_paths = []
 	for bm in builtin_mods {
 		bk = default_kind
 		if (map_has(plan_overrides, bm)) { bk = plan_overrides[bm] }
@@ -317,10 +315,10 @@ func main(argv) {
 	}
 
 	// 8) CMake 规格。
-	cmake_modules = List()
+	cmake_modules = []
 	for nm in names {
 		if (nm == entry_name) { continue }
-		mf = Map()
+		mf = {}
 		mf["name"] = nm
 		if (map_has(kinds, nm)) { mf["kind"] = kinds[nm] } else { mf["kind"] = default_kind }
 		mf["source_file"] = module_cpp_filename(entry_name, nm, pkgs)
@@ -335,16 +333,16 @@ func main(argv) {
 	} elif (executable_name == "") {
 		// 用入口名
 	} else {
-		exe_name = S(executable_name)
+		exe_name = pycp.String(executable_name)
 	}
 	// 依赖模块静态库的链接拉入 / 注册桩。
-	aux_sources = List()
+	aux_sources = []
 	if (names.length() > 1) {
 		sources["__pycp_modules_reg"] = emit_module_reg(names, entry_name, kinds)
 		aux_sources.append("__pycp_modules_reg.gen.cpp")
 	}
 
-	spec = Map()
+	spec = {}
 	spec["sdk"] = sdk_info
 	spec["runtime_link"] = runtime_link
 	spec["name"] = exe_name
@@ -368,8 +366,8 @@ func main(argv) {
 		}
 		for nm in names { io.print("translated  " + nm) }
 		io.print("Module kinds:")
-		for mt in cmake_modules { io.print("  " + S(mt["kind"]) + "  " + S(mt["name"])) }
+		for mt in cmake_modules { io.print("  " + pycp.String(mt["kind"]) + "  " + pycp.String(mt["name"])) }
 	}
-	io.print("AOT: " + S(names.length()) + " module(s), entry = " + entry_name + ", runtime = " + runtime_link)
+	io.print("AOT: " + pycp.String(names.length()) + " module(s), entry = " + entry_name + ", runtime = " + runtime_link)
 	return 0
 }

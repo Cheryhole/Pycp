@@ -48,13 +48,14 @@ emit_and_build() {
 }
 
 two_way() {
-	local label="$1" script="$2" xfail="${3:-0}" work
+	local label="$1" script="$2" xfail=0 work
+	if [[ "${3:-}" == "1" ]]; then xfail=1; shift 3; else shift 2; fi
 	local dir base
 	dir="$(dirname "$script")"; base="$(basename "$script" .pycp)"
 	work="$WORK/$label"; rm -rf "$work"; mkdir -p "$work"
 	local vm_out vm_rc aot_out aot_rc ok=1
 	vm_out="$( cd "$dir" && timeout "$TIMEOUT" "$PYCP" "$base.pycp" 2>&1 )"; vm_rc=$?
-	if ! emit_and_build "$script" "$work/aot"; then echo "[FAIL] $label（生成/编译失败）"; fail=$((fail+1)); return; fi
+	if ! emit_and_build "$script" "$work/aot" "$@"; then echo "[FAIL] $label（生成/编译失败）"; fail=$((fail+1)); return; fi
 	aot_out="$( cd "$dir" && timeout "$TIMEOUT" "$work/aot/bld/$base" 2>&1 )"; aot_rc=$?
 	local nvm naot
 	nvm="$(printf '%s' "$vm_out" | strip_source_block | norm)"
@@ -74,6 +75,9 @@ echo "== 1) VM / AOT 行为一致性 =="
 for c in expressions control_flow functions scopes classes imports; do
 	two_way "core_$c" "$SCRIPT_DIR/core/$c.pycp"
 done
+# argparse 是 stdlib 包：用静态模块把依赖编进 exe，避免运行时按 cwd 找不到
+# argparse.so（与 tests/aot/import 的静态链接场景一致）。
+two_way "core_argparse_use" "$SCRIPT_DIR/core/argparse_use.pycp" --compile-modules=static
 for spec in "match|patterns.pycp" "loops|loops.pycp" "classes_objects|operators.pycp"; do
 	suite="${spec%%|*}"; casefile="${spec##*|}"
 	two_way "reuse_${suite}_${casefile%.pycp}" "$REPO_ROOT/tests/$suite/$casefile"

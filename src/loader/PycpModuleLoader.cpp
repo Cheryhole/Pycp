@@ -4,6 +4,7 @@
 #include "object/PycpException.hpp"
 #include "object/PycpDiagnostics.hpp"
 #include "object/PycpConfig.hpp"
+#include "abi/PycpNativeExt.hpp"
 
 #include <fstream>
 #include <sstream>
@@ -306,6 +307,14 @@ std::map<std::string, BC::Module> ModuleLoader::load_all(
 			if (!found) {
 				found = resolve_in_dir(std::string(), dep, &r) ||
 				        resolve_in_dir(entry_dir, dep, &r);
+			}
+			// ③ 纯 Pycp 标准库包（如 argparse）：最后才查 <exe>/stdlib，
+			//    不改变 cwd / 入口目录优先的既有语义。
+			if (!found) {
+				const std::string& stdlib_dir = Pycp::GetStdlibDir();
+				if (!stdlib_dir.empty()) {
+					found = resolve_in_dir(stdlib_dir, dep, &r);
+				}
 			}
 			if (!found) {
 				// 解析失败：可能是动态库扩展（io/pycp 等），也可能是拼写
