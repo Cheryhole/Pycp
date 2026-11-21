@@ -10,6 +10,7 @@ lexer (`src/parser/PycpLexer.l`), parser (`src/parser/PycpParser.y`), and runtim
 | --- | --- |
 | Comments | [comments.md](comments.md) |
 | Literals (strings, numbers, None/True/False) | [literals.md](literals.md) |
+| Strings (length, substr, predicates, replace/join) | [strings.md](strings.md) |
 | Identifiers & keywords | [identifiers-and-keywords.md](identifiers-and-keywords.md) |
 | Variables & assignment | [variables-and-assignment.md](variables-and-assignment.md) |
 | Operators & precedence | [operators.md](operators.md) |
@@ -23,6 +24,7 @@ lexer (`src/parser/PycpLexer.l`), parser (`src/parser/PycpParser.y`), and runtim
 | Modules & packages (import, from, package.mpycp) | [modules.md](modules.md) |
 | Preprocessor (# directives) | [preprocessor.md](preprocessor.md) |
 | Standard library (no built-in functions/objects) | [builtins.md](builtins.md) |
+| argparse (command-line parsing) | [argparse.md](argparse.md) |
 
 ## Quick orientation
 

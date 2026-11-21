@@ -75,6 +75,16 @@ echo "== 1) VM / AOT 行为一致性 =="
 for c in expressions control_flow functions scopes classes imports; do
 	two_way "core_$c" "$SCRIPT_DIR/core/$c.pycp"
 done
+two_way "core_native_methods" "$SCRIPT_DIR/core/native_methods.pycp"
+NATIVE_OUT="$( cd "$SCRIPT_DIR/core" && timeout "$TIMEOUT" "$PYCP" native_methods.pycp 2>&1 )"
+NATIVE_OK=1
+for line in "sub bcd def de True" "prefix True True" "digit True False False" \
+            "int True True False" "float True True False" \
+            "list 3 4 True False" "map True False True False 2"; do
+	[[ "$NATIVE_OUT" == *"$line"* ]] || NATIVE_OK=0
+done
+if [[ $NATIVE_OK -eq 1 ]]; then echo "[PASS] native method values"; pass=$((pass+1))
+else echo "[FAIL] native method values"; echo "$NATIVE_OUT"; fail=$((fail+1)); fi
 # argparse 是 stdlib 包：用静态模块把依赖编进 exe，避免运行时按 cwd 找不到
 # argparse.so（与 tests/aot/import 的静态链接场景一致）。
 two_way "core_argparse_use" "$SCRIPT_DIR/core/argparse_use.pycp" --compile-modules=static

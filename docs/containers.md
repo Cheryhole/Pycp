@@ -19,6 +19,17 @@ size = nums.length()
 - Indexing supports negative indices.
 - Mutation (`append`, element assignment) routes through `__set_item__` /
   `__get_item__` when defined.
+- Common methods: `length()`, `append`, `extend`, `insert`, `remove`, `pop`,
+  `index`, `count`, `contains`, `reverse`, `sort`, `clear`, `copy`.
+- Membership uses `in` / `contains`:
+
+```pycp
+nums = [1, 2, 3]
+io.print(2 in nums)          // True
+io.print(nums.contains(2))   // True
+copy = nums.copy()
+copy.append(4)               // nums is unchanged
+```
 
 ## FixedList
 
@@ -49,10 +60,16 @@ m = {"a": 1, "b": 2}
 empty = {}
 m["c"] = 3
 val = m["a"]
-has = m.contains("a")
-keys = m.keys()
+has = m.has("a")             // or: "a" in m.keys()
+keys = m.keys()              // FixedList of keys
+vals = m.values()            // List of values
+copy = m.copy()
 ```
 
+- Common methods: `length`, `keys`, `values`, `items`, `get`, `has`, `remove`,
+  `update`, `clear`, `copy`.
+- `keys()` returns a `FixedList`; `values()` returns a `List`. Both support `in`:
+  `k in m.keys()`, `v in m.values()`.
 - Keys must be hashable (implement `__hash__`); `FixedList` is hashable, `List` is not.
 - `Map` conversion aligns with the `Map(...)` constructor and the `__map__` magic
   method.

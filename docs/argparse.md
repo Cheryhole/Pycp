@@ -45,6 +45,11 @@ parsing. Short options such as `-v` and `-h` are supported.
 
 ## Errors and help
 
+Internally the parser uses native `String` methods (`length`, `substr`,
+`startswith`, `is_int`, `is_float`, `replace`, `join`) and native container
+operations (`lst.copy()`, `v in lst`, `k in m.keys()`); no private helper
+methods are exposed.
+
 Pycp has no `raise`/`SystemExit`, so parsing signals control flow through the
 return value:
 

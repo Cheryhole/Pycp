@@ -498,6 +498,84 @@ Object* _str_endswith(Object* self, FixedList* args, Map* kwargs) {
 	return ok ? Boolean::True() : Boolean::False();
 }
 
+// substr(start, stop=None)：Python 风格负索引与边界裁剪。
+Object* _str_substr(Object* self, FixedList* args, Map* kwargs) {
+	static const Extension::ArgTable spec = Extension::CompileArgs(
+		"substr", { Extension::Arg::Required("start"),
+		            Extension::Arg::Optional("stop") });
+	Extension::ArgResult r = spec.Bind(args, kwargs);
+	Object* so = r["start"];
+	if (so == nullptr || !so->is_type("Integer")) {
+		throw TypeError("substr(): 'start' must be an Integer.");
+	}
+	const std::string v = static_cast<String*>(self)->get_value();
+	const long long n = static_cast<long long>(v.size());
+	long long start = static_cast<Integer*>(so)->get_value();
+	long long stop = n;
+	Object* eo = r["stop"];
+	if (eo != nullptr && eo->type_id() != PycpTypeId::None) {
+		if (!eo->is_type("Integer")) {
+			throw TypeError("substr(): 'stop' must be an Integer or None.");
+		}
+		stop = static_cast<Integer*>(eo)->get_value();
+	}
+	if (start < 0) start += n;
+	if (stop < 0) stop += n;
+	if (start < 0) start = 0;
+	if (start > n) start = n;
+	if (stop < 0) stop = 0;
+	if (stop > n) stop = n;
+	if (stop < start) stop = start;
+	return String::FromCString(v.substr(static_cast<std::size_t>(start),
+	                                   static_cast<std::size_t>(stop - start)).c_str());
+}
+
+Object* _str_isdigit(Object* self, FixedList* args, Map* kwargs) {
+	static const Extension::ArgTable spec = Extension::CompileArgs("isdigit", {});
+	spec.Bind(args, kwargs);
+	const std::string v = static_cast<String*>(self)->get_value();
+	if (v.empty()) return Boolean::False();
+	for (char c : v) {
+		if (!std::isdigit(static_cast<unsigned char>(c))) return Boolean::False();
+	}
+	return Boolean::True();
+}
+
+Object* _str_is_int(Object* self, FixedList* args, Map* kwargs) {
+	static const Extension::ArgTable spec = Extension::CompileArgs("is_int", {});
+	spec.Bind(args, kwargs);
+	const std::string v = static_cast<String*>(self)->get_value();
+	std::size_t i = 0;
+	if (!v.empty() && (v[0] == '+' || v[0] == '-')) i = 1;
+	if (i >= v.size()) return Boolean::False();
+	for (; i < v.size(); ++i) {
+		if (!std::isdigit(static_cast<unsigned char>(v[i]))) return Boolean::False();
+	}
+	return Boolean::True();
+}
+
+Object* _str_is_float(Object* self, FixedList* args, Map* kwargs) {
+	static const Extension::ArgTable spec = Extension::CompileArgs("is_float", {});
+	spec.Bind(args, kwargs);
+	const std::string v = static_cast<String*>(self)->get_value();
+	std::size_t i = 0;
+	if (!v.empty() && (v[0] == '+' || v[0] == '-')) i = 1;
+	if (i >= v.size()) return Boolean::False();
+	int dots = 0;
+	int digits = 0;
+	for (; i < v.size(); ++i) {
+		if (v[i] == '.') {
+			++dots;
+			if (dots > 1) return Boolean::False();
+		} else if (std::isdigit(static_cast<unsigned char>(v[i]))) {
+			++digits;
+		} else {
+			return Boolean::False();
+		}
+	}
+	return digits > 0 ? Boolean::True() : Boolean::False();
+}
+
 Object* _str_contains(Object* self, FixedList* args, Map* kwargs) {
 	static const Extension::ArgTable spec = Extension::CompileArgs(
 		"contains", { Extension::Arg::Required("sub") });
@@ -528,6 +606,10 @@ const std::vector<MethodEntry>& String_method_table() {
 		{"count",                _str_count},
 		{"startswith",           _str_startswith},
 		{"endswith",             _str_endswith},
+		{"substr",               _str_substr},
+		{"isdigit",              _str_isdigit},
+		{"is_int",               _str_is_int},
+		{"is_float",             _str_is_float},
 		{"contains",             _str_contains},
 		{"__contains__",         nullptr},
 		{"__integer__",          nullptr},

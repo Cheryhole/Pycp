@@ -1,0 +1,22 @@
+import io
+import pycp
+
+s = "abcdef"
+io.print("len", s.length())
+io.print("sub", s.substr(1, 4), s.substr(-3), s.substr(-3, -1), s.substr(4, 2) == "")
+io.print("prefix", s.startswith("abc"), s.endswith("def"))
+io.print("digit", "123".isdigit(), "12a".isdigit(), "".isdigit())
+io.print("int", "+123".is_int(), "-12".is_int(), "1.2".is_int())
+io.print("float", "1.5".is_float(), "-0.5".is_float(), "1.2.3".is_float())
+io.print("replace", "a-b-c".replace("-", "_"))
+io.print("join", pycp.String(", ").join(["a", "b", "c"]))
+
+lst = [1, 2, 3]
+cp = lst.copy()
+cp.append(4)
+io.print("list", lst.length(), cp.length(), 2 in lst, 9 in lst)
+
+m = {"a": 1, "b": 2}
+mc = m.copy()
+io.print("map", "a" in m.keys(), "z" in m.keys(), 1 in m.values(), 9 in m.values(), mc.length())
+io.print("NATIVE PASS")
