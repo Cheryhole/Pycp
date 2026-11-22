@@ -6,7 +6,7 @@
 // ---------------------------------------------------------------------
 // 生成文件 #include "abi/PycpAotSupport.hpp" 后即可获得：
 //   * PycpOwned / PycpFastStack / pycp_push / pycp_pop
-//   * CAPI 句柄桥接 / pycp_call_attr / PycpIterable
+//   * CAPI 句柄桥接 / pycp_call_attr / CppIterableAdapter
 //   * pycp_push_global / pycp_release_frame
 //   * PYCP_IF / PYCP_ELIF / PYCP_ELSE 条件宏
 //   * 容器形态包装函数使用的 pycp_bind_native_args
@@ -235,10 +235,11 @@ inline ::Pycp::Object* call_attr(::Pycp::Object* obj, const char* name, A... arg
 	return capi_obj(::Pycp::Capi::call(fn.get(), argv, sizeof...(args)).release());
 }
 
-// range-for 适配器：把 Pycp 迭代器协议包成 C++ begin/end。
-class Iterable {
+// range-for 适配器：把 Pycp 迭代器协议桥接成 C++ begin/end。
+// 名称显式标注 Cpp，避免与 Pycp 语言层 iterable / in / __contains__ 混淆。
+class CppIterableAdapter {
 public:
-	explicit Iterable(::Pycp::Object* obj)
+	explicit CppIterableAdapter(::Pycp::Object* obj)
 	    : it_(::Pycp::Capi::unwrap(PycpCAPI_Iterator(capi_handle(obj)))) {}
 
 	struct Iter {
@@ -286,8 +287,6 @@ using PycpOwned = Pycp::AotSupport::Owned;
 
 template <std::size_t N>
 using PycpFastStack = Pycp::AotSupport::FastStack<N>;
-
-using PycpIterable = Pycp::AotSupport::Iterable;
 
 template <typename S>
 inline void pycp_push(S& st, ::Pycp::Object* p) {

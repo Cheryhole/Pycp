@@ -259,7 +259,7 @@ func emit_arg_specs(ctx, specs, start_idx, indent) {
 		if (name == "self" and si == 0) { continue }
 		kind = pycp.String(sp["kind"])
 		def = sp["default"]
-		out << indent << "Extension::Arg::"
+		out << indent << "Pycp::Extension::Arg::"
 		if (kind == "Rest") {
 			out << "Rest(" << cpp_string_literal(name) << ")"
 		} elif (kind == "VarKeyword") {
@@ -476,7 +476,7 @@ func emit_foreach(ctx, st, indent, locals_) {
 	emitln(ctx, indent + "Pycp::Object* " + itv + " = " + it + ";")
 	vname = cpp_id(pycp.String(st.var_name))
 	loopvar = next_temp(ctx)
-	emitln(ctx, indent + "for (Pycp::Object* " + loopvar + " : Iterable(" + itv + ")) {")
+	emitln(ctx, indent + "for (Pycp::Object* " + loopvar + " : ::Pycp::AotSupport::CppIterableAdapter(" + itv + ")) {")
 	if (map_has(locals_, pycp.String(st.var_name))) {
 		emitln(ctx, indent + "    " + vname + " = __scope.retain(" + loopvar + ");")
 	} else {
@@ -733,9 +733,6 @@ func emit_module(ctx, module_name, program, is_entry, is_program, known_modules,
 	emitln(ctx, "")
 	emitln(ctx, "#include \"abi/PycpAotSupport.hpp\"")
 	emitln(ctx, "")
-	emitln(ctx, "using namespace Pycp;")
-	emitln(ctx, "using namespace Pycp::AotSupport;")
-	emitln(ctx, "")
 	ctx["out"] << pool_emit(ctx["pool"])
 	// 全部函数（含嵌套）的前向声明
 	for idx in range(ctx["func_names"].length()) {
@@ -773,7 +770,7 @@ func emit_main(ctx, module_name, is_program) {
 		emitln(ctx, "            }")
 		emitln(ctx, "            Pycp::Object* entry_args[1] = { entry_argv };")
 		emitln(ctx, "            Pycp::Object* rv = Pycp::Call(entry_fn, entry_args, 1);")
-		emitln(ctx, "            if (rv != nullptr && Pycp::IsType(rv, PycpTypeId::Integer)) {")
+		emitln(ctx, "            if (rv != nullptr && Pycp::IsType(rv, ::Pycp::PycpTypeId::Integer)) {")
 		emitln(ctx, "                pycp_exit_code = static_cast<int>(static_cast<Pycp::Integer*>(rv)->get_value());")
 		emitln(ctx, "            }")
 		emitln(ctx, "            Pycp::Decref(rv);")

@@ -123,14 +123,14 @@ func literal_key(e) {
 
 func literal_cpp(e) {
 	t = node_type(e)
-	if (t == "IntegerLiteral") { return "Integer::FromLong(" + pycp.String(e.value) + "LL)" }
-	if (t == "StringLiteral") { return "String::FromCString(" + cpp_string_literal(pycp.String(e.value)) + ")" }
+	if (t == "IntegerLiteral") { return "Pycp::Integer::FromLong(" + pycp.String(e.value) + "LL)" }
+	if (t == "StringLiteral") { return "Pycp::String::FromCString(" + cpp_string_literal(pycp.String(e.value)) + ")" }
 	if (t == "BooleanLiteral") {
-		if (e.value == True) { return "Boolean::True()" }
-		return "Boolean::False()"
+		if (e.value == True) { return "Pycp::Boolean::True()" }
+		return "Pycp::Boolean::False()"
 	}
-	if (t == "NoneLiteral") { return "None::instance" }
-	if (t == "FloatLiteral") { return "Float::FromDouble(" + pycp.String(e.value) + ")" }
-	if (t == "DecimalLiteral") { return "Decimal::FromString(" + cpp_string_literal(pycp.String(e.value)) + ")" }
-	return "None::instance"
+	if (t == "NoneLiteral") { return "Pycp::None::instance" }
+	if (t == "FloatLiteral") { return "Pycp::Float::FromDouble(" + pycp.String(e.value) + ")" }
+	if (t == "DecimalLiteral") { return "Pycp::Decimal::FromString(" + cpp_string_literal(pycp.String(e.value)) + ")" }
+	return "Pycp::None::instance"
 }

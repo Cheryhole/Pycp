@@ -31,7 +31,7 @@ ok=1
 [[ "$VM_RC" -eq "$AOT_RC" ]] || ok=0
 [[ "$AOT_OUT" == *"AOT PROJECT PASS"* ]] || ok=0
 
-for pat in 'Pycp::Class::New(' 'Iterable(' 'Pycp::Call('; do
+for pat in 'Pycp::Class::New(' 'CppIterableAdapter(' 'Pycp::Call('; do
 	if ! grep -Fq "$pat" "$OUT"/*.gen.cpp; then
 		echo "  MISSING generated shape: $pat"; ok=0
 	fi
