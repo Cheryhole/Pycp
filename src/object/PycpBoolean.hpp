@@ -30,6 +30,11 @@ class PYCP_API Boolean : public Integer {
 		// 真值判定：按自身值返回 True/False。
 		Object* __boolean__() override;
 
+		// 位运算返回 Boolean（Python: bool | bool -> bool）。
+		Object* __or__(Object*) override;
+		Object* __xor__(Object*) override;
+		Object* __and__(Object*) override;
+
 		// __integer__ 继承 Integer（返回自身值 0/1）。
 		// __addition__ / __equal__ 等算术与比较继承 Integer（返回 Integer）。
 		};

@@ -1,7 +1,7 @@
 # Operators & Precedence
 
-Pycp has a small operator set. There is no modulo and no bitwise operators other than
-the two shifts `<<` / `>>` (see [Bitwise shift](#bitwise-shift)).
+Pycp has arithmetic, comparison, logical, membership, shift and bitwise operators.
+There is no modulo operator.
 
 ## Arithmetic
 
@@ -41,9 +41,7 @@ if a == b {
 
 ### Return types (Pycp-specific)
 
-- `==` / `!=` return a `Boolean`.
-- `<` `<=` `>` `>=` return an `Integer` of `1` or `0` (not a `Boolean`). This differs
-  from Python, where ordering comparisons also return `bool`.
+- All comparison operators return a `Boolean`, matching Python.
 
 ## Logical AND / OR (`and` / `or`)
 
@@ -166,18 +164,43 @@ string stream, `<<` **appends** and returns the stream itself, which is what mak
   *arithmetic* shift (`-8 >> 1 == -4`, `-256 >> 4 == -16`), not a logical one.
 - No numeric promotion: `Integer << Float` raises `TypeError` (as in Python).
 
+## Bitwise operators
+
+| Operator | Meaning | Magic method |
+| --- | --- | --- |
+| `|` | bitwise OR | `__or__` |
+| `^` | bitwise XOR | `__xor__` |
+| `&` | bitwise AND | `__and__` |
+| `<<` | left shift | `__left_shift__` |
+| `>>` | right shift | `__right_shift__` |
+
+```pycp
+io.print(6 | 3)   // 7
+io.print(6 ^ 3)   // 5
+io.print(6 & 3)   // 2
+io.print(1 << 3)  // 8
+```
+
+Bitwise operators accept the integer family (`Integer` / `Boolean`). `Boolean`
+operands produce a `Boolean` result; other integer operands produce an `Integer`.
+`Float` and `Decimal` raise `TypeError`. User classes can participate by defining
+the corresponding magic methods. The unary bitwise complement `~` is not supported.
+
 ## Precedence (low → high)
 
 1. Logical OR (left-assoc, short-circuit): `or`
 2. Logical AND (left-assoc, short-circuit): `and`
 3. Logical negation (prefix, right-assoc): `not` `!`
 4. Comparison / membership (non-associative): `<` `>` `<=` `>=` `==` `!=` `in`
-5. Shift (left-assoc): `<<` `>>`
-6. Addition / subtraction (left-assoc): `+` `-`
-6. Multiplication / division (left-assoc): `*` `/`
-7. Power (right-assoc): `**`
-8. Unary minus (right-assoc): `-x`
-9. Member access / call / index (highest): `.` `of` `()` `[]`
+5. Bitwise OR (left-assoc): `|`
+6. Bitwise XOR (left-assoc): `^`
+7. Bitwise AND (left-assoc): `&`
+8. Shift (left-assoc): `<<` `>>`
+9. Addition / subtraction (left-assoc): `+` `-`
+10. Multiplication / division (left-assoc): `*` `/`
+11. Power (right-assoc): `**`
+12. Unary minus (right-assoc): `-x`
+13. Member access / call / index (highest): `.` `of` `()` `[]`
 
 Because power binds tighter than unary minus, `-2 ** 2` evaluates as `-(2 ** 2)`.
 
@@ -192,7 +215,7 @@ Because `and` binds tighter than `or`, `True or False and False` parses as
 ## Not supported
 
 - Modulo: `%`.
-- Bitwise: `&` `|` `^` `~` (only the shifts `<<` / `>>` exist).
+- Unary bitwise complement: `~`.
 - Augmented assignment: `+=` `-=` etc. (see [variables-and-assignment.md](variables-and-assignment.md)).
 - Comparison chaining (`a < b < c`) and the ternary `a if c else b`.
 - `not in` — write `not (a in b)` instead.

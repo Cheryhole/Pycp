@@ -18,7 +18,7 @@ Functions may have parameters, defaults, variadic args, and keyword-only args â€
 A function may declare a comment-only return annotation with `->`:
 
 ```pycp
-func square(x: int) -> "int" {
+func square(x: Integer) -> Integer {
     return x * x
 }
 ```

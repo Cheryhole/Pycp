@@ -41,9 +41,9 @@ delete  for  in  or  and  not  of
   functions (`pycp.private` / `pycp.public` / `pycp.readonly`, also exported by
   `classtools`). Written as `@private` etc. they apply a binding-level visibility
   marker — see [decorators.md](decorators.md).
-- **`and` / `or`** are not language keywords (and `&&` / `||` are not operators
-  either). Note: `not` **is** a keyword in the main language; inside preprocessor
-  `#if` conditions `not` is recognized separately by the preprocessor.
+- **`and` / `or`** are language keywords (as listed above); `&&` / `||` are not
+  operators. `not` is also a keyword in the main language; inside preprocessor
+  `#if` conditions it is recognized separately by the preprocessor.
 
 ## Quirks
 

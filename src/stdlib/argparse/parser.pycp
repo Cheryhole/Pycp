@@ -13,15 +13,15 @@ import pycp
 import sstream
 
 class ArgumentParser {
-	prog = ""
-	description = ""
-	options = []
-	positionals = []
-	by_name = None
-	exit_status = 0
-	add_help = True
+	prog: String = ""
+	description: String = ""
+	options: List = []
+	positionals: List = []
+	by_name: Map | None = None
+	exit_status: Integer = 0
+	add_help: Boolean = True
 
-	func _cat(self, *parts) {
+	func _cat(self: ArgumentParser, *parts: List) -> String {
 		out = sstream.StringStream()
 		for p in parts {
 			out << p
@@ -29,7 +29,7 @@ class ArgumentParser {
 		return out.str()
 	}
 
-	func __initialize__(self, prog = "prog", description = "", add_help = True) {
+	func __initialize__(self: ArgumentParser, prog: String = "prog", description: String = "", add_help: Boolean = True) -> None {
 		self.prog = pycp.String(prog)
 		self.description = pycp.String(description)
 		self.options = []
@@ -42,7 +42,7 @@ class ArgumentParser {
 		}
 	}
 
-	func _derive_dest(self, name) {
+	func _derive_dest(self: ArgumentParser, name: String) -> String {
 		if name.startswith("--") {
 			return name.substr(2, name.length()).replace("-", "_")
 		}
@@ -52,7 +52,7 @@ class ArgumentParser {
 		return name.replace("-", "_")
 	}
 
-	func add_argument(self, *names, **kwargs) {
+	func add_argument(self: ArgumentParser, *names: List, **kwargs: Map) -> Map {
 		name_list = []
 		first = ""
 		for n in names {
@@ -132,7 +132,7 @@ class ArgumentParser {
 		return arg_spec
 	}
 
-	func _usage(self) {
+	func _usage(self: ArgumentParser) -> String {
 		out = sstream.StringStream()
 		out << self.prog
 		for arg_spec in self.positionals {
@@ -148,7 +148,7 @@ class ArgumentParser {
 		return out.str()
 	}
 
-	func print_help(self) {
+	func print_help(self: ArgumentParser) -> None {
 		io.print(self._cat("usage: ", self._usage()))
 		if self.description != "" {
 			io.print("")
@@ -170,13 +170,13 @@ class ArgumentParser {
 		}
 	}
 
-	func _error(self, msg) {
+	func _error(self: ArgumentParser, msg: String) -> None {
 		self.exit_status = 2
 		io.stderr.write(self._cat("usage: ", self._usage(), "\n"))
 		io.stderr.write(self._cat(self.prog, ": error: ", msg, "\n"))
 	}
 
-	func _init_result(self, result, arg_spec) {
+	func _init_result(self: ArgumentParser, result: Map, arg_spec: Map) -> None {
 		d = arg_spec["dest"]
 		a = arg_spec["action"]
 		if arg_spec["default"] != None {
@@ -198,11 +198,11 @@ class ArgumentParser {
 		}
 	}
 
-	func _display(self, arg_spec) {
+	func _display(self: ArgumentParser, arg_spec: Map) -> String {
 		return pycp.String(", ").join(arg_spec["names"])
 	}
 
-	func _coerce(self, arg_spec, raw) {
+	func _coerce(self: ArgumentParser, arg_spec: Map, raw: String) -> Map {
 		out = pycp.Map()
 		out["ok"] = True
 		out["value"] = raw
@@ -233,7 +233,7 @@ class ArgumentParser {
 		return out
 	}
 
-	func parse_known_args(self, argv) {
+	func parse_known_args(self: ArgumentParser, argv: List) -> Map | None {
 		self.exit_status = 0
 		result = pycp.Map()
 		seen = pycp.Map()
@@ -367,7 +367,7 @@ class ArgumentParser {
 		return out
 	}
 
-	func parse_args(self, argv) {
+	func parse_args(self: ArgumentParser, argv: List) -> Map | None {
 		parsed = self.parse_known_args(argv)
 		if parsed == None {
 			return None

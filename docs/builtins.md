@@ -24,15 +24,18 @@ global `len`, `type`, `range`, etc. — use the corresponding module functions.
 | Module | Notable functions |
 | --- | --- |
 | `io` | `print`, `input`, `File`, `io.stdout`, `io.stdin`, `io.stderr` |
-| `pycp` | `insp`, `typeof`, `exec`, `range` (Python-style iterable range), and visibility decorators `private`/`public`/`readonly` |
+| `pycp` | `insp`, `typeof`, `exec`, `range`, `argv`, `Ellipsis`, type constructors (`String`, `Integer`, `Boolean`, `Float`, `Decimal`, `List`, `FixedList`, `Map`, `Object`), and visibility decorators |
 | `sstream` | `StringStream` — mutable string stream appended to with `<<` (C++ `std::stringstream` counterpart) |
 | `classtools` | `super`, and visibility decorators `private`/`public`/`readonly` |
 | `moduletools` | `this`, `as_program`, `as_library`, `role`, `is_program`, `is_library` |
 | `maths` | `abs`, `floor`, `ceil`, `round`, `pow`, `divmod`, `sqrt`, `exp`, `log`, `sin`, `cos`, `gcd`, `lcm`, `isqrt`, `factorial`, ... |
 | `os` | `mkdir`, `listdir`, `remove`, `rmdir`, `rename`, `copy`, `move`, `join`, `basename`, `dirname`, `exists`, `is_file`, `is_dir`, `stat`, `size`, `mtime`, `chmod`, `getenv`, `getcwd`, `chdir`, `exe_dir`, `stdlib_dir`, `system`, `run`, `File` |
 | `json` | `load`, `dump` |
-| `bytecode` | `compile`, `dump`, `eval_manifest`, `sanitize_module_name`, ... |
+| `bytecode` | `compile`, `dump`, `eval_manifest`, `load_set`, `aot_config`, `char_code`, `code_char`, `sanitize_module_name` |
 | `ast` | `parse`, `dump`, `type_of` |
+| `argparse` | `ArgumentParser` — pure-Pycp command-line parsing (see [argparse.md](argparse.md)) |
+| `typehints` | comment-only type names and type-expression objects (see [type-hints.md](type-hints.md)) |
+| `aot` | AST-structured AOT compiler, invoked with `pycp -m aot` (see [aot.md](aot.md)) |
 
 ### `io.print`
 

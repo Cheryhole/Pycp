@@ -750,6 +750,18 @@ Object* Instance::__right_shift__(Object* other) {
 	return dispatch_magic("__right_shift__", other);
 }
 
+Object* Instance::__or__(Object* other) {
+	return dispatch_magic("__or__", other);
+}
+
+Object* Instance::__xor__(Object* other) {
+	return dispatch_magic("__xor__", other);
+}
+
+Object* Instance::__and__(Object* other) {
+	return dispatch_magic("__and__", other);
+}
+
 Object* Instance::__less_than__(Object* other) {
 	return dispatch_magic("__less_than__", other);
 }

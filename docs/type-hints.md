@@ -8,16 +8,16 @@ Pycp supports Python-style type annotations, but they are **comments only**:
 - no bytecode or AOT instruction is emitted for an annotation.
 
 ```pycp
-x: int = 1
+x: Integer = 1
 name: "MyClass" = MyClass()
-unused: int          // no runtime binding is created
+unused: Integer     // no runtime binding is created
 
-func add(a: int, b: "int" = 2) -> "int" {
+func add(a: Integer, b: Integer = 2) -> Integer {
     return a + b
 }
 
 class Box {
-    value: int
+    value: Integer
 
     func __initialize__(self) {
         self.value = 5
@@ -29,11 +29,28 @@ class Box {
 
 | Form | Example |
 | --- | --- |
-| Name | `x: int`, `x: MyClass` |
-| Dotted name | `x: typehints.List` |
-| String | `x: "int"`, `x: "MyClass"` |
+| Name | `x: Integer`, `x: MyClass` |
+| Dotted name | `x: typehints.List`, `x: pycp.Boolean` |
+| String | `x: "MyClass"`, `x: "Integer | None"` |
 | Ellipsis | `x: ...` |
-| Subscript | `x: typehints.List[int]`, `x: Union[int, str]` |
+| Subscript | `x: typehints.List["String"]`, `x: Union["Integer", "String"]` |
+| Union | `x: Integer | None`, `x: a | b` |
+
+`None` is a valid type name without quotes. Use concrete Pycp type names where
+possible:
+
+```pycp
+import pycp
+from pycp import String, Integer
+
+count: Integer = 0
+name: String = "demo"
+flag: pycp.Boolean = True
+maybe: Map | None = None
+```
+
+Union annotations use the same `|` token as runtime bitwise-or, but are stored
+only as AST metadata (`TypeHintKind::Union`) and never evaluated.
 
 Annotations are accepted on:
 

@@ -5,9 +5,9 @@ from pycp import range
 import os
 from util import str_len, substr, find, str_less
 
-PYCP_VERSION = "1.0.0"
+PYCP_VERSION: String = "1.0.0"
 
-func _static_ext_module_name(fname) {
+func _static_ext_module_name(fname: String) -> String {
 	pos = find(fname, "PycpExt_")
 	if (pos != None) {
 		name = substr(fname, pos + 8, str_len(fname))
@@ -20,7 +20,7 @@ func _static_ext_module_name(fname) {
 	return ""
 }
 
-func _sort_strings(lst) {
+func _sort_strings(lst: List) -> List {
 	n = lst.length()
 	out = []
 	for si in range(n) {
@@ -46,7 +46,7 @@ func _sort_strings(lst) {
 	return out
 }
 
-func validate_sdk_root(root) {
+func validate_sdk_root(root: String) -> Map {
 	res = {}
 	res["valid"] = False
 	res["root"] = root
@@ -116,7 +116,7 @@ func validate_sdk_root(root) {
 	return res
 }
 
-func locate() {
+func locate() -> Map {
 	exe_dir = os.exe_dir()
 	cands = []
 	cands.append(exe_dir)

@@ -83,7 +83,10 @@ enum class BinaryOp : uint16_t {
 	LOGICAL_AND = 13,
 	// 左移（`<<`）/ 右移（`>>`）：经 ABI 分发到 __left_shift__ / __right_shift__
 	LSHIFT = 14,
-	RSHIFT = 15
+	RSHIFT = 15,
+	BIT_OR = 16,
+	BIT_XOR = 17,
+	BIT_AND = 18
 };
 
 // ============================================================
@@ -159,7 +162,8 @@ enum class TypeHintKind : uint16_t {
 	Attribute,
 	String,
 	Ellipsis,
-	Subscript
+	Subscript,
+	Union
 };
 
 struct TypeHint : Node {

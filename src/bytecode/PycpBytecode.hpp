@@ -123,7 +123,13 @@ enum class Op : uint8_t {
 
 	// continue 语句：跳到当前最内层循环的下一轮（由 codegen 回填，语义同 JUMP，
 	// 不改变栈）。编号接在 BINARY_RSHIFT 之后，不重排既有编号。
-	CONTINUE       = 0x5E
+	CONTINUE       = 0x5E,
+
+	// 按位运算（转调 ABI）：a b -> BitOr(a,b) / BitXor(a,b) / BitAnd(a,b)。
+	// 编号追加在 CONTINUE 之后，不重排既有编号。
+	BINARY_BIT_OR  = 0x5F,
+	BINARY_BIT_XOR = 0x60,
+	BINARY_BIT_AND = 0x61
 };
 
 // 比较子操作码（COMPARE_OP 的操作数）

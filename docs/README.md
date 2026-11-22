@@ -6,26 +6,54 @@ lexer (`src/parser/PycpLexer.l`), parser (`src/parser/PycpParser.y`), and runtim
 
 ## Feature index
 
+### Language fundamentals
+
 | Feature | Document |
 | --- | --- |
 | Comments | [comments.md](comments.md) |
-| Literals (strings, numbers, None/True/False) | [literals.md](literals.md) |
-| Strings (length, substr, predicates, replace/join) | [strings.md](strings.md) |
+| Literals (strings, numbers, None/True/False/ellipsis) | [literals.md](literals.md) |
 | Identifiers & keywords | [identifiers-and-keywords.md](identifiers-and-keywords.md) |
 | Variables & assignment | [variables-and-assignment.md](variables-and-assignment.md) |
-| Operators & precedence | [operators.md](operators.md) |
-| Control flow (if/elif/else, loop, for, match, break, continue) | [control-flow.md](control-flow.md) |
-| Functions (def, anonymous, closures) | [functions.md](functions.md) |
-| Parameters (*args, **kwargs, defaults, keyword-only) | [parameters.md](parameters.md) |
-| Type hints (comment-only annotations, ellipsis, typehints) | [type-hints.md](type-hints.md) |
-| Decorators & visibility (@private/@public/@readonly) | [decorators.md](decorators.md) |
-| Classes & inheritance | [classes.md](classes.md) |
-| Magic methods (operator/operator overloading) | [magic-methods.md](magic-methods.md) |
+| Strings | [strings.md](strings.md) |
 | Containers (List, FixedList, Map) | [containers.md](containers.md) |
-| Modules & packages (import, from, package.mpycp) | [modules.md](modules.md) |
-| Preprocessor (# directives) | [preprocessor.md](preprocessor.md) |
-| Standard library (no built-in functions/objects) | [builtins.md](builtins.md) |
-| argparse (command-line parsing) | [argparse.md](argparse.md) |
+| Control flow (if/elif/else, loop, for, match, break/continue) | [control-flow.md](control-flow.md) |
+| Preprocessor directives | [preprocessor.md](preprocessor.md) |
+
+### Expressions & operators
+
+| Feature | Document |
+| --- | --- |
+| Operators & precedence (arithmetic, comparison, logical, `in`, `not`, `of`, shifts, `|` / `^` / `&`) | [operators.md](operators.md) |
+| Type hints (`A | B`, `None`, `typehints`, AST-only metadata) | [type-hints.md](type-hints.md) |
+
+### Declarations & object model
+
+| Feature | Document |
+| --- | --- |
+| Functions & closures | [functions.md](functions.md) |
+| Parameters (*args, **kwargs, defaults, keyword-only) | [parameters.md](parameters.md) |
+| Decorators & visibility | [decorators.md](decorators.md) |
+| Classes & inheritance | [classes.md](classes.md) |
+| Magic methods | [magic-methods.md](magic-methods.md) |
+
+### Modules & standard library
+
+| Feature | Document |
+| --- | --- |
+| Modules & packages (import, from, package.mpycp, roles) | [modules.md](modules.md) |
+| Standard library overview | [builtins.md](builtins.md) |
+| argparse | [argparse.md](argparse.md) |
+
+### Tooling & runtime
+
+| Feature | Document |
+| --- | --- |
+| AOT compiler | [aot.md](aot.md) |
+| REPL | [repl.md](repl.md) |
+| Diagnostics | [diagnostics.md](diagnostics.md) |
+| C API / ABI | [c-api.md](c-api.md) |
+| Testing | [testing.md](testing.md) |
+| Performance | [performance.md](performance.md) |
 
 ## Quick orientation
 
@@ -37,7 +65,8 @@ important differences for readers of these docs:
   there is no `&&` / `||`. `not` / `!` is a unary operator. Precedence:
   `or` < `and` < `not` < comparison.
 - No augmented assignment (`+=`, `++`), no `while` (use `loop if`, or `loop { }` +
-  `break`), no ternary expression, no comparison chaining, no type hints.
+  `break`), no ternary expression, and no comparison chaining. Type hints are
+  accepted as comment-only AST metadata; see [type-hints.md](type-hints.md).
   `continue` is available and affects only the innermost loop.
 - Statements are separated by **newlines**; parentheses `() [] {}` allow implicit
   line continuation inside them.

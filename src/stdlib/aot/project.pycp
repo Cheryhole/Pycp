@@ -8,7 +8,7 @@ import pycp
 import sstream
 from util import sanitize_module_name, map_has, str_len
 
-func cmake_escape(s) {
+func cmake_escape(s: String) -> String {
 	out = sstream.StringStream()
 	for ch in s {
 		match ch {
@@ -20,7 +20,7 @@ func cmake_escape(s) {
 	return out.str()
 }
 
-func cmake_path(s) {
+func cmake_path(s: String) -> String {
 	out = sstream.StringStream()
 	for ch in s {
 		match ch {
@@ -32,11 +32,11 @@ func cmake_path(s) {
 	return out.str()
 }
 
-func module_target(name) {
+func module_target(name: String) -> String {
 	return "pycp_mod_" + sanitize_module_name(name)
 }
 
-func static_closure(start, modules, deps) {
+func static_closure(start: Integer, modules: List, deps: Object) -> String {
 	kinds = {}
 	for mt in modules {
 		kinds[mt["name"]] = mt["kind"]
@@ -71,7 +71,7 @@ func static_closure(start, modules, deps) {
 	return out
 }
 
-func emit_cmake(spec) {
+func emit_cmake(spec: Map) -> String {
 	sdk = spec["sdk"]
 	rt_shared = (spec["runtime_link"] == "shared")
 	exe = spec["name"]

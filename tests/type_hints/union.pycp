@@ -1,0 +1,10 @@
+import io
+import ast
+
+x: Integer | None = None
+y: a | b = 1
+io.print("value", x, y)
+
+node = ast.parse("x: Map | None\n", "u.pycp")
+io.print(ast.dump(node))
+io.print("UNION PASS")

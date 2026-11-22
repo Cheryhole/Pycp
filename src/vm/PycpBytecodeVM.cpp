@@ -689,6 +689,27 @@ Object* VM::execute(CodeObject* co,
 				push(res); Decref(res);
 				break;
 			}
+			case Op::BINARY_BIT_OR: {
+				Object* rhs = pop(); Object* lhs = pop();
+				Object* res = BitOr(lhs, rhs);
+				Decref(lhs); Decref(rhs);
+				push(res); Decref(res);
+				break;
+			}
+			case Op::BINARY_BIT_XOR: {
+				Object* rhs = pop(); Object* lhs = pop();
+				Object* res = BitXor(lhs, rhs);
+				Decref(lhs); Decref(rhs);
+				push(res); Decref(res);
+				break;
+			}
+			case Op::BINARY_BIT_AND: {
+				Object* rhs = pop(); Object* lhs = pop();
+				Object* res = BitAnd(lhs, rhs);
+				Decref(lhs); Decref(rhs);
+				push(res); Decref(res);
+				break;
+			}
 			case Op::UNARY_NEG: {
 				Object* v = pop();
 				Object* res = v->__negation__();

@@ -305,6 +305,21 @@ Object* RShift(Object* lhs, Object* rhs){
 	return lhs->__right_shift__(rhs);
 }
 
+Object* BitOr(Object* lhs, Object* rhs){
+	if (lhs == nullptr || rhs == nullptr) throw TypeError("Cannot bit-or null object.");
+	return lhs->__or__(rhs);
+}
+
+Object* BitXor(Object* lhs, Object* rhs){
+	if (lhs == nullptr || rhs == nullptr) throw TypeError("Cannot bit-xor null object.");
+	return lhs->__xor__(rhs);
+}
+
+Object* BitAnd(Object* lhs, Object* rhs){
+	if (lhs == nullptr || rhs == nullptr) throw TypeError("Cannot bit-and null object.");
+	return lhs->__and__(rhs);
+}
+
 Object* Compare(Object* lhs, Object* rhs, int op){
 	if (lhs == nullptr || rhs == nullptr)
 		throw TypeError("Cannot compare null object.");

@@ -5,7 +5,7 @@
 // PycpAotSupport —— AOT 生成代码公共支撑头（header-only）
 // ---------------------------------------------------------------------
 // 生成文件 #include "abi/PycpAotSupport.hpp" 后即可获得：
-//   * PycpOwned / PycpFastStack / pycp_push / pycp_pop
+//   * Pycp::AotSupport::Owned / FastStack / pycp_push / pycp_pop
 //   * CAPI 句柄桥接 / pycp_call_attr / CppIterableAdapter
 //   * pycp_push_global / pycp_release_frame
 //   * PYCP_IF / PYCP_ELIF / PYCP_ELSE 条件宏
@@ -282,12 +282,7 @@ inline void release_frame(std::shared_ptr<::Pycp::BC::Environment>& env) {
 } // namespace AotSupport
 } // namespace Pycp
 
-// 兼容 AOT 既有生成片段的短名；这些名称仅供生成代码使用。
-using PycpOwned = Pycp::AotSupport::Owned;
-
-template <std::size_t N>
-using PycpFastStack = Pycp::AotSupport::FastStack<N>;
-
+// 具名 helper：生成代码只调用这些函数，不依赖类型别名或 using namespace。
 template <typename S>
 inline void pycp_push(S& st, ::Pycp::Object* p) {
 	Pycp::AotSupport::push(st, p);
@@ -299,7 +294,7 @@ inline void pycp_push_owned(S& st, ::Pycp::Object* p) {
 }
 
 template <typename S>
-inline PycpOwned pycp_pop(S& st) {
+inline ::Pycp::AotSupport::Owned pycp_pop(S& st) {
 	return Pycp::AotSupport::pop(st);
 }
 
@@ -309,13 +304,11 @@ inline void pycp_push_global(S& st, Pycp::AotSupport::NamespaceMap* ns,
 	Pycp::AotSupport::push_global(st, ns, name, src, line);
 }
 
-using PycpNativeBindResult = Pycp::AotSupport::NativeBindResult;
-
 inline bool pycp_bind_native_args(::Pycp::Object* function_object,
                                   ::Pycp::Object* receiver,
                                   ::Pycp::FixedList* args,
                                   ::Pycp::Map* kwargs,
-                                  PycpNativeBindResult& out) {
+                                  ::Pycp::AotSupport::NativeBindResult& out) {
 	return Pycp::AotSupport::bind_native_args(function_object, receiver,
 	                                           args, kwargs, out);
 }
@@ -324,7 +317,7 @@ inline bool pycp_bind_native_args_kwargs(::Pycp::Object* function_object,
                                          ::Pycp::Object* receiver,
                                          ::Pycp::FixedList* args,
                                          ::Pycp::Map* kwargs,
-                                         PycpNativeBindResult& out) {
+                                         ::Pycp::AotSupport::NativeBindResult& out) {
 	return Pycp::AotSupport::bind_native_args_kwargs(function_object, receiver,
 	                                                  args, kwargs, out);
 }
@@ -369,41 +362,41 @@ inline ::Pycp::Extension::ArgResult pycp_bind(::Pycp::FixedList* args,
 }
 
 // 把 ArgResult 槽位提升为 Owned（槽位为 Borrowed，仅调用期有效）。
-inline PycpOwned pycp_own(::Pycp::Object* borrowed) {
+inline ::Pycp::AotSupport::Owned pycp_own(::Pycp::Object* borrowed) {
 	if (borrowed != nullptr) ::Pycp::Incref(borrowed);
-	return PycpOwned(borrowed);
+	return ::Pycp::AotSupport::Owned(borrowed);
 }
 
 // 逻辑 and / or：保持 Pycp 语义（短路、返回操作数本身）。
 // 两个操作数先求值（生成代码把它们存成 Owned），此处只做真值分派。
-inline PycpOwned pycp_and(const PycpOwned& a, const PycpOwned& b) {
+inline ::Pycp::AotSupport::Owned pycp_and(const ::Pycp::AotSupport::Owned& a, const ::Pycp::AotSupport::Owned& b) {
 	if (::Pycp::is_true(a.get())) return b;
 	return a;
 }
-inline PycpOwned pycp_or(const PycpOwned& a, const PycpOwned& b) {
+inline ::Pycp::AotSupport::Owned pycp_or(const ::Pycp::AotSupport::Owned& a, const ::Pycp::AotSupport::Owned& b) {
 	if (::Pycp::is_true(a.get())) return a;
 	return b;
 }
 
 // 成员访问：obj.attr -> Owned（GetAttr 统一走 ABI）。
-inline PycpOwned pycp_getattr(::Pycp::Object* obj, const char* name) {
-	return PycpOwned(::Pycp::GetAttr(obj, name));
+inline ::Pycp::AotSupport::Owned pycp_getattr(::Pycp::Object* obj, const char* name) {
+	return ::Pycp::AotSupport::Owned(::Pycp::GetAttr(obj, name));
 }
 
 // 模块方法调用：GetAttr(mod, name) -> Call（传统路径，不用 view/facade）。
 template <typename... A>
-inline PycpOwned pycp_call_method(::Pycp::Object* mod, const char* name, A... args) {
-	PycpOwned fn = pycp_getattr(mod, name);
+inline ::Pycp::AotSupport::Owned pycp_call_method(::Pycp::Object* mod, const char* name, A... args) {
+	::Pycp::AotSupport::Owned fn = pycp_getattr(mod, name);
 	::Pycp::Object* raw_argv[sizeof...(args) > 0 ? sizeof...(args) : 1] = {
 	    ::Pycp::interop_detail::as_object_ptr(args)...};
 	// 用 CallKw（空 kwargs）：同时支持 Function 与 Class 构造器（Call 不支持 Class）。
-	return PycpOwned(::Pycp::CallKw(fn.get(), raw_argv, sizeof...(args),
+	return ::Pycp::AotSupport::Owned(::Pycp::CallKw(fn.get(), raw_argv, sizeof...(args),
 	                                 ::Pycp::Extension::EmptyKwargs()));
 }
 
 // 带位置信息的模块方法调用（属性不存在时补源码位置）。
 template <typename... A>
-inline PycpOwned pycp_call_method_at(::Pycp::Object* mod, const char* name,
+inline ::Pycp::AotSupport::Owned pycp_call_method_at(::Pycp::Object* mod, const char* name,
                                      const char* src, int line, A... args) {
 	::Pycp::Object* fn = nullptr;
 	try {
@@ -412,21 +405,21 @@ inline PycpOwned pycp_call_method_at(::Pycp::Object* mod, const char* name,
 		::Pycp::RethrowWithPosition(src, line);
 		throw;
 	}
-	PycpOwned fn_own(fn);
+	::Pycp::AotSupport::Owned fn_own(fn);
 	::Pycp::Object* raw_argv[sizeof...(args) > 0 ? sizeof...(args) : 1] = {
 	    ::Pycp::interop_detail::as_object_ptr(args)...};
-	return PycpOwned(::Pycp::CallKw(fn_own.get(), raw_argv, sizeof...(args),
+	return ::Pycp::AotSupport::Owned(::Pycp::CallKw(fn_own.get(), raw_argv, sizeof...(args),
 	                                 ::Pycp::Extension::EmptyKwargs()));
 }
 
 // 通用调用（callee 可能是 Function / Class）：同样走 CallKw。
-inline PycpOwned pycp_call(::Pycp::Object* callee, ::Pycp::Object** argv, std::size_t argc) {
-	return PycpOwned(::Pycp::CallKw(callee, argv, argc,
+inline ::Pycp::AotSupport::Owned pycp_call(::Pycp::Object* callee, ::Pycp::Object** argv, std::size_t argc) {
+	return ::Pycp::AotSupport::Owned(::Pycp::CallKw(callee, argv, argc,
 	                                 ::Pycp::Extension::EmptyKwargs()));
 }
 
 // 名字解析兜底：先查帧（闭包捕获），再查模块命名空间（顶层绑定 / match 绑定）。
-inline PycpOwned pycp_lookup(::Pycp::Object* self, ::Pycp::Object* mod,
+inline ::Pycp::AotSupport::Owned pycp_lookup(::Pycp::Object* self, ::Pycp::Object* mod,
                              const char* name, const char* src, int line) {
 	auto* frame = dynamic_cast<::Pycp::FrameContext*>(self);
 	if (frame != nullptr) {
@@ -471,7 +464,7 @@ inline ::Pycp::Object* pycp_make_closure(
 }
 
 // 全局名访问（模块命名空间）：直接查命名空间，未定义统一抛 NameError（带位置）。
-inline PycpOwned pycp_global(::Pycp::Object* mod, const char* name,
+inline ::Pycp::AotSupport::Owned pycp_global(::Pycp::Object* mod, const char* name,
                              const char* src, int line) {
 	auto* m = static_cast<::Pycp::Module*>(mod);
 	if (m != nullptr) {

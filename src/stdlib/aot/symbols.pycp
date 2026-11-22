@@ -9,16 +9,16 @@ import sstream
 from util import map_has
 from model import node_type, stmts, expr_name
 
-func _name_set() { return {} }
+func _name_set() -> Map { return {} }
 
-func _add(set, name) {
+func _add(set: Object, name: String) -> None {
 	if (name == "") { return None }
 	set[name] = True
 }
 
 // ---- 赋值目标收集 ----
 
-func collect_target(target, out) {
+func collect_target(target: Object, out: Map) -> None {
 	t = node_type(target)
 	if (t == "IdentifierExpression") {
 		_out_add(out, pycp.String(target.name))
@@ -30,18 +30,18 @@ func collect_target(target, out) {
 	}
 }
 
-func _out_add(out, name) {
+func _out_add(out: Map, name: String) -> None {
 	out[name] = True
 }
 
 // 从表达式中递归收集 match 绑定名（作为局部名）。
-func collect_expr_match_binds(e, out) {
+func collect_expr_match_binds(e: Object, out: Map) -> None {
 	if (e == None) { return None }
 	t = node_type(e)
 	if (t == "MatchExpression") {
 		for br in e.branches {
 			bn = pycp.String(br.bind_name)
-			if (bn == "None") {
+			if (bn == None) {
 				// 无绑定名
 			} else {
 				_add(out, bn)
@@ -60,7 +60,7 @@ func collect_expr_match_binds(e, out) {
 	}
 }
 
-func collect_stmt_targets(st, out) {
+func collect_stmt_targets(st: Object, out: Map) -> None {
 	t = node_type(st)
 	if (t == "AssignmentStatement") {
 		collect_target(st.target, out)
@@ -83,7 +83,7 @@ func collect_stmt_targets(st, out) {
 	} elif (t == "MatchExpression") {
 		for br in st.branches {
 			bn = pycp.String(br.bind_name)
-			if (bn == "None") {
+			if (bn == None) {
 				// 无绑定名
 			} else {
 				_add(out, bn)
@@ -93,7 +93,7 @@ func collect_stmt_targets(st, out) {
 	}
 }
 
-func collect_block_targets(block, out) {
+func collect_block_targets(block: Object, out: Map) -> None {
 	for st in stmts(block) {
 		collect_stmt_targets(st, out)
 	}
@@ -101,7 +101,7 @@ func collect_block_targets(block, out) {
 
 // ---- 表达式中的名字使用 ----
 
-func collect_expr_uses(e, out) {
+func collect_expr_uses(e: Object, out: Map) -> None {
 	if (e == None) { return None }
 	t = node_type(e)
 	if (t == "IdentifierExpression") {
@@ -138,7 +138,7 @@ func collect_expr_uses(e, out) {
 	// 其自由变量分析在 analyze_function 内按闭包判据进行。
 }
 
-func collect_stmt_uses(st, out) {
+func collect_stmt_uses(st: Object, out: Map) -> None {
 	t = node_type(st)
 	if (t == "AssignmentStatement") {
 		collect_expr_uses(st.value, out)
@@ -169,7 +169,7 @@ func collect_stmt_uses(st, out) {
 	}
 }
 
-func collect_stmt_uses_as_match(st, out) {
+func collect_stmt_uses_as_match(st: Object, out: Map) -> None {
 	collect_expr_uses(st.scrutinee, out)
 	for br in st.branches {
 		if (br.guard != None) { collect_expr_uses(br.guard, out) }
@@ -177,7 +177,7 @@ func collect_stmt_uses_as_match(st, out) {
 	}
 }
 
-func collect_block_uses(block, out) {
+func collect_block_uses(block: Object, out: Map) -> None {
 	for st in stmts(block) {
 		collect_stmt_uses(st, out)
 	}
@@ -185,7 +185,7 @@ func collect_block_uses(block, out) {
 
 // ---- 单函数分析 ----
 
-func analyze_function(fn, globals, parent_locals) {
+func analyze_function(fn: Object, globals: Map, parent_locals: Object) -> Map {
 	locals_ = _name_set()
 	uses = _name_set()
 
@@ -218,7 +218,7 @@ func analyze_function(fn, globals, parent_locals) {
 }
 
 // 兜底绑定名扫描：递归遍历语句/表达式，收集所有 MatchExpression 的 bind_name。
-func _walk_stmt_binds(block, out) {
+func _walk_stmt_binds(block: Object, out: Map) -> None {
 	for st in stmts(block) {
 		t = node_type(st)
 		if (t == "ReturnStatement") { _walk_expr_binds(st.expression, out) }
@@ -234,13 +234,13 @@ func _walk_stmt_binds(block, out) {
 	}
 }
 
-func _walk_expr_binds(e, out) {
+func _walk_expr_binds(e: Object, out: Map) -> None {
 	if (e == None) { return None }
 	t = node_type(e)
 	if (t == "MatchExpression") {
 		for br in e.branches {
 			bn = pycp.String(br.bind_name)
-			if (bn == "None") {
+			if (bn == None) {
 				// 无绑定名
 			} else {
 				_add(out, bn)
@@ -261,7 +261,7 @@ func _walk_expr_binds(e, out) {
 }
 
 // 顶层全局名集合：import 绑定名 + 顶层赋值目标 + 顶层函数名 + 类名。
-func _import_bind_name(nm) {
+func _import_bind_name(nm: String) -> String {
 	out = sstream.StringStream()
 	for ch in nm {
 		if (ch == ".") { break }
@@ -270,7 +270,7 @@ func _import_bind_name(nm) {
 	return out.str()
 }
 
-func collect_globals(program) {
+func collect_globals(program: Object) -> Map {
 	g = _name_set()
 	for st in stmts(program) {
 		t = node_type(st)

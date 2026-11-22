@@ -115,6 +115,12 @@ PYCP_API Object* Pow(Object* lhs, Object* rhs);
 PYCP_API Object* LShift(Object* lhs, Object* rhs);
 PYCP_API Object* RShift(Object* lhs, Object* rhs);
 
+// 按位运算：统一分发到左操作数的 __or__ / __xor__ / __and__。
+// 名称使用 BitOr/BitXor/BitAnd，避免与 AotSupport 中逻辑 Or/And 冲突。
+PYCP_API Object* BitOr(Object* lhs, Object* rhs);
+PYCP_API Object* BitXor(Object* lhs, Object* rhs);
+PYCP_API Object* BitAnd(Object* lhs, Object* rhs);
+
 // 比较：op 取值 0~5（LT/LE/EQ/NE/GT/GE），内部按 op 分发到对应比较虚函数。
 // 返回 Owned Boolean（True/False）。
 // 异类型时 EQ→False、NE→True，其余抛 TypeError（与 VM COMPARE_OP 语义一致）。

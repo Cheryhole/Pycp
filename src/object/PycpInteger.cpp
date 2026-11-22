@@ -273,6 +273,26 @@ Object* Integer::__right_shift__(Object* other){
 	return New<Integer>(static_cast<int64_t>(r));
 }
 
+// 按位运算：仅接受整数族（Boolean 继承 Integer），返回 Integer。
+// Float / Decimal 走 Object 默认实现并抛 TypeError（与 Python 一致）。
+Object* Integer::__or__(Object* other){
+	auto* rhs = dynamic_cast<Integer*>(other);
+	if (rhs == nullptr) throw TypeError("Unsupported to bit-or.");
+	return New<Integer>(this->_value | rhs->_value);
+}
+
+Object* Integer::__xor__(Object* other){
+	auto* rhs = dynamic_cast<Integer*>(other);
+	if (rhs == nullptr) throw TypeError("Unsupported to bit-xor.");
+	return New<Integer>(this->_value ^ rhs->_value);
+}
+
+Object* Integer::__and__(Object* other){
+	auto* rhs = dynamic_cast<Integer*>(other);
+	if (rhs == nullptr) throw TypeError("Unsupported to bit-and.");
+	return New<Integer>(this->_value & rhs->_value);
+}
+
 // 比较运算符：支持数值族（Integer/Boolean/Float/Decimal）。返回 Owned
 // Boolean（True/False），与相等/不等及 ABI Compare 的结果类型一致。
 Object* Integer::__less_than__(Object* other){
@@ -396,6 +416,9 @@ const std::vector<MethodEntry>& Integer_method_table() {
 		{"__power__",            nullptr},
 		{"__left_shift__",       nullptr},
 		{"__right_shift__",      nullptr},
+		{"__or__",               nullptr},
+		{"__xor__",              nullptr},
+		{"__and__",              nullptr},
 		{"__float__",            nullptr},
 		{"__less_than__",        nullptr},
 		{"__less_equal__",       nullptr},

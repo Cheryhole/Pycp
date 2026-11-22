@@ -55,6 +55,9 @@ const char* op_name(Op op) {
 		case Op::MATCH_ERROR:   return "MATCH_ERROR";
 		case Op::BINARY_LSHIFT: return "BINARY_LSHIFT";
 		case Op::BINARY_RSHIFT: return "BINARY_RSHIFT";
+		case Op::BINARY_BIT_OR:  return "BINARY_BIT_OR";
+		case Op::BINARY_BIT_XOR: return "BINARY_BIT_XOR";
+		case Op::BINARY_BIT_AND: return "BINARY_BIT_AND";
 		case Op::CONTINUE:       return "CONTINUE";
 		default:                return "UNKNOWN";
 	}

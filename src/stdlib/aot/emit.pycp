@@ -20,7 +20,7 @@ from constants import new_pool, pool_add_literal, pool_emit, c_ref
 // 发射上下文
 // ---------------------------------------------------------------------
 
-func new_ctx(module_name, source_path, globals) {
+func new_ctx(module_name: String, source_path: String, globals: Map) -> Map {
 	ctx = {}
 	ctx["module"] = module_name
 	ctx["source"] = source_path
@@ -41,39 +41,39 @@ func new_ctx(module_name, source_path, globals) {
 	return ctx
 }
 
-func next_temp(ctx) {
+func next_temp(ctx: Map) -> String {
 	i = ctx["temp"]
 	ctx["temp"] = i + 1
 	return "t" + pycp.String(i)
 }
 
-func emit(ctx, text) {
+func emit(ctx: Map, text: String) -> None {
 	ctx["out"] << text
 }
 
-func emitln(ctx, text) {
+func emitln(ctx: Map, text: String) -> None {
 	ctx["out"] << text << "\n"
 }
 
-func src_lit(ctx) {
+func src_lit(ctx: Map) -> String {
 	return cpp_string_literal(pycp.String(ctx["source"]))
 }
 
 // C++ 标识符：module 名清洗后前缀 + 原名清洗。
-func cpp_id(s) {
+func cpp_id(s: String) -> String {
 	return sanitize_identifier(s)
 }
 
-func cpp_bool(v) {
+func cpp_bool(v: Object) -> String {
 	if (v == True) { return "true" }
 	return "false"
 }
 
-func fn_symbol(idx) {
+func fn_symbol(idx: Integer) -> String {
 	return "pycp_fn_" + pycp.String(idx)
 }
 
-func mod_init_symbol(module_name) {
+func mod_init_symbol(module_name: String) -> String {
 	return "PycpModule_" + sanitize_module_name(module_name)
 }
 
@@ -81,7 +81,7 @@ func mod_init_symbol(module_name) {
 // 表达式发射：返回已注册到 __scope 的 Pycp::Object* 表达式字符串。
 // ---------------------------------------------------------------------
 
-func emit_expr(ctx, e, indent, locals_) {
+func emit_expr(ctx: Map, e: Object, indent: String, locals_: Map) -> String {
 	t = node_type(e)
 	if (t == "IntegerLiteral" or t == "StringLiteral" or t == "BooleanLiteral" or t == "NoneLiteral" or t == "FloatLiteral" or t == "DecimalLiteral") {
 		idx = pool_add_literal(ctx["pool"], e)
@@ -98,7 +98,7 @@ func emit_expr(ctx, e, indent, locals_) {
 		if (map_has(locals_, name)) {
 			return "__scope.retain(" + cpp_id(name) + ")"
 		}
-		if (e.name == "None") { return "__scope.retain(Pycp::None::instance)" }
+		if (e.name == None) { return "__scope.retain(Pycp::None::instance)" }
 		if (e.name == "True") { return "__scope.retain(Pycp::Boolean::True())" }
 		if (e.name == "False") { return "__scope.retain(Pycp::Boolean::False())" }
 		return "__scope.retain(self[" + cpp_string_literal(name) + "])"
@@ -159,7 +159,7 @@ func emit_expr(ctx, e, indent, locals_) {
 	return "__scope.retain(Pycp::None::instance)"
 }
 
-func emit_binary(ctx, op, lhs, rhs, indent) {
+func emit_binary(ctx: Map, op: Object, lhs: Object, rhs: Object, indent: String) -> String {
 	// 两个操作数先落到独立局部，保证 C++17 左到右求值。
 	lv = next_temp(ctx)
 	rv = next_temp(ctx)
@@ -172,6 +172,9 @@ func emit_binary(ctx, op, lhs, rhs, indent) {
 	if (op == "POWER") { return "__scope.own(Pycp::Pow(" + lv + ", " + rv + "))" }
 	if (op == "LSHIFT") { return "__scope.own(Pycp::LShift(" + lv + ", " + rv + "))" }
 	if (op == "RSHIFT") { return "__scope.own(Pycp::RShift(" + lv + ", " + rv + "))" }
+	if (op == "BIT_OR") { return "__scope.own(Pycp::BitOr(" + lv + ", " + rv + "))" }
+	if (op == "BIT_XOR") { return "__scope.own(Pycp::BitXor(" + lv + ", " + rv + "))" }
+	if (op == "BIT_AND") { return "__scope.own(Pycp::BitAnd(" + lv + ", " + rv + "))" }
 	if (op == "IS_IN") { return "__scope.own(Pycp::Contains(" + rv + ", " + lv + "))" }
 	if (op == "LOGICAL_AND") { return "__scope.own(Pycp::And(" + lv + ", " + rv + "))" }
 	if (op == "LOGICAL_OR") { return "__scope.own(Pycp::Or(" + lv + ", " + rv + "))" }
@@ -188,7 +191,7 @@ func emit_binary(ctx, op, lhs, rhs, indent) {
 	return "__scope.retain(Pycp::None::instance)"
 }
 
-func emit_call(ctx, e, indent, locals_) {
+func emit_call(ctx: Map, e: Object, indent: String, locals_: Map) -> String {
 	callee = e.callee
 	ct = node_type(callee)
 	// 模块方法：os.listdir(path) → Pycp::Call(os, "listdir", path)。
@@ -230,7 +233,7 @@ func emit_call(ctx, e, indent, locals_) {
 	return "__scope.own(Pycp::CallKw(" + fn + ", " + argv + ".data(), " + pycp.String(nargs) + ", static_cast<Pycp::Map*>(" + kwv + ")))"
 }
 
-func join_parts(parts, sep) {
+func join_parts(parts: List, sep: String) -> String {
 	out = sstream.StringStream()
 	first = True
 	for p in parts {
@@ -249,7 +252,7 @@ func join_parts(parts, sep) {
 // ---------------------------------------------------------------------
 
 // spec 项 -> C++ Arg 工厂行。
-func emit_arg_specs(ctx, specs, start_idx, indent) {
+func emit_arg_specs(ctx: Map, specs: Object, start_idx: Integer, indent: String) -> None {
 	out = sstream.StringStream()
 	emitted = 0
 	for si in range(specs.length()) {
@@ -284,7 +287,7 @@ func emit_arg_specs(ctx, specs, start_idx, indent) {
 }
 
 // with_keywords 标记：是否存在关键字-only / **kwargs 形参。
-func has_keyword_params(specs) {
+func has_keyword_params(specs: Object) -> Boolean {
 	for sp in specs {
 		k = pycp.String(sp["kind"])
 		if (k == "VarKeyword" or k == "KeywordOnly" or k == "KeywordOnlyDefault") { return True }
@@ -294,7 +297,7 @@ func has_keyword_params(specs) {
 
 // 是否需要三参关键字签名：声明层有关键字形参，或任一调用点传了关键字实参。
 // （后者不可省：普通具名形参同样允许 f(x=1)。）
-func needs_kw(ctx, fn, fname) {
+func needs_kw(ctx: Map, fn: Object, fname: String) -> Boolean {
 	if (has_keyword_params(function_specs(fn)) == True) { return True }
 	return map_has(ctx["kw_calls"], fname)
 }
@@ -302,13 +305,13 @@ func needs_kw(ctx, fn, fname) {
 // 生成函数 wrapper（扩展形态）：(pycp_self, args, kwargs) + CompileArgs + BindLanguage。
 // 脚本 self（方法首参）与 pycp_self（C 参数）分离，避免名字冲突。
 // 闭包捕获经 pycp_self 作为 FrameContext 读取。
-func block_terminates(block) {
+func block_terminates(block: Object) -> Boolean {
 	body = stmts(block)
 	if (body.length() == 0) { return False }
 	return node_type(body[body.length() - 1]) == "ReturnStatement"
 }
 
-func emit_function(ctx, fn, idx, fn_name, indent) {
+func emit_function(ctx: Map, fn: Object, idx: Integer, fn_name: String, indent: String) -> None {
 	specs = function_specs(fn)
 	analysis = analyze_function(fn, ctx["globals"], None)
 	locals_ = analysis["locals"]
@@ -381,13 +384,13 @@ func emit_function(ctx, fn, idx, fn_name, indent) {
 }
 
 // 语句块发射。
-func emit_block(ctx, block, indent, locals_) {
+func emit_block(ctx: Map, block: Object, indent: String, locals_: Map) -> None {
 	for st in stmts(block) {
 		emit_stmt(ctx, st, indent, locals_)
 	}
 }
 
-func emit_stmt(ctx, st, indent, locals_) {
+func emit_stmt(ctx: Map, st: Object, indent: String, locals_: Map) -> None {
 	t = node_type(st)
 	if (t == "TypeHintStatement") {
 		return None
@@ -440,7 +443,7 @@ func emit_stmt(ctx, st, indent, locals_) {
 	}
 }
 
-func emit_if(ctx, st, indent, locals_) {
+func emit_if(ctx: Map, st: Object, indent: String, locals_: Map) -> None {
 	// 先把所有分支条件求值到布尔临时（emit_expr 可能发射声明语句），
 	// 再用纯布尔条件构造连续的 if / else if 链。
 	conds = []
@@ -470,7 +473,7 @@ func emit_if(ctx, st, indent, locals_) {
 	}
 }
 
-func emit_foreach(ctx, st, indent, locals_) {
+func emit_foreach(ctx: Map, st: Object, indent: String, locals_: Map) -> None {
 	it = emit_expr(ctx, st.iterable, indent, locals_)
 	itv = next_temp(ctx)
 	emitln(ctx, indent + "Pycp::Object* " + itv + " = " + it + ";")
@@ -488,7 +491,7 @@ func emit_foreach(ctx, st, indent, locals_) {
 
 // 函数表达式（闭包）：把函数体提升到模块级 wrapper（C++ 不允许嵌套函数定义），
 // 捕获变量由外层在表达式位置写入 FrameContext。
-func emit_func_expr(ctx, fn, indent, locals_) {
+func emit_func_expr(ctx: Map, fn: Object, indent: String, locals_: Map) -> None {
 	idx = ctx["func_names"].length() + ctx["pending"].length()
 	if (idx >= ctx["func_counter"]) { ctx["func_counter"] = idx + 1 }
 	name = function_name(fn)
@@ -531,7 +534,7 @@ func emit_func_expr(ctx, fn, indent, locals_) {
 }
 
 // 冲刷待发射的嵌套函数（在模块级输出）。
-func flush_pending(ctx) {
+func flush_pending(ctx: Map) -> None {
 	for i in range(ctx["pending"].length()) {
 		e = ctx["pending"][i]
 		emit_function(ctx, e["fn"], e["idx"], pycp.String(e["name"]), "    ")
@@ -543,7 +546,7 @@ func flush_pending(ctx) {
 // 类发射：复用 Class / Instance / BoundMethod，方法为统一 wrapper。
 // ---------------------------------------------------------------------
 
-func emit_class(ctx, cdef, idx) {
+func emit_class(ctx: Map, cdef: Object, idx: Integer) -> None {
 	name = pycp.String(cdef.name)
 	sym = "make_class_" + pycp.String(idx)
 
@@ -592,7 +595,7 @@ func emit_class(ctx, cdef, idx) {
 // 模块级语句发射
 // ---------------------------------------------------------------------
 
-func emit_top_stmt(ctx, st, indent) {
+func emit_top_stmt(ctx: Map, st: Object, indent: String) -> None {
 	t = node_type(st)
 	if (t == "TypeHintStatement") {
 		return None
@@ -639,7 +642,7 @@ func emit_top_stmt(ctx, st, indent) {
 // 完整模块发射
 // ---------------------------------------------------------------------
 
-func emit_module(ctx, module_name, program, is_entry, is_program, known_modules, is_package) {
+func emit_module(ctx: Map, module_name: String, program: Object, is_entry: Boolean, is_program: Boolean, known_modules: Object, is_package: Boolean) -> None {
 	// 两阶段：先把全部代码生成到临时流（此过程会填充常量池），
 	// 再把「头部 + 完整常量池 + 临时流」拼成最终文件。
 	real_out = ctx["out"]
@@ -752,7 +755,7 @@ func emit_module(ctx, module_name, program, is_entry, is_program, known_modules,
 	ctx["out"] << body.str()
 }
 
-func emit_main(ctx, module_name, is_program) {
+func emit_main(ctx: Map, module_name: String, is_program: Boolean) -> None {
 	emitln(ctx, "// program entry")
 	emitln(ctx, "int main(int argc, char** argv) {")
 	emitln(ctx, "    Pycp::Initialize();")
@@ -795,7 +798,7 @@ func emit_main(ctx, module_name, is_program) {
 }
 
 // 扫描顶层：登记所有函数 / 类，以便前向声明完备。
-func prescan_program(ctx, program) {
+func prescan_program(ctx: Map, program: Object) -> None {
 	for st in stmts(program) {
 		t = node_type(st)
 		if (t == "AssignmentStatement") {
@@ -820,7 +823,7 @@ func prescan_program(ctx, program) {
 	}
 }
 
-func emit_one_module(name, source_path, program, is_entry, is_program, known_modules, is_package) {
+func emit_one_module(name: String, source_path: String, program: Object, is_entry: Boolean, is_program: Boolean, known_modules: Object, is_package: Boolean) -> String {
 	globals_ = collect_globals(program)
 	ctx = new_ctx(pycp.String(name), pycp.String(source_path), globals_)
 	for st in stmts(program) {
@@ -847,7 +850,7 @@ func emit_one_module(name, source_path, program, is_entry, is_program, known_mod
 
 // match 表达式发射：以 if/else if 链实现四种模式。
 // 所有绑定名预先绑定到 scrutinee（守卫中可直接引用），保证 if 链连续。
-func emit_match(ctx, e, indent, locals_) {
+func emit_match(ctx: Map, e: Object, indent: String, locals_: Map) -> None {
 	scrutinee = emit_expr(ctx, e.scrutinee, indent, locals_)
 	sv = next_temp(ctx)
 	emitln(ctx, indent + "Pycp::Object* " + sv + " = " + scrutinee + ";")
@@ -898,7 +901,7 @@ func emit_match(ctx, e, indent, locals_) {
 }
 
 // 递归收集块/表达式中的 match 绑定名（生成器侧兜底，避免符号分析漏收）。
-func collect_match_binds_block(block, out) {
+func collect_match_binds_block(block: Object, out: Map) -> None {
 	for st in stmts(block) {
 		t = node_type(st)
 		if (t == "ReturnStatement" or t == "ExpressionStatement") {
@@ -917,13 +920,13 @@ func collect_match_binds_block(block, out) {
 	}
 }
 
-func collect_match_binds_expr(e, out) {
+func collect_match_binds_expr(e: Object, out: Map) -> None {
 	if (e == None) { return None }
 	t = node_type(e)
 	if (t == "MatchExpression") {
 		for br in e.branches {
 			bn = pycp.String(br.bind_name)
-			if (bn == "None") {
+			if (bn == None) {
 				// 无绑定
 			} else {
 				out[bn] = True

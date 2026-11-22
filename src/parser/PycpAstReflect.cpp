@@ -98,6 +98,9 @@ const char* BinaryOpName(BinaryOp op) {
 		case BinaryOp::IS_IN:         return "IS_IN";
 		case BinaryOp::LSHIFT:        return "LSHIFT";
 		case BinaryOp::RSHIFT:        return "RSHIFT";
+		case BinaryOp::BIT_OR:        return "BIT_OR";
+		case BinaryOp::BIT_XOR:       return "BIT_XOR";
+		case BinaryOp::BIT_AND:       return "BIT_AND";
 		case BinaryOp::LOGICAL_OR:    return "LOGICAL_OR";
 		case BinaryOp::LOGICAL_AND:   return "LOGICAL_AND";
 	}
@@ -120,6 +123,7 @@ const char* TypeHintKindName(TypeHintKind k) {
 		case TypeHintKind::String:    return "String";
 		case TypeHintKind::Ellipsis:  return "Ellipsis";
 		case TypeHintKind::Subscript: return "Subscript";
+		case TypeHintKind::Union:     return "Union";
 	}
 	return "UNKNOWN";
 }

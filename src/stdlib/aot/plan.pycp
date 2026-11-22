@@ -6,7 +6,7 @@ from pycp import range
 import pycp
 from util import map_has, list_has, join_sep
 
-func build_plan(modules_list, deps_map, entry, default_kind, overrides, strict_names, cli_static_names) {
+func build_plan(modules_list: List, deps_map: Map, entry: Object, default_kind: String, overrides: Map, strict_names: List, cli_static_names: List) -> Map {
 	out_kinds = {}
 	out_reasons = {}
 	conflicts = []

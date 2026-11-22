@@ -161,6 +161,18 @@ Object* Object::__right_shift__([[maybe_unused]] Object* other){
   throw TypeError("Unsupported to right shift.");
 }
 
+Object* Object::__or__([[maybe_unused]] Object* other){
+  throw TypeError("Unsupported to bit-or.");
+}
+
+Object* Object::__xor__([[maybe_unused]] Object* other){
+  throw TypeError("Unsupported to bit-xor.");
+}
+
+Object* Object::__and__([[maybe_unused]] Object* other){
+  throw TypeError("Unsupported to bit-and.");
+}
+
 Object* Object::__less_than__([[maybe_unused]] Object* other){
   throw TypeError("Unsupported to compare.");
 }

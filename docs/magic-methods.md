@@ -14,9 +14,15 @@ authoritative list is `magic_thunks()` in `src/object/PycpMagic.cpp` (33 entries
 | `__power__` | `self ** value` |
 | `__left_shift__` | `self << value` |
 | `__right_shift__` | `self >> value` |
+| `__or__` | `self \| value` |
+| `__xor__` | `self ^ value` |
+| `__and__` | `self & value` |
 
 > `<<` is implemented by `Integer` (bitwise shift) and by
 > `sstream.StringStream` (append to the stream, returning the stream itself).
+> Bitwise operators dispatch through the same virtual-method path as arithmetic;
+> `Integer` / `Boolean` implement them, and user classes may define the methods.
+
 | `__less_than__` | `self < value` |
 | `__less_equal__` | `self <= value` |
 | `__equal__` | `self == value` |

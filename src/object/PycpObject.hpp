@@ -234,6 +234,9 @@ class PYCP_API Object{
 		virtual Object* __power__(Object*);
 		virtual Object* __left_shift__(Object*);
 		virtual Object* __right_shift__(Object*);
+		virtual Object* __or__(Object*);
+		virtual Object* __xor__(Object*);
+		virtual Object* __and__(Object*);
 
 		// 比较运算：返回 Owned Boolean（True/False）。
 		// 与 __addition__ 等一致，由 ABI 的 Compare 按操作符分发。

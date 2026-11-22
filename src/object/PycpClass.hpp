@@ -258,6 +258,9 @@ public:
 	Object* __power__(Object* other) override;
 	Object* __left_shift__(Object* other) override;
 	Object* __right_shift__(Object* other) override;
+	Object* __or__(Object* other) override;
+	Object* __xor__(Object* other) override;
+	Object* __and__(Object* other) override;
 	Object* __less_than__(Object* other) override;
 	Object* __less_equal__(Object* other) override;
 	Object* __equal__(Object* other) override;

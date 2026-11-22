@@ -1,0 +1,11 @@
+import io
+
+io.print(6 | 3)
+io.print(6 ^ 3)
+io.print(6 & 3)
+io.print(True | False, True & False, True ^ True)
+io.print(1 | 2 & 3 ^ 4)
+
+x: Integer | None = None
+io.print("union", x)
+io.print("BITWISE PASS")

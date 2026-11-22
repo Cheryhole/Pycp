@@ -60,6 +60,30 @@ Object* Boolean::__boolean__(){
 	return get_value() != 0 ? Boolean::True() : Boolean::False();
 }
 
+Object* Boolean::__or__(Object* other){
+	if (dynamic_cast<Boolean*>(other) != nullptr) {
+		return ((get_value() | static_cast<Boolean*>(other)->get_value()) != 0)
+			? Boolean::True() : Boolean::False();
+	}
+	return Integer::__or__(other);
+}
+
+Object* Boolean::__xor__(Object* other){
+	if (dynamic_cast<Boolean*>(other) != nullptr) {
+		return ((get_value() ^ static_cast<Boolean*>(other)->get_value()) != 0)
+			? Boolean::True() : Boolean::False();
+	}
+	return Integer::__xor__(other);
+}
+
+Object* Boolean::__and__(Object* other){
+	if (dynamic_cast<Boolean*>(other) != nullptr) {
+		return ((get_value() & static_cast<Boolean*>(other)->get_value()) != 0)
+			? Boolean::True() : Boolean::False();
+	}
+	return Integer::__and__(other);
+}
+
 Boolean* Boolean::True(){
 	return Boolean::g_true;
 }

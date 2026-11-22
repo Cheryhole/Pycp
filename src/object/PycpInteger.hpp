@@ -47,6 +47,9 @@ class PYCP_API Integer : public Object{
 		Object* __power__(Object*) override;
 		Object* __left_shift__(Object*) override;
 		Object* __right_shift__(Object*) override;
+		Object* __or__(Object*) override;
+		Object* __xor__(Object*) override;
+		Object* __and__(Object*) override;
 
 		// 比较运算符：仅支持同类型 Integer，返回 Owned Boolean。
 		Object* __less_than__(Object*) override;

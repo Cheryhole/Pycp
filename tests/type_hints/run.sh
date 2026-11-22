@@ -22,6 +22,8 @@ check "字符串类型名不做运行时校验" strings.pycp "STRINGS PASS"
 check "typehints 库可引用" library.pycp "LIBRARY PASS"
 check "AST 保留 TypeHint 元数据" ast_dump.pycp "<TypeHint: Name int>"
 check "AST 保留 Ellipsis 标注" ast_dump.pycp "<TypeHint: Ellipsis ...>"
+check "联合 TypeHint 与 None 类型名" union.pycp "UNION PASS"
+check "AST 保留 Union 标注" union.pycp "<TypeHint: Union Map | None>"
 
 echo "TYPEHINT RESULT: pass=$pass fail=$fail"
 [[ $fail -eq 0 ]]

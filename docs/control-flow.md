@@ -1,7 +1,7 @@
 # Control Flow
 
-Pycp uses `if` / `elif` / `else`, `loop` loops, `for ... in`, and `break`. There is
-no `while` keyword and no `continue`.
+Pycp uses `if` / `elif` / `else`, `loop` loops, `for ... in`, `break`, and
+`continue`. There is no `while` keyword; use `loop if` or `loop { } + break`.
 
 ## if / elif / else
 
@@ -16,7 +16,7 @@ if x > 0 {
 ```
 
 - `else if` is **not** valid; use `elif`.
-- The condition is a comparison/boolean expression (no `and`/`or`; nest `if` instead).
+- The condition is a boolean expression; `and` / `or` / `not` are supported.
 
 ## loop
 

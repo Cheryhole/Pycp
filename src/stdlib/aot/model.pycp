@@ -7,24 +7,24 @@ from util import list_has, cpp_string_literal
 
 // ---- 基本判定 ----
 
-func is_node(n, t) {
+func is_node(n: Integer, t: Object) -> Boolean {
 	if (n == None) { return False }
 	return n.type == t
 }
 
-func node_type(n) {
+func node_type(n: Integer) -> String {
 	if (n == None) { return "" }
 	return pycp.String(n.type)
 }
 
-func node_line(n) {
+func node_line(n: Integer) -> Integer {
 	if (n == None) { return 0 }
 	return n.lineno
 }
 
 // ---- 语句列表 ----
 
-func stmts(block) {
+func stmts(block: Object) -> List {
 	if (block == None) { return [] }
 	if (block.type == "Program") { return block.statements }
 	return []
@@ -33,7 +33,7 @@ func stmts(block) {
 // ---- 参数形态 -> ArgSpec 种类 ----
 // 返回 "Required" / "Optional" / "Rest" / "KeywordOnly" / "VarKeyword"
 
-func param_kind(p) {
+func param_kind(p: Object) -> String {
 	k = pycp.String(p.kind)
 	if (k == "VarPositional") { return "Rest" }
 	if (k == "VarKeyword") { return "VarKeyword" }
@@ -46,7 +46,7 @@ func param_kind(p) {
 }
 
 // 生成 CompileArgs 用的一行源码（spec 项由 emit 拼接，这里只给种类与默认值节点）。
-func param_spec(p) {
+func param_spec(p: Object) -> Map {
 	res = {}
 	res["name"] = pycp.String(p.name)
 	res["kind"] = param_kind(p)
@@ -56,7 +56,7 @@ func param_spec(p) {
 }
 
 // 函数形参列表 -> spec 描述 List。
-func function_specs(fn) {
+func function_specs(fn: Object) -> List {
 	out = []
 	for p in fn.params {
 		out.append(param_spec(p))
@@ -64,21 +64,21 @@ func function_specs(fn) {
 	return out
 }
 
-func function_name(fn) {
+func function_name(fn: Object) -> String {
 	n = pycp.String(fn.name)
 	if (n == "") { return "@anonymous" }
 	return n
 }
 
 // Param 是否声明为 self（方法首参；AOT 包装函数由 invoke 注入，不进位置实参段）。
-func has_self_param(fn) {
+func has_self_param(fn: Object) -> Boolean {
 	if (fn.params.length() == 0) { return False }
 	return pycp.String(fn.params[0].name) == "self"
 }
 
 // ---- 装饰器 ----
 
-func decorator_names(node) {
+func decorator_names(node: Object) -> List {
 	out = []
 	ds = node.decorators
 	if (ds == None) { return out }
@@ -89,7 +89,7 @@ func decorator_names(node) {
 }
 
 // 取表达式的点号全名（仅标识符 / 属性链可解析；其余返回空串）。
-func expr_name(e) {
+func expr_name(e: Object) -> String {
 	if (e == None) { return "" }
 	t = node_type(e)
 	if (t == "IdentifierExpression") { return pycp.String(e.name) }
@@ -103,14 +103,14 @@ func expr_name(e) {
 
 // ---- 表达式分类 ----
 
-func is_literal(e) {
+func is_literal(e: Object) -> Boolean {
 	t = node_type(e)
 	return list_has(["IntegerLiteral", "FloatLiteral", "DecimalLiteral",
 	                 "StringLiteral", "BooleanLiteral", "NoneLiteral"], t)
 }
 
 // 常量折叠用：仅整数 / 字符串 / 布尔 / None 直接进常量池。
-func literal_key(e) {
+func literal_key(e: Object) -> String {
 	t = node_type(e)
 	if (t == "IntegerLiteral") { return "i:" + pycp.String(e.value) }
 	if (t == "StringLiteral") { return "s:" + pycp.String(e.value) }
@@ -121,7 +121,7 @@ func literal_key(e) {
 	return ""
 }
 
-func literal_cpp(e) {
+func literal_cpp(e: Object) -> String {
 	t = node_type(e)
 	if (t == "IntegerLiteral") { return "Pycp::Integer::FromLong(" + pycp.String(e.value) + "LL)" }
 	if (t == "StringLiteral") { return "Pycp::String::FromCString(" + cpp_string_literal(pycp.String(e.value)) + ")" }

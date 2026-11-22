@@ -114,6 +114,9 @@ PYCP_CAPI_EXPORT Pycp_Result PycpCAPI_Div(PycpHandle lhs, PycpHandle rhs);
 PYCP_CAPI_EXPORT Pycp_Result PycpCAPI_Pow(PycpHandle lhs, PycpHandle rhs);
 PYCP_CAPI_EXPORT Pycp_Result PycpCAPI_LShift(PycpHandle lhs, PycpHandle rhs);
 PYCP_CAPI_EXPORT Pycp_Result PycpCAPI_RShift(PycpHandle lhs, PycpHandle rhs);
+PYCP_CAPI_EXPORT Pycp_Result PycpCAPI_BitOr(PycpHandle lhs, PycpHandle rhs);
+PYCP_CAPI_EXPORT Pycp_Result PycpCAPI_BitXor(PycpHandle lhs, PycpHandle rhs);
+PYCP_CAPI_EXPORT Pycp_Result PycpCAPI_BitAnd(PycpHandle lhs, PycpHandle rhs);
 
 /* op: 0=LT 1=LE 2=EQ 3=NE 4=GT 5=GE */
 PYCP_CAPI_EXPORT Pycp_Result PycpCAPI_Compare(PycpHandle lhs, PycpHandle rhs, int op);
