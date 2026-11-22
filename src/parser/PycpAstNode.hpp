@@ -50,7 +50,10 @@ enum class NodeType : uint16_t {
 	DECIMAL_LITERAL = 34,
 	LOOP_EXPRESSION = 35,     // `loop { ... }` 无限循环表达式（值 = break 的值）
 	MATCH_EXPRESSION = 36,     // `match <scrutinee> { pattern => rhs }`
-	CONTINUE_STATEMENT = 37    // `continue`：跳到当前最内层循环的下一轮
+	CONTINUE_STATEMENT = 37,   // `continue`：跳到当前最内层循环的下一轮
+	TYPE_HINT = 38,            // 注释性类型标注（不进入 Codegen）
+	ELLIPSIS_LITERAL = 39,     // `...` 字面量
+	TYPE_HINT_STATEMENT = 40   // `x: T`（无初值）声明，运行时 no-op
 };
 
 enum class UnaryOp : uint16_t {
@@ -149,6 +152,44 @@ struct Program : Node {
 };
 
 // ============================================================
+// TypeHint 节点（纯 AST 元数据，Codegen 完全忽略）
+// ============================================================
+enum class TypeHintKind : uint16_t {
+	Name = 0,
+	Attribute,
+	String,
+	Ellipsis,
+	Subscript
+};
+
+struct TypeHint : Node {
+	TypeHintKind kind;
+	std::string text;
+	std::vector<TypeHint*>* arguments;
+
+	TypeHint(TypeHintKind k, std::string t, int line = -1,
+	         std::vector<TypeHint*>* args = nullptr)
+		: kind(k), text(std::move(t)), arguments(args) { lineno = line; }
+	~TypeHint() override;
+
+	NodeType get_type() const override { return NodeType::TYPE_HINT; }
+	std::string to_string() const override;
+};
+
+// `x: T`（无初值）：保留标注，运行期为 no-op。
+struct TypeHintStatement : Statement {
+	std::string* name;
+	TypeHint* type_hint;
+
+	TypeHintStatement(std::string* n, TypeHint* hint, int line = -1)
+		: name(n), type_hint(hint) { lineno = line; }
+	~TypeHintStatement() override;
+
+	NodeType get_type() const override { return NodeType::TYPE_HINT_STATEMENT; }
+	std::string to_string() const override;
+};
+
+// ============================================================
 // AssignmentStatement 节点
 // ============================================================
 struct AssignmentStatement : Statement {
@@ -156,9 +197,11 @@ struct AssignmentStatement : Statement {
 	Expression* value;
 	// 变量声明装饰器列表（@readonly x = expr 语法糖，可叠加），nullptr 表示无装饰器。
 	std::vector<Expression*>* decorators;
+	TypeHint* type_hint;
 
 	AssignmentStatement(Expression* t, Expression* v, int line = -1,
-	                    std::vector<Expression*>* decos = nullptr);
+	                    std::vector<Expression*>* decos = nullptr,
+	                    TypeHint* hint = nullptr);
 	~AssignmentStatement() override;
 
 	NodeType get_type() const override { return NodeType::ASSIGNMENT_STATEMENT; }
@@ -239,19 +282,22 @@ enum class ParamKind { Positional, VarPositional, KeywordOnly, VarKeyword, BareS
 struct Param {
 	std::string* name;
 	Expression* default_value;
+	TypeHint* type_hint;
 	ParamKind kind;
 	int line;              // 形参所在行（解析期校验的报错定位）
 
 	Param(std::string* n, Expression* dv = nullptr,
-	      ParamKind k = ParamKind::Positional, int ln = -1)
-		: name(n), default_value(dv), kind(k), line(ln) {}
+	      ParamKind k = ParamKind::Positional, int ln = -1,
+	      TypeHint* hint = nullptr)
+		: name(n), default_value(dv), type_hint(hint), kind(k), line(ln) {}
 	Param(const Param&) = delete;
 	Param& operator=(const Param&) = delete;
 	Param(Param&& o) noexcept
-		: name(o.name), default_value(o.default_value), kind(o.kind),
-		  line(o.line) {
+		: name(o.name), default_value(o.default_value), type_hint(o.type_hint),
+		  kind(o.kind), line(o.line) {
 		o.name = nullptr;
 		o.default_value = nullptr;
+		o.type_hint = nullptr;
 		o.kind = ParamKind::Positional;
 		o.line = -1;
 	}
@@ -264,10 +310,12 @@ struct FunctionExpression : Expression {
 	// 顶层函数装饰器列表（@decorator，可叠加），nullptr 表示无装饰器。
 	// 仅用于顶层函数定义（func name(){}）；匿名函数/类内方法无此字段。
 	std::vector<Expression*>* decorators;
+	TypeHint* return_type_hint;
 
 	FunctionExpression(std::vector<Param> p, Program* b,
 	                   std::string n = "@anonymous", int line = -1,
-	                   std::vector<Expression*>* decos = nullptr);
+	                   std::vector<Expression*>* decos = nullptr,
+	                   TypeHint* ret_hint = nullptr);
 	~FunctionExpression() override;
 
 	NodeType get_type() const override { return NodeType::FUNCTION_EXPRESSION; }
@@ -377,6 +425,17 @@ struct NoneLiteral : Literal {
 	~NoneLiteral() override = default;
 
 	NodeType get_type() const override { return NodeType::NONE_LITERAL; }
+	std::string to_string() const override;
+};
+
+// ============================================================
+// EllipsisLiteral 节点（`...`）
+// ============================================================
+struct EllipsisLiteral : Literal {
+	explicit EllipsisLiteral(int line = -1);
+	~EllipsisLiteral() override = default;
+
+	NodeType get_type() const override { return NodeType::ELLIPSIS_LITERAL; }
 	std::string to_string() const override;
 };
 
@@ -590,9 +649,11 @@ struct MemberVariable : Statement {
 	std::string* name;
 	Expression* value;
 	std::vector<Expression*>* decorators;
+	TypeHint* type_hint;
 
 	MemberVariable(std::string* n, Expression* v, int line = -1,
-	               std::vector<Expression*>* decorators = nullptr);
+	               std::vector<Expression*>* decorators = nullptr,
+	               TypeHint* hint = nullptr);
 	~MemberVariable() override;
 
 	NodeType get_type() const override { return NodeType::MEMBER_VARIABLE; }

@@ -12,6 +12,7 @@
 #include "object/PycpMap.hpp"       // Map_method_table
 #include "object/PycpRange.hpp"     // Range_method_table / Range（pycp.range 宿主类型）
 #include "object/PycpNone.hpp"
+#include "object/PycpEllipsis.hpp" // Ellipsis 单例（`...`）
 #include "object/PycpGC.hpp"
 #include "object/PycpException.hpp"
 #include "object/PycpConfig.hpp"
@@ -556,6 +557,10 @@ Module* make_pycp_module() {
 		}
 		mod->set_variable("argv", argv_list);
 	}
+
+	// Ellipsis：`...` 的运行时单例，供显式引用与 AOT 生成代码使用。
+	Incref(Ellipsis::instance);
+	mod->set_variable("Ellipsis", Ellipsis::instance);
 
 	RegisterModuleNativeFunctions(MODULE_NAME, {
 	    {"insp", _builtin_insp}, {"typeof", _builtin_typeof}, {"exec", _builtin_exec},

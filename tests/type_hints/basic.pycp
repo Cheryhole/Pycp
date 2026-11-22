@@ -1,0 +1,22 @@
+import io
+import pycp
+
+x: int = 1
+unchecked: "DoesNotExist" = 2
+unused: int
+
+io.print("values", x, unchecked)
+io.print("ellipsis", ..., pycp.Ellipsis, ... == pycp.Ellipsis)
+
+func add(a: int, b: "int" = 2) -> "int" {
+	return a + b
+}
+io.print("add", add(1))
+
+class C {
+	value: int = 7
+	other: "Missing"
+}
+c = C()
+io.print("member", c.value)
+io.print("BASIC PASS")

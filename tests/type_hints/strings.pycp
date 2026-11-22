@@ -1,0 +1,5 @@
+import io
+
+value: "int" = "not-an-integer"
+io.print(value)
+io.print("STRINGS PASS")

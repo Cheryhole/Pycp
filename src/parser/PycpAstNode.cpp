@@ -77,11 +77,56 @@ std::string Program::to_string() const {
 }
 
 // ============================================================
+// TypeHint / TypeHintStatement 实现（纯元数据，不参与运行）
+// ============================================================
+static const char* type_hint_kind_name(TypeHintKind kind) {
+	switch (kind) {
+		case TypeHintKind::Name:      return "Name";
+		case TypeHintKind::Attribute: return "Attribute";
+		case TypeHintKind::String:    return "String";
+		case TypeHintKind::Ellipsis:  return "Ellipsis";
+		case TypeHintKind::Subscript: return "Subscript";
+	}
+	return "Unknown";
+}
+
+TypeHint::~TypeHint() {
+	if (arguments != nullptr) {
+		for (TypeHint* arg : *arguments) delete arg;
+		delete arguments;
+	}
+}
+
+std::string TypeHint::to_string() const {
+	std::string out = "<TypeHint: " + std::string(type_hint_kind_name(kind)) + " " + text;
+	if (arguments != nullptr && !arguments->empty()) {
+		out += "[";
+		for (std::size_t i = 0; i < arguments->size(); ++i) {
+			if (i > 0) out += ", ";
+			if ((*arguments)[i] != nullptr) out += (*arguments)[i]->to_string();
+		}
+		out += "]";
+	}
+	return out + ">";
+}
+
+TypeHintStatement::~TypeHintStatement() {
+	delete name;
+	delete type_hint;
+}
+
+std::string TypeHintStatement::to_string() const {
+	return "<TypeHintStmt: " + (name != nullptr ? *name : std::string("?"))
+	     + " " + (type_hint != nullptr ? type_hint->to_string() : std::string("None")) + ">";
+}
+
+// ============================================================
 // AssignmentStatement 实现
 // ============================================================
 AssignmentStatement::AssignmentStatement(Expression* t, Expression* v, int line,
-                                          std::vector<Expression*>* decos)
-	: target(t), value(v), decorators(decos) {
+                                          std::vector<Expression*>* decos,
+                                          TypeHint* hint)
+	: target(t), value(v), decorators(decos), type_hint(hint) {
 	lineno = line;
 }
 
@@ -89,10 +134,13 @@ AssignmentStatement::~AssignmentStatement() {
 	delete value;
 	delete target;
 	free_decorators(decorators);
+	delete type_hint;
 }
 
 std::string AssignmentStatement::to_string() const {
-	return "<Assignment: " + target->to_string() + " = " + value->to_string() + ">";
+	std::string out = "<Assignment: " + target->to_string() + " = " + value->to_string();
+	if (type_hint != nullptr) out += " : " + type_hint->to_string();
+	return out + ">";
 }
 
 // ============================================================
@@ -166,17 +214,21 @@ std::string BinaryExpression::to_string() const {
 FunctionExpression::FunctionExpression(std::vector<Param> p,
                                        Program* b,
                                        std::string n, int line,
-                                       std::vector<Expression*>* decos)
-	: name(std::move(n)), params(std::move(p)), body(b), decorators(decos) {
+                                       std::vector<Expression*>* decos,
+                                       TypeHint* ret_hint)
+	: name(std::move(n)), params(std::move(p)), body(b), decorators(decos),
+	  return_type_hint(ret_hint) {
 	lineno = line;
 }
 
 FunctionExpression::~FunctionExpression() {
 	delete body;
 	free_decorators(decorators);
+	delete return_type_hint;
 	for (Param& param : params) {
 		delete param.name;
 		delete param.default_value;
+		delete param.type_hint;
 	}
 }
 
@@ -188,6 +240,9 @@ std::string FunctionExpression::to_string() const {
 		if (params[i].kind == ParamKind::VarPositional) params_str += "*";
 		else if (params[i].kind == ParamKind::VarKeyword) params_str += "**";
 		if (params[i].name != nullptr) params_str += *(params[i].name);
+		if (params[i].type_hint != nullptr) {
+			params_str += ": " + params[i].type_hint->text;
+		}
 		if (params[i].default_value != nullptr) {
 			params_str += " = " + params[i].default_value->to_string();
 		}
@@ -206,7 +261,10 @@ std::string FunctionExpression::to_string() const {
 		body_str = "\n  " + body_str + "\n";
 	}
 
-	return "<Function: " + decorators_prefix(decorators) + name + "(" + params_str + ")" + body_str + ">";
+	std::string ret_str = (return_type_hint != nullptr)
+	                          ? (" -> " + return_type_hint->text)
+	                          : std::string();
+	return "<Function: " + decorators_prefix(decorators) + name + "(" + params_str + ")" + ret_str + body_str + ">";
 }
 
 // ============================================================
@@ -336,6 +394,17 @@ NoneLiteral::NoneLiteral(int line) {
 
 std::string NoneLiteral::to_string() const {
 	return "<None>";
+}
+
+// ============================================================
+// EllipsisLiteral 实现
+// ============================================================
+EllipsisLiteral::EllipsisLiteral(int line) {
+	lineno = line;
+}
+
+std::string EllipsisLiteral::to_string() const {
+	return "<Ellipsis>";
 }
 
 // ============================================================
@@ -624,8 +693,9 @@ std::string ClassDefinition::to_string() const {
 // MemberVariable 实现
 // ============================================================
 MemberVariable::MemberVariable(std::string* n, Expression* v, int line,
-                               std::vector<Expression*>* decorators_)
-	: name(n), value(v), decorators(decorators_) {
+                               std::vector<Expression*>* decorators_,
+                               TypeHint* hint)
+	: name(n), value(v), decorators(decorators_), type_hint(hint) {
 	lineno = line;
 }
 
@@ -633,14 +703,16 @@ MemberVariable::~MemberVariable() {
 	delete name;
 	delete value;
 	free_decorators(decorators);
+	delete type_hint;
 }
 
 std::string MemberVariable::to_string() const {
 	std::string dec = decorators_prefix(decorators);
+	std::string hint = (type_hint != nullptr) ? (" : " + type_hint->text) : std::string();
 	if (value != nullptr) {
-		return "<Member: " + dec + (name ? *name : "?") + " = " + value->to_string() + ">";
+		return "<Member: " + dec + (name ? *name : "?") + hint + " = " + value->to_string() + ">";
 	}
-	return "<Member: " + dec + (name ? *name : "?") + ">";
+	return "<Member: " + dec + (name ? *name : "?") + hint + ">";
 }
 
 // ============================================================

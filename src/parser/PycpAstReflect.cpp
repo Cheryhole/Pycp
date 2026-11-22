@@ -113,6 +113,17 @@ const char* MatchPatternKindName(MatchPatternKind k) {
 	return "UNKNOWN";
 }
 
+const char* TypeHintKindName(TypeHintKind k) {
+	switch (k) {
+		case TypeHintKind::Name:      return "Name";
+		case TypeHintKind::Attribute: return "Attribute";
+		case TypeHintKind::String:    return "String";
+		case TypeHintKind::Ellipsis:  return "Ellipsis";
+		case TypeHintKind::Subscript: return "Subscript";
+	}
+	return "UNKNOWN";
+}
+
 const char* ParamKindName(ParamKind k) {
 	switch (k) {
 		case ParamKind::Positional:    return "Positional";
@@ -131,6 +142,21 @@ class Mapper {
 public:
 	explicit Mapper(AstHolderPtr holder) : holder_(std::move(holder)) {}
 
+	Object* TypeHintObj(TypeHint* hint) {
+		if (hint == nullptr) return static_cast<Object*>(None::instance);
+		ApiNode* o = Make("TypeHint", hint);
+		o->SetField("kind", Str(TypeHintKindName(hint->kind)));
+		o->SetField("text", Str(hint->text));
+		List* args = List::New();
+		if (hint->arguments != nullptr) {
+			for (TypeHint* arg : *(hint->arguments)) {
+				args->append(TypeHintObj(arg));
+			}
+		}
+		o->SetField("arguments", args);
+		return o;
+	}
+
 	// 主映射：按【具体 struct 类型】分派（不依赖 NodeType 枚举值——该枚举
 	// 存在值 15 重复占用 BOOLEAN_LITERAL / IF_STATEMENT、值 23 缺失的缺陷）。
 	Object* MapNode(Node* n) {
@@ -147,6 +173,13 @@ public:
 			o->SetField("target", Maybe(a->target));
 			o->SetField("value", Maybe(a->value));
 			o->SetField("decorators", ExprList(a->decorators));
+			o->SetField("type_hint", TypeHintObj(a->type_hint));
+			return o;
+		}
+		if (auto* ths = dynamic_cast<TypeHintStatement*>(n)) {
+			ApiNode* o = Make("TypeHintStatement", ths);
+			o->SetField("name", OptStr(ths->name));
+			o->SetField("type_hint", TypeHintObj(ths->type_hint));
 			return o;
 		}
 		if (auto* r = dynamic_cast<ReturnStatement*>(n)) {
@@ -266,6 +299,7 @@ public:
 			o->SetField("name", OptStr(mv->name));
 			o->SetField("value", Maybe(mv->value));
 			o->SetField("decorators", ExprList(mv->decorators));
+			o->SetField("type_hint", TypeHintObj(mv->type_hint));
 			return o;
 		}
 		if (auto* md = dynamic_cast<MethodDefinition*>(n)) {
@@ -295,6 +329,7 @@ public:
 			o->SetField("params", ParamList(fe->params, fe->lineno));
 			o->SetField("body", Maybe(fe->body));
 			o->SetField("decorators", ExprList(fe->decorators));
+			o->SetField("return_type_hint", TypeHintObj(fe->return_type_hint));
 			return o;
 		}
 		if (auto* ce = dynamic_cast<CallExpression*>(n)) {
@@ -368,6 +403,12 @@ public:
 		if (auto* nl = dynamic_cast<NoneLiteral*>(n)) {
 			return Make("NoneLiteral", nl);
 		}
+		if (auto* el = dynamic_cast<EllipsisLiteral*>(n)) {
+			return Make("EllipsisLiteral", el);
+		}
+		if (auto* th = dynamic_cast<TypeHint*>(n)) {
+			return TypeHintObj(th);
+		}
 
 		// ---- 基类兜底（正常不会被命中）----
 		if (auto* lit = dynamic_cast<Literal*>(n))   return Make("Literal", lit);
@@ -440,6 +481,7 @@ private:
 			po->SetField("name", OptStr(prm.name));
 			po->SetField("kind", Str(ParamKindName(prm.kind)));
 			po->SetField("default", Maybe(prm.default_value));
+			po->SetField("type_hint", TypeHintObj(prm.type_hint));
 			lst->append(po);
 			Decref(po);
 		}

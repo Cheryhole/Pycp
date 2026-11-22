@@ -1,0 +1,9 @@
+// typehints/package.mpycp —— 注释性类型标注的名称库。
+// 仅提供可书写、可引用的类型名；不做任何运行时校验。
+import moduletools
+from hints import Any, NoReturn, NoneType, Ellipsis
+from hints import List, Dict, Set, Tuple, Optional, Union, Literal
+from hints import Callable, Iterable, Iterator, Mapping, Sequence, Protocol
+from hints import TypeVar, Generic
+
+moduletools.as_library()

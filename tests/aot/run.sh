@@ -72,7 +72,7 @@ two_way() {
 rm -rf "$WORK"; mkdir -p "$WORK"
 
 echo "== 1) VM / AOT 行为一致性 =="
-for c in expressions control_flow functions scopes classes imports; do
+for c in expressions control_flow functions scopes classes imports type_hints; do
 	two_way "core_$c" "$SCRIPT_DIR/core/$c.pycp"
 done
 two_way "core_native_methods" "$SCRIPT_DIR/core/native_methods.pycp"

@@ -87,6 +87,9 @@ func emit_expr(ctx, e, indent, locals_) {
 		idx = pool_add_literal(ctx["pool"], e)
 		return "__scope.retain(" + c_ref(idx) + ")"
 	}
+	if (t == "EllipsisLiteral") {
+		return "__scope.own(Pycp::GetAttr(g_pycp, \"Ellipsis\"))"
+	}
 	if (t == "IdentifierExpression") {
 		name = pycp.String(e.name)
 		if (name == "self") {
@@ -386,6 +389,9 @@ func emit_block(ctx, block, indent, locals_) {
 
 func emit_stmt(ctx, st, indent, locals_) {
 	t = node_type(st)
+	if (t == "TypeHintStatement") {
+		return None
+	}
 	if (t == "AssignmentStatement") {
 		target = st.target
 		tt = node_type(target)
@@ -588,6 +594,9 @@ func emit_class(ctx, cdef, idx) {
 
 func emit_top_stmt(ctx, st, indent) {
 	t = node_type(st)
+	if (t == "TypeHintStatement") {
+		return None
+	}
 	if (t == "AssignmentStatement") {
 		target = st.target
 		if (node_type(target) == "IdentifierExpression") {

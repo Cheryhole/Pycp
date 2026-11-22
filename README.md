@@ -149,6 +149,7 @@ from foo import a, b
 | `classtools` | `super()`、可见性装饰器 |
 | `moduletools` | 包角色声明（`as_program` / `as_library`）、`this()`、AOT `Project` 配置 |
 | `argparse` | 命令行参数解析（位置/选项、默认值、choices、help；纯 Pycp 包） |
+| `typehints` | 注释性类型标注的常用名字与类型表达式（纯 Pycp 包，不做校验） |
 | `maths` | 数值数学（`sqrt` / `gcd` 等） |
 | `json` | `load(s)`（字符串 → 对象）与 `dump(obj, indent, sort_keys, separators)`（对象 → 字符串） |
 | `os` | 文件系统、进程环境与命令执行（`run` 支持 shell 字符串与 argv 列表） |

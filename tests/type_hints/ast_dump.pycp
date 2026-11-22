@@ -1,0 +1,5 @@
+import io
+import ast
+
+node = ast.parse("x: int = 1\nfunc f(a: \"MyClass\") -> str { return a }\ny: ...\n", "t.pycp")
+io.print(ast.dump(node))

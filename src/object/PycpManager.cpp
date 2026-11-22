@@ -1,5 +1,6 @@
 #include "object/PycpManager.hpp"
 #include "object/PycpNone.hpp"
+#include "object/PycpEllipsis.hpp"
 #include "object/PycpInteger.hpp"
 #include "object/PycpBoolean.hpp"
 #include "object/PycpFloat.hpp"
@@ -28,6 +29,7 @@ void Initialize(){
 	Float::Initialize();     // 浮点类型（无常驻池，预留钩子）
 	Decimal::Initialize();   // 精确小数类型（mpdecimal 无需全局初始化）
 	String::Initialize();    // 预留：字符串驻留表等
+	Ellipsis::Initialize();  // `...` 常驻单例（持有 String 文本）
 	Function::Initialize();  // 内建函数（print 等）
 
 	// 将 None 实例登记为根（已在 None::Initialize 内完成 AddRoot）
@@ -44,6 +46,7 @@ void Finalize(){
 
 	NativeExt_Finalize();    // 关闭所有已加载的原生扩展句柄
 	Function::Finalize();
+	Ellipsis::Finalize();    // 先于 String 释放（持有 String 文本）
 	String::Finalize();
 	Decimal::Finalize();     // 无资源，保持与 Initialize 对称
 	Float::Finalize();       // 无资源，保持与 Initialize 对称

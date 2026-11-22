@@ -70,6 +70,7 @@ enum class PycpTypeId : uint32_t{
 	Range,
 	RangeIterator,
 	StringStream,
+	Ellipsis,
 };
 
 enum class PycpTypeFlag : uint32_t{

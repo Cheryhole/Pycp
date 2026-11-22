@@ -204,6 +204,7 @@ add_custom_command(
 set(PYCP_RUNTIME_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/object/PycpObject.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/object/PycpNone.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/object/PycpEllipsis.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/object/PycpInteger.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/object/PycpBoolean.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/object/PycpFloat.cpp

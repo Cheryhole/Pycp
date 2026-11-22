@@ -1,0 +1,72 @@
+// typehints/hints —— 纯数据占位对象。
+// 这些对象只用于让标注可书写、可引用；不参与运行时类型判断或校验。
+
+import pycp
+import sstream
+
+class Hint {
+	name = ""
+	args = None
+
+	func __initialize__(self, name, args = None) {
+		self.name = pycp.String(name)
+		if args == None {
+			self.args = None
+		} else {
+			self.args = args.copy()
+		}
+	}
+
+	func __get_item__(self, item) {
+		items = []
+		if self.args != None {
+			items = self.args.copy()
+		}
+		items.append(item)
+		return Hint(self.name, items)
+	}
+
+	func __string__(self) {
+		out = sstream.StringStream()
+		out << self.name
+		if self.args != None {
+			out << "["
+			for i in pycp.range(self.args.length()) {
+				if i > 0 { out << ", " }
+				out << self.args[i]
+			}
+			out << "]"
+		}
+		return out.str()
+	}
+
+	func __raw_string__(self) {
+		return self.__string__()
+	}
+}
+
+func TypeVar(name) {
+	return Hint("TypeVar", [pycp.String(name)])
+}
+
+Any = Hint("Any")
+NoReturn = Hint("NoReturn")
+NoneType = Hint("NoneType")
+Ellipsis = pycp.Ellipsis
+
+List = Hint("List")
+Dict = Hint("Dict")
+Set = Hint("Set")
+Tuple = Hint("Tuple")
+
+Optional = Hint("Optional")
+Union = Hint("Union")
+Literal = Hint("Literal")
+
+Callable = Hint("Callable")
+Iterable = Hint("Iterable")
+Iterator = Hint("Iterator")
+Mapping = Hint("Mapping")
+Sequence = Hint("Sequence")
+Protocol = Hint("Protocol")
+Generic = Hint("Generic")

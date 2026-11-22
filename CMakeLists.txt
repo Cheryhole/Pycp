@@ -366,7 +366,7 @@ endforeach()
 # 运行期由 GetStdlibDir() 按名查找，故必须保持包目录层级。
 # 多包以 '|' 分隔（见 cmake/PycpDist.cmake 的 pycp_dist_split）。
 set(PYCP_DIST_STDLIB_PACKAGE_DIRS
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/stdlib/aot|${CMAKE_CURRENT_SOURCE_DIR}/src/stdlib/argparse")
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/stdlib/aot|${CMAKE_CURRENT_SOURCE_DIR}/src/stdlib/argparse|${CMAKE_CURRENT_SOURCE_DIR}/src/stdlib/typehints")
 
 # 收集动作由独立脚本执行（建目录 / 覆盖复制 / 路径规范化 / 缺失即报错），
 # 多值参数以 '|' 分隔，避免路径中的分号被 CMake 列表吞掉。
@@ -399,6 +399,9 @@ add_custom_target(pycp-dist ALL
     COMMAND ${CMAKE_COMMAND} -E copy_directory
         ${CMAKE_CURRENT_SOURCE_DIR}/src/stdlib/argparse
         ${CMAKE_BINARY_DIR}/stdlib/argparse
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/stdlib/typehints
+        ${CMAKE_BINARY_DIR}/stdlib/typehints
     COMMENT "Collecting final artifacts into ${PYCP_DIST_OUT_DIR}"
     VERBATIM
 )

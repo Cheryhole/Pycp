@@ -145,6 +145,8 @@ static Pycp::Ast::FunctionExpression* make_func_expr(
 	std::vector<std::string*>* string_ptrs;   // identifier lists (from_import_names)
 	Pycp::Ast::Param* param_def_item;         // single parameter (name + optional default)
 	std::vector<Pycp::Ast::Param*>* param_defs; // parameter items (owning Param*)
+	Pycp::Ast::TypeHint* type_hint;           // single type annotation (owning)
+	std::vector<Pycp::Ast::TypeHint*>* type_hints; // subscript arguments (owning)
 	CallArg* call_arg;                        // 单个调用实参项（owning）
 	std::vector<CallArg>* call_args;          // 调用实参项列表（owning）
 	std::vector<Pycp::Ast::Expression*>* expressions; // call arguments
@@ -203,7 +205,7 @@ static Pycp::Ast::FunctionExpression* make_func_expr(
 %token OP_LT OP_GT OP_LE OP_GE OP_EQ OP_NE OP_BANG
 %token OP_LSHIFT OP_RSHIFT
 %token OP_DOT OP_AT
-%token KW_MATCH KW_OR KW_AND OP_ARROW
+%token KW_MATCH KW_OR KW_AND OP_ARROW OP_TYPE_ARROW ELLIPSIS
 
 // 位移：优先级低于加减、高于比较（与 C/Python 一致），左结合。
 %left OP_LSHIFT OP_RSHIFT
@@ -227,6 +229,8 @@ static Pycp::Ast::FunctionExpression* make_func_expr(
 %type <node> function_expr
 %type <param_def_item> parameter_def
 %type <param_defs> parameter_list
+%type <type_hint> type_hint opt_return_hint
+%type <type_hints> type_arguments
 %type <statements> code_block
 %type <call_arg> call_arg_item
 %type <call_args> call_arguments
@@ -441,6 +445,54 @@ code_block: OP_LBRACE OP_RBRACE {
 		}
 ;
 
+// 类型标注（纯 AST 元数据）：名字 / 点分名 / 字符串 / ... / 下标形式。
+// 不接受任意表达式，避免与 map literal 或运行时表达式求值冲突。
+type_hint: IDENTIFIER {
+			$$ = new Pycp::Ast::TypeHint(
+				Pycp::Ast::TypeHintKind::Name, *$1, @1.first_line);
+			delete $1;
+		}
+	| type_hint OP_DOT IDENTIFIER {
+			$1->text += "." + *$3;
+			$1->kind = Pycp::Ast::TypeHintKind::Attribute;
+			delete $3;
+			$$ = $1;
+		}
+	| LT_STRING {
+			std::string text = std::string("\"") + *$1 + "\"";
+			$$ = new Pycp::Ast::TypeHint(
+				Pycp::Ast::TypeHintKind::String, text, @1.first_line);
+			delete $1;
+		}
+	| ELLIPSIS {
+			$$ = new Pycp::Ast::TypeHint(
+				Pycp::Ast::TypeHintKind::Ellipsis, "...", @1.first_line);
+		}
+	| type_hint OP_LBRACKET type_arguments OP_RBRACKET {
+			$1->kind = Pycp::Ast::TypeHintKind::Subscript;
+			$1->arguments = $3;
+			$$ = $1;
+		}
+;
+
+type_arguments: type_hint {
+			$$ = new std::vector<Pycp::Ast::TypeHint*>();
+			$$->push_back($1);
+		}
+	| type_arguments OP_COMMA type_hint {
+			$1->push_back($3);
+			$$ = $1;
+		}
+;
+
+opt_return_hint: %empty {
+			$$ = nullptr;
+		}
+	| OP_TYPE_ARROW type_hint {
+			$$ = $2;
+		}
+;
+
 // 参数定义项（形参）：
 //   name              普通形参（调用侧按位置或关键字传皆可）
 //   name = default    带默认值的普通形参（默认值可为任意表达式，定义时求值一次）
@@ -449,29 +501,59 @@ code_block: OP_LBRACE OP_RBRACE {
 //   *                 裸星号：仅作「其后形参为关键字-only」的分隔标记
 // 顺序 / 唯一性 / 重名等全部结构校验集中在 make_func_expr（解析期 SyntaxError）。
 parameter_def: IDENTIFIER {
-				$$ = new Pycp::Ast::Param($1, nullptr,
-				                          Pycp::Ast::ParamKind::Positional,
-				                          @1.first_line);
+			$$ = new Pycp::Ast::Param($1, nullptr,
+			                          Pycp::Ast::ParamKind::Positional,
+			                          @1.first_line, nullptr);
+		}
+		| IDENTIFIER OP_COLON type_hint {
+			$$ = new Pycp::Ast::Param($1, nullptr,
+			                          Pycp::Ast::ParamKind::Positional,
+			                          @1.first_line, $3);
 		}
 		| IDENTIFIER OP_EQUALS expression {
-				$$ = new Pycp::Ast::Param($1, static_cast<Expression*>($3),
-				                          Pycp::Ast::ParamKind::Positional,
-				                          @1.first_line);
+			$$ = new Pycp::Ast::Param($1, static_cast<Expression*>($3),
+			                          Pycp::Ast::ParamKind::Positional,
+			                          @1.first_line, nullptr);
+		}
+		| IDENTIFIER OP_COLON type_hint OP_EQUALS expression {
+			$$ = new Pycp::Ast::Param($1, static_cast<Expression*>($5),
+			                          Pycp::Ast::ParamKind::Positional,
+			                          @1.first_line, $3);
 		}
 		| OP_MULTIPLY IDENTIFIER {
-				$$ = new Pycp::Ast::Param($2, nullptr,
-				                          Pycp::Ast::ParamKind::VarPositional,
-				                          @1.first_line);
+			$$ = new Pycp::Ast::Param($2, nullptr,
+			                          Pycp::Ast::ParamKind::VarPositional,
+			                          @1.first_line, nullptr);
+		}
+		| OP_MULTIPLY IDENTIFIER OP_COLON type_hint {
+			$$ = new Pycp::Ast::Param($2, nullptr,
+			                          Pycp::Ast::ParamKind::VarPositional,
+			                          @1.first_line, $4);
+		}
+		| OP_MULTIPLY IDENTIFIER OP_COLON type_hint OP_EQUALS expression {
+			$$ = new Pycp::Ast::Param($2, static_cast<Expression*>($6),
+			                          Pycp::Ast::ParamKind::VarPositional,
+			                          @1.first_line, $4);
 		}
 		| OP_POWER IDENTIFIER {
-				$$ = new Pycp::Ast::Param($2, nullptr,
-				                          Pycp::Ast::ParamKind::VarKeyword,
-				                          @1.first_line);
+			$$ = new Pycp::Ast::Param($2, nullptr,
+			                          Pycp::Ast::ParamKind::VarKeyword,
+			                          @1.first_line, nullptr);
+		}
+		| OP_POWER IDENTIFIER OP_COLON type_hint {
+			$$ = new Pycp::Ast::Param($2, nullptr,
+			                          Pycp::Ast::ParamKind::VarKeyword,
+			                          @1.first_line, $4);
+		}
+		| OP_POWER IDENTIFIER OP_COLON type_hint OP_EQUALS expression {
+			$$ = new Pycp::Ast::Param($2, static_cast<Expression*>($6),
+			                          Pycp::Ast::ParamKind::VarKeyword,
+			                          @1.first_line, $4);
 		}
 		| OP_MULTIPLY {
-				$$ = new Pycp::Ast::Param(nullptr, nullptr,
-				                          Pycp::Ast::ParamKind::BareStar,
-				                          @1.first_line);
+			$$ = new Pycp::Ast::Param(nullptr, nullptr,
+			                          Pycp::Ast::ParamKind::BareStar,
+			                          @1.first_line, nullptr);
 		}
 ;
 
@@ -600,13 +682,14 @@ map_pair: expression OP_COLON expression {
 // 可选装饰器前缀：@decorator [换行] @decorator ... func name(...){...}，
 // 装饰器列表存入 FunctionExpression::decorators，运行时由 codegen 逐个发射
 // 装饰器调用替换（最靠近函数的装饰器最先应用）。
-function_def_statement: KW_FUNC IDENTIFIER OP_LPARENTHESES parameter_list OP_RPARENTHESES code_block {
+function_def_statement: KW_FUNC IDENTIFIER OP_LPARENTHESES parameter_list OP_RPARENTHESES opt_return_hint code_block {
 			FunctionExpression* func = make_func_expr(
 				$4,                                  // params
-				new Program($6),                     // body
+				new Program($7),                     // body
 				*($2),                               // name
 				@$.first_line
 			);
+			func->return_type_hint = $6;
 			delete $2;
 
 			$$ = new AssignmentStatement(
@@ -615,14 +698,15 @@ function_def_statement: KW_FUNC IDENTIFIER OP_LPARENTHESES parameter_list OP_RPA
 				@$.first_line
 			);
 		}
-	| decorator_list KW_FUNC IDENTIFIER OP_LPARENTHESES parameter_list OP_RPARENTHESES code_block {
+	| decorator_list KW_FUNC IDENTIFIER OP_LPARENTHESES parameter_list OP_RPARENTHESES opt_return_hint code_block {
 			FunctionExpression* func = make_func_expr(
 				$5,                                  // params
-				new Program($7),                     // body
+				new Program($8),                     // body
 				*($3),                               // name
 				@$.first_line,
 				$1                                   // decorators
 			);
+			func->return_type_hint = $7;
 			delete $3;
 
 			$$ = new AssignmentStatement(
@@ -634,13 +718,15 @@ function_def_statement: KW_FUNC IDENTIFIER OP_LPARENTHESES parameter_list OP_RPA
 ;
 
 // 匿名函数表达式：func(params) { body }
-function_expr: KW_FUNC OP_LPARENTHESES parameter_list OP_RPARENTHESES code_block {
-			$$ = make_func_expr(
+function_expr: KW_FUNC OP_LPARENTHESES parameter_list OP_RPARENTHESES opt_return_hint code_block {
+			FunctionExpression* func = make_func_expr(
 				$3,                        // params
-				new Program($5),           // body
+				new Program($6),           // body
 				Pycp::ANONYMOUS_FUNCTION,  // name（config 常量）
 				@$.first_line
 			);
+			func->return_type_hint = $5;
+			$$ = func;
 		}
 ;
 
@@ -831,21 +917,30 @@ opt_newlines: %empty
 // 无初始值则 value 为 nullptr，初始化由 __initialize__ 负责；
 // 有初始值则实例化时自动求值并赋值给实例字段。
 member_variable: IDENTIFIER {
-			$$ = new MemberVariable($1, nullptr, @$.first_line);
+			$$ = new MemberVariable($1, nullptr, @$.first_line, nullptr, nullptr);
+		}
+		| IDENTIFIER OP_COLON type_hint {
+			$$ = new MemberVariable($1, nullptr, @$.first_line, nullptr, $3);
 		}
 		| IDENTIFIER OP_EQUALS expression {
-			$$ = new MemberVariable($1, static_cast<Expression*>($3), @$.first_line);
+			$$ = new MemberVariable($1, static_cast<Expression*>($3), @$.first_line,
+			                        nullptr, nullptr);
+		}
+		| IDENTIFIER OP_COLON type_hint OP_EQUALS expression {
+			$$ = new MemberVariable($1, static_cast<Expression*>($5), @$.first_line,
+			                        nullptr, $3);
 		}
 ;
 
 // 方法定义：func name(params){ body }
-method_definition: KW_FUNC IDENTIFIER OP_LPARENTHESES parameter_list OP_RPARENTHESES code_block {
+method_definition: KW_FUNC IDENTIFIER OP_LPARENTHESES parameter_list OP_RPARENTHESES opt_return_hint code_block {
 			FunctionExpression* func = make_func_expr(
 				$4,                                  // params
-				new Program($6),                     // body
+				new Program($7),                     // body
 				*($2),                               // name
 				@$.first_line
 			);
+			func->return_type_hint = $6;
 			delete $2;
 			$$ = new MethodDefinition(func, @$.first_line);
 		}
@@ -1162,8 +1257,24 @@ assignment_statement: primary_expression OP_EQUALS expression {
 		$$ = new AssignmentStatement(
 			static_cast<Expression*>($1),
 			static_cast<Expression*>($3),
-			@$.first_line
+			@$.first_line,
+			nullptr,
+			nullptr
 		);
+	}
+	| IDENTIFIER OP_COLON type_hint {
+		// `x: T` 仅保留标注，运行期 no-op（Python 语义：不创建绑定）。
+		$$ = new TypeHintStatement($1, $3, @$.first_line);
+	}
+	| IDENTIFIER OP_COLON type_hint OP_EQUALS expression {
+		$$ = new AssignmentStatement(
+			new IdentifierExpression(new std::string(*$1), @1.first_line),
+			static_cast<Expression*>($5),
+			@$.first_line,
+			nullptr,
+			$3
+		);
+		delete $1;
 	}
 ;
 
@@ -1387,6 +1498,9 @@ primary_expression: LT_INTEGER {
 		}
 		| KW_NONE {
 			$$ = new NoneLiteral(@$.first_line);
+		}
+		| ELLIPSIS {
+			$$ = new EllipsisLiteral(@$.first_line);
 		}
 		| KW_TRUE {
 			$$ = new BooleanLiteral(true, @$.first_line);

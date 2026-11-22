@@ -24,6 +24,12 @@ func f(pos,             // positional / keyword
 | Variadic keyword | `**kwargs` | a `Map` of extra keyword args |
 | Bare `*` | `*` | separator marking subsequent params keyword-only |
 
+## Type hints
+
+Parameters may carry comment-only annotations (`name: T` or `name: "T"`),
+including `*args` / `**kwargs`. They are preserved in the AST but never
+evaluated or checked at runtime; see [type-hints.md](type-hints.md).
+
 ## Keyword-only separator
 
 A bare `*` marks all following parameters as keyword-only:

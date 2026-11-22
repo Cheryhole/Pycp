@@ -13,6 +13,19 @@ func greet(name) {
 Functions may have parameters, defaults, variadic args, and keyword-only args — see
 [parameters.md](parameters.md).
 
+## Return type hints
+
+A function may declare a comment-only return annotation with `->`:
+
+```pycp
+func square(x: int) -> "int" {
+    return x * x
+}
+```
+
+The annotation is stored in the AST and ignored by the runtime; see
+[type-hints.md](type-hints.md).
+
 ## Return
 
 `return` exits the function and yields a value. Omitting `return` (or `return`

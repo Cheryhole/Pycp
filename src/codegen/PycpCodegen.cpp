@@ -347,6 +347,14 @@ static void compile_expr(Emitter& em, Expression* e, Scope& scope) {
 			em.emit(Op::LOAD_CONST, static_cast<int32_t>(em.intern_none()));
 			break;
 		}
+		case NodeType::ELLIPSIS_LITERAL: {
+			// `...` 复用 pycp 模块的 Ellipsis 单例，避免新增常量池种类。
+			em.emit(Op::LOAD_MODULE,
+			        static_cast<int32_t>(em.intern_import("pycp")));
+			em.emit(Op::LOAD_ATTR,
+			        static_cast<int32_t>(em.intern_name("Ellipsis")));
+			break;
+		}
 		case NodeType::BOOLEAN_LITERAL: {
 			BooleanLiteral* lit = static_cast<BooleanLiteral*>(e);
 			if (lit->value) {
@@ -694,6 +702,10 @@ static void compile_match(Emitter& em, MatchExpression* m, Scope& scope,
 static void compile_stmt(Emitter& em, Statement* s, Scope& scope, bool top_level) {
 	if (s->lineno >= 0) em.set_lineno(s->lineno);
 	switch (s->get_type()) {
+		case NodeType::TYPE_HINT_STATEMENT: {
+			// `x: T` 是纯注释声明：不创建绑定、不发射任何指令。
+			break;
+		}
 		case NodeType::ASSIGNMENT_STATEMENT: {
 			AssignmentStatement* as = static_cast<AssignmentStatement*>(s);
 			const std::size_t as_deco_n = (as->decorators != nullptr)

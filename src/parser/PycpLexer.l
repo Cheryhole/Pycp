@@ -191,6 +191,7 @@ of       { brk_expr_ctx = 1; return KW_OF; }
 }
 
 "+"    { brk_expr_ctx = 1; return OP_PLUS; }
+"->"   { brk_expr_ctx = 0; return OP_TYPE_ARROW; }  // 返回类型标注（区别于 =>）
 "-"    { brk_expr_ctx = 1; return OP_MINUS; }
 "**"   { brk_expr_ctx = 1; return OP_POWER; }
 "*"    { brk_expr_ctx = 1; return OP_MULTIPLY; }
@@ -225,6 +226,7 @@ of       { brk_expr_ctx = 1; return KW_OF; }
 ","    { brk_expr_ctx = 1; return OP_COMMA; }
 "!"    { brk_expr_ctx = 1; return OP_BANG; }
 ":"    { return OP_COLON; }
+"..."  { brk_expr_ctx = 0; return ELLIPSIS; }  // 必须早于 "."，否则会被拆成三个 OP_DOT
 "."    { BEGIN(MEMBER_ACCESS); return OP_DOT; }
 "@"    { return OP_AT; }
 

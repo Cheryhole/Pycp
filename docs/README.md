@@ -17,6 +17,7 @@ lexer (`src/parser/PycpLexer.l`), parser (`src/parser/PycpParser.y`), and runtim
 | Control flow (if/elif/else, loop, for, match, break, continue) | [control-flow.md](control-flow.md) |
 | Functions (def, anonymous, closures) | [functions.md](functions.md) |
 | Parameters (*args, **kwargs, defaults, keyword-only) | [parameters.md](parameters.md) |
+| Type hints (comment-only annotations, ellipsis, typehints) | [type-hints.md](type-hints.md) |
 | Decorators & visibility (@private/@public/@readonly) | [decorators.md](decorators.md) |
 | Classes & inheritance | [classes.md](classes.md) |
 | Magic methods (operator/operator overloading) | [magic-methods.md](magic-methods.md) |
