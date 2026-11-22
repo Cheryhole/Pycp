@@ -10,6 +10,7 @@
 
 import io
 import pycp
+import sstream
 
 class ArgumentParser {
 	prog = ""
@@ -19,6 +20,14 @@ class ArgumentParser {
 	by_name = None
 	exit_status = 0
 	add_help = True
+
+	func _cat(self, *parts) {
+		out = sstream.StringStream()
+		for p in parts {
+			out << p
+		}
+		return out.str()
+	}
 
 	func __initialize__(self, prog = "prog", description = "", add_help = True) {
 		self.prog = pycp.String(prog)
@@ -124,22 +133,23 @@ class ArgumentParser {
 	}
 
 	func _usage(self) {
-		out = self.prog
+		out = sstream.StringStream()
+		out << self.prog
 		for arg_spec in self.positionals {
 			if arg_spec["nargs"] == "?" {
-				out = out + " [" + arg_spec["metavar"] + "]"
+				out << " [" << arg_spec["metavar"] << "]"
 			} else {
-				out = out + " " + arg_spec["metavar"]
+				out << " " << arg_spec["metavar"]
 			}
 		}
 		if self.options.length() > 0 {
-			out = out + " [options]"
+			out << " [options]"
 		}
-		return out
+		return out.str()
 	}
 
 	func print_help(self) {
-		io.print("usage: " + self._usage())
+		io.print(self._cat("usage: ", self._usage()))
 		if self.description != "" {
 			io.print("")
 			io.print(self.description)
@@ -148,22 +158,22 @@ class ArgumentParser {
 			io.print("")
 			io.print("positional arguments:")
 			for arg_spec in self.positionals {
-				io.print("  " + arg_spec["metavar"] + "  " + arg_spec["help"])
+				io.print(self._cat("  ", arg_spec["metavar"], "  ", arg_spec["help"]))
 			}
 		}
 		if self.options.length() > 0 {
 			io.print("")
 			io.print("options:")
 			for arg_spec in self.options {
-				io.print("  " + pycp.String(", ").join(arg_spec["names"]) + "  " + arg_spec["help"])
+				io.print(self._cat("  ", self._display(arg_spec), "  ", arg_spec["help"]))
 			}
 		}
 	}
 
 	func _error(self, msg) {
 		self.exit_status = 2
-		io.stderr.write("usage: " + self._usage() + "\n")
-		io.stderr.write(self.prog + ": error: " + msg + "\n")
+		io.stderr.write(self._cat("usage: ", self._usage(), "\n"))
+		io.stderr.write(self._cat(self.prog, ": error: ", msg, "\n"))
 	}
 
 	func _init_result(self, result, arg_spec) {
@@ -200,7 +210,7 @@ class ArgumentParser {
 		if choices != None {
 			if (raw in choices) == False {
 				out["ok"] = False
-				out["error"] = "argument " + self._display(arg_spec) + ": invalid choice: '" + raw + "'"
+				out["error"] = self._cat("argument ", self._display(arg_spec), ": invalid choice: '", raw, "'")
 				return out
 			}
 		}
@@ -208,14 +218,14 @@ class ArgumentParser {
 		if t == "int" {
 			if raw.is_int() == False {
 				out["ok"] = False
-				out["error"] = "argument " + self._display(arg_spec) + ": invalid int value: '" + raw + "'"
+				out["error"] = self._cat("argument ", self._display(arg_spec), ": invalid int value: '", raw, "'")
 				return out
 			}
 			out["value"] = pycp.Integer(raw)
 		} elif t == "float" {
 			if raw.is_float() == False {
 				out["ok"] = False
-				out["error"] = "argument " + self._display(arg_spec) + ": invalid float value: '" + raw + "'"
+				out["error"] = self._cat("argument ", self._display(arg_spec), ": invalid float value: '", raw, "'")
 				return out
 			}
 			out["value"] = pycp.Float(raw)
@@ -293,7 +303,7 @@ class ArgumentParser {
 						raw = inline_val
 						if raw == None {
 							if i + 1 >= argv.length() {
-								self._error("argument " + self._display(arg_spec) + ": expected one argument")
+								self._error(self._cat("argument ", self._display(arg_spec), ": expected one argument"))
 								return None
 							}
 							raw = pycp.String(argv[i + 1])
@@ -347,7 +357,7 @@ class ArgumentParser {
 			}
 		}
 		if missing.length() > 0 {
-			self._error("the following arguments are required: " + pycp.String(", ").join(missing))
+			self._error(self._cat("the following arguments are required: ", pycp.String(", ").join(missing)))
 			return None
 		}
 
@@ -364,7 +374,7 @@ class ArgumentParser {
 		}
 		unknown = parsed["unknown"]
 		if unknown.length() > 0 {
-			self._error("unrecognized arguments: " + pycp.String(", ").join(unknown))
+			self._error(self._cat("unrecognized arguments: ", pycp.String(", ").join(unknown)))
 			return None
 		}
 		return parsed["args"]
