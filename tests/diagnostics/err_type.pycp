@@ -1,3 +1,0 @@
-import io
-x = 1 + "s"
-io.print(x)

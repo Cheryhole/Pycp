@@ -1,0 +1,47 @@
+import io
+import pycp
+
+// line comment
+/* block comment */
+i = 42
+f = 1.5
+d = 0.10d
+s = "abcdef"
+io.print(i, f, d, s.length(), s.substr(1, 3), s.startswith("ab"), s.endswith("ef"))
+io.print(s.find("cd"), s.replace("cd", "XX"), pycp.String(", ").join(["a", "b"]))
+io.print("123".isdigit(), "+12".is_int(), "1.5".is_float())
+io.print("  AbC  ".strip(), "  AbC  ".lstrip(), "  AbC  ".rstrip())
+io.print("abc".upper(), "ABC".lower(), "a,b,c".split(","))
+io.print("abc"[1], "abc"[-1], "abc".contains("b"), pycp.String("-").join(["a", "b"]))
+io.print(1 < 2 < 3)
+
+lst = [1, 2, 3]
+m = {"a": 1}
+lst.append(4)
+m["b"] = 2
+io.print(lst.length(), lst[0], lst[-1], 2 in lst, "a" in m.keys(), 1 in m.values())
+
+x = 0
+if i == 42 {
+    x = 1
+} elif i == 0 {
+    x = 2
+} else {
+    x = 3
+}
+loop if x < 2 {
+    x = x + 1
+}
+for v in lst {
+    if v == 3 { break }
+}
+c = 0
+loop {
+    c = c + 1
+    if c == 2 { break } else { continue }
+}
+match i {
+    42 => io.print("match")
+    _ => io.print("bad")
+}
+io.print("LANGUAGE PASS")

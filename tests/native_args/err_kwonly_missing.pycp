@@ -1,3 +1,0 @@
-import eg
-
-eg.kwonly(1)

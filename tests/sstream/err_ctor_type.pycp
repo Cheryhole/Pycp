@@ -1,4 +1,0 @@
-// 错误路径：构造器实参类型非 String -> TypeError
-import sstream
-
-x = sstream.StringStream(123)

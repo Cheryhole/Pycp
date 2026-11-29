@@ -1,8 +1,0 @@
-import io
-import mod_globals
-
-func main() {
-	mod_globals.CONST = 9
-	io.print("readonly 绑定未被拦截")
-}
-main()

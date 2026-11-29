@@ -1,0 +1,10 @@
+# replace NAME with Pycp
+# define FLAG
+# if defined FLAG
+io.print("NAME", NAME)
+# else
+io.print("bad")
+# end
+# lineno 100
+# filename "virtual.pycp"
+io.print(#lineno, #filename)

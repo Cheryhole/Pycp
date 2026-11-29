@@ -1,4 +1,0 @@
-import io
-import pycp
-
-io.print(Pycp)

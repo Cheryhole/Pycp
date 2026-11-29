@@ -1,9 +1,0 @@
-// 整数密集：装箱 + 引用计数 + Add/LT 虚调用（池外值为主）。
-import io
-import pycp
-
-total = 0
-for i in pycp.range(600000) {
-	total = total + (i * 3 + 7)
-}
-io.print("int", total)

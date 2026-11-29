@@ -1,8 +1,0 @@
-#replace MOD_A with "expand_target.pycp"
-#replace MOD_B with "expand_fallback.pycp"
-
-before_expand = 0
-#expand MOD_A
-between = 1
-#expand MOD_B
-after_expand = 2

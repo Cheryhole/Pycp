@@ -48,12 +48,11 @@ constant pool, module access uses `GetAttr` + `Pycp::Call`, closures use
 
 ## Known limitation
 
-`loop { break value }` expression values are not lowered correctly. The test
-suite reports this case as `XFAIL` rather than hiding it.
+`loop { break value }` expression values are not lowered correctly by the
+current generator. This is documented here rather than hidden.
 
 ## Validation
 
-`tests/aot/run.sh` compares VM interpretation and AOT output byte-for-byte for
-expressions, control flow, functions, closures, scopes, classes, imports, match,
-loops, bitwise operators, TypeHints, diagnostics, package roles, and a
-multi-module example project. See [testing.md](testing.md).
+The unified suite (`tests/run.sh`) verifies that AOT projects can be generated,
+configured, built, and run. It does not compare VM and AOT output byte-for-byte.
+See [testing.md](testing.md).

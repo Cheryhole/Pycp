@@ -1,0 +1,25 @@
+import io
+import pycp
+
+io.print(1 + 2, 7 - 3, 3 * 4, 8 / 2, 2 ** 3)
+io.print(1 < 2, 1 <= 1, 2 > 1, 2 >= 2, 1 == 1, 1 != 2)
+io.print(True and False, True or False, not False, !True)
+
+l = [1, 2, 3]
+m = {"a": 1}
+io.print(2 in l, "a" in m.keys(), "a" in m)
+
+class Inner {
+    func __initialize__(self) {
+        self.val = 7
+    }
+}
+class Outer {
+    inner = Inner()
+}
+o = Outer()
+io.print(val of o.inner)
+
+io.print(1 << 3, 8 >> 2, 6 | 3, 6 ^ 3, 6 & 3)
+io.print(1 | 2 & 3 ^ 4)
+io.print("OPERATORS PASS")

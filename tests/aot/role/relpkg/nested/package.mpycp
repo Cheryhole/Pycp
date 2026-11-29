@@ -1,7 +1,0 @@
-import moduletools
-
-moduletools.as_library()
-
-func y() {
-	return 7
-}

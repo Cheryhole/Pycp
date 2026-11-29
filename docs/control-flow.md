@@ -86,6 +86,9 @@ io.print(v == None)       // True
   inside a 'loop { }' loop.`), matching Rust's restriction on `while` / `for`.
 - `break` without a value inside `loop { }` yields `None`.
 - Used as a statement (not assigned), the `loop { }` value is discarded.
+- AOT limitation: the current generator does not lower `break <value>` results
+  correctly; interpreted code follows the semantics above, but generated C++
+  currently yields `None`. See [aot.md](aot.md).
 
 ## for ... in
 

@@ -1,7 +1,0 @@
-import io
-x = 5
-r = match x {
-	1 => "one"
-	2 => "two"
-}
-io.print(r)

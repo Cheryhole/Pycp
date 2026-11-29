@@ -1,6 +1,0 @@
-import io
-
-func h(a, b = 1, c) {
-	return 1
-}
-io.print("should not reach here")

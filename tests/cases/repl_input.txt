@@ -1,0 +1,3 @@
+import io
+io.print(1 + 2)
+io.print("REPL PASS")

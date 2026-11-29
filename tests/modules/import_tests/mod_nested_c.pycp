@@ -1,5 +1,0 @@
-nested_c_pi = 3
-
-func nested_c_area(r, pi) {
-	return pi * r * r
-}

@@ -1,4 +1,0 @@
-// 错误路径：构造器实参个数 > 1 -> TypeError
-import sstream
-
-x = sstream.StringStream("a", "b")

@@ -1,5 +1,0 @@
-import io
-import pycp
-
-A_VAL = "A"
-A_TAG = 1

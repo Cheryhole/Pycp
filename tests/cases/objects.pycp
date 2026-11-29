@@ -1,0 +1,49 @@
+import io
+import pycp
+import ast
+from pycp import readonly
+
+@readonly CONST = 7
+
+func add(a: Integer, b: Integer = 2) -> Integer {
+    return a + b
+}
+
+func collect(*items: List, **opts: Map) -> Map {
+    return {"items": items, "opts": opts}
+}
+
+func make(k: Integer) {
+    func inner(v: Integer) -> Integer {
+        return v + k
+    }
+    return inner
+}
+
+class Base {
+    func name(self) -> String {
+        return "Base"
+    }
+}
+
+class Child inherits Base {
+    func __initialize__(self) {
+        self.value = 5
+    }
+    func name(self) -> String {
+        return "Child"
+    }
+    func __addition__(self, other) -> Integer {
+        return self.value + other
+    }
+}
+
+c = Child()
+r = collect(1, 2, mode = "x")
+io.print(CONST, add(1), r["opts"]["mode"], make(3)(4), c.name(), c + 2)
+
+x: Integer | None = None
+y: pycp.String = "s"
+io.print(x, y, ... == pycp.Ellipsis)
+io.print(ast.dump(ast.parse("x: Integer = 1\n", "t.pycp")))
+io.print("OBJECTS PASS")

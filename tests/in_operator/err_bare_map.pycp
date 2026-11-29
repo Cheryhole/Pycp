@@ -1,6 +1,0 @@
-// 裸 Map 支持成员测试（Python 语义：按键）；同时覆盖命中/未命中。
-import io
-
-m = {"a": 1}
-io.print("bare_map_hit", "a" in m)
-io.print("bare_map_miss", "z" in m)

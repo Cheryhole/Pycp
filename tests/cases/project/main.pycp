@@ -1,0 +1,6 @@
+import io
+import helpers
+import stats
+
+io.print(helpers.twice(4), stats.total([1, 2, 3]))
+io.print("AOT PROJECT PASS")

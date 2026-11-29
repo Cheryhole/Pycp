@@ -1,5 +1,0 @@
-import io
-
-func a() {
-	io.print("a")
-}

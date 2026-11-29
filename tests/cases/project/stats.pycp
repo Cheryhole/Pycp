@@ -1,0 +1,7 @@
+func total(values) {
+    s = 0
+    for v in values {
+        s = s + v
+    }
+    return s
+}

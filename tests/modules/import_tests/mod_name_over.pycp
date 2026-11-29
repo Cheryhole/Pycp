@@ -1,2 +1,0 @@
-__name__ = "override_me"
-inside = __name__

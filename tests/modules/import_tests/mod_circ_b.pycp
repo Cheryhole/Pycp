@@ -1,6 +1,0 @@
-import io
-import pycp
-import mod_circ_a
-
-B_VAL = "B"
-B_TAG = 2

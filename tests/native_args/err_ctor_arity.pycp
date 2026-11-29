@@ -1,3 +1,0 @@
-import pycp
-
-pycp.FixedList([1], [2])

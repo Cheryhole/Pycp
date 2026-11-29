@@ -1,6 +1,0 @@
-import io
-import pycp
-
-func nested_b_combine(x) {
-	return x * 2
-}

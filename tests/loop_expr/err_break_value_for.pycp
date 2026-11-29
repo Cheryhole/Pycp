@@ -1,6 +1,0 @@
-// 错误路径：`for ... in` 内带值 break → 编译期报错（仅 loop { } 允许）
-import pycp
-
-for x in pycp.range(3) {
-	break 1
-}

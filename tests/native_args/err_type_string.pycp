@@ -1,8 +1,0 @@
-import io
-
-w = io.File("data.txt", "w")
-w.write("hi\n")
-w.close()
-
-f = io.File("data.txt")
-f.open(1)

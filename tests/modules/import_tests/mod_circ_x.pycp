@@ -1,5 +1,0 @@
-import io
-import pycp
-import mod_circ_y
-
-X_VAL = "X"

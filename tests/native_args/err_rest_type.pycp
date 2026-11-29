@@ -1,3 +1,0 @@
-import eg
-
-eg.sum_rest(1, "x")

@@ -1,0 +1,33 @@
+import io
+import pycp
+
+class Shape {
+    side: Integer
+
+    func __initialize__(self, side: Integer) {
+        self.side = side
+    }
+    func area(self) -> Integer {
+        return self.side * self.side
+    }
+}
+
+func clamp(x: Integer, lo: Integer, hi: Integer) -> Integer {
+    if x < lo {
+        return lo
+    } elif x > hi {
+        return hi
+    }
+    return x
+}
+
+x = 6
+match x {
+    6 => io.print("six")
+    _ => io.print("other")
+}
+for i in pycp.range(3) {
+    io.print(i)
+}
+io.print(Shape(4).area(), clamp(9, 0, 5))
+io.print("AOT PASS")

@@ -1,7 +1,0 @@
-import io
-from mod_flag import secret
-
-func main() {
-	io.print(secret)
-}
-main()

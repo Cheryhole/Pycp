@@ -1,3 +1,0 @@
-import io
-
-io.print(1, sep = 2)

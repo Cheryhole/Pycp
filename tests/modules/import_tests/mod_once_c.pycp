@@ -1,8 +1,0 @@
-import io
-import pycp
-
-mod_once_c_marker = "MOD_ONCE_C_TOP_EXECUTED"
-once_counter = 0
-
-once_counter = once_counter + 1
-io.print("mod_once_c side-effect (count=" + pycp.String(once_counter) + ")")

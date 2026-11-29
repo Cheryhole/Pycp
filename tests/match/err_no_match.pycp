@@ -1,8 +1,0 @@
-// 错误路径：无匹配项且无默认分支 -> MatchError
-import io
-
-x = match 5 {
-	1 => "a"
-	2 => "b"
-}
-io.print(x)

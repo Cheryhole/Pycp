@@ -92,8 +92,9 @@ io.print(1 in m.values())                 // True   (Map value)
 
 - `List` / `FixedList` scan their elements with `==` (identity for nested containers).
 - `String` uses substring semantics; a non-String left operand raises `TypeError`.
-- `Map` itself does **not** support `in` (it is not iterable). Test keys/values via
-  `m.keys()` (returns a `FixedList`) or `m.values()` (returns a `List`).
+- `Map` supports `key in m` for key membership, implemented by `__contains__`.
+  It is still not iterable in `for ... in`; use `m.keys()` (a `FixedList`) or
+  `m.values()` (a `List`) for iteration.
 - A user class may define `__contains__`; otherwise an iterable object is scanned
   element-wise. A non-iterable object without `__contains__` raises `TypeError`.
 - `pycp.range` objects are iterable, so `x in pycp.range(...)` works through that

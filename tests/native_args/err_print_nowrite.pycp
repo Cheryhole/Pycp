@@ -1,3 +1,0 @@
-import io
-
-io.print("x", file = 123)

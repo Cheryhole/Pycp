@@ -1,6 +1,0 @@
-from util import x
-from nested import y
-
-func value() {
-	return x() + y()
-}

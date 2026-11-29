@@ -1,7 +1,0 @@
-// 原生调用结果直接取下标（GET_ITEM 引用顺序回归）+ AOT 一致性
-import os
-import io
-
-io.print("nested_is_file", os.stat("native_index.pycp")["is_file"])
-io.print("nested_size_pos", not (os.stat("native_index.pycp")["size"] == 0))
-io.print("NATIVE INDEX PASS")

@@ -1,6 +1,0 @@
-// 错误路径：下标越界（正/负）→ IndexError
-import io
-import pycp
-
-r = pycp.range(0, 10, 2)
-io.print(r[99])

@@ -110,10 +110,10 @@ compared with `==` until a match is found. If neither applies, a `TypeError` is
 raised. The result is a `Boolean`.
 
 Supported right-hand operands: `List`, `FixedList`, `String` (substring semantics),
-`pycp.range` (iterated), the results of `Map.keys()` / `Map.values()`, and any user
-class defining `__contains__`. A bare `Map` is **not** iterable and does not support
-`in` — test `map.keys()` / `map.values()` instead. See [containers.md](containers.md)
-and [magic-methods.md](magic-methods.md).
+`pycp.range` (iterated), `Map` (key membership via `__contains__`), the results of
+`Map.keys()` / `Map.values()`, and any user class defining `__contains__`. A `Map`
+supports `key in m` but is still not iterable in `for ... in`. See
+[containers.md](containers.md) and [magic-methods.md](magic-methods.md).
 
 ## Member access (`of`)
 
@@ -217,5 +217,5 @@ Because `and` binds tighter than `or`, `True or False and False` parses as
 - Modulo: `%`.
 - Unary bitwise complement: `~`.
 - Augmented assignment: `+=` `-=` etc. (see [variables-and-assignment.md](variables-and-assignment.md)).
-- Comparison chaining (`a < b < c`) and the ternary `a if c else b`.
+- The ternary `a if c else b`. Comparison chaining (`a < b < c`) is supported.
 - `not in` — write `not (a in b)` instead.

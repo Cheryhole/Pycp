@@ -1,6 +1,0 @@
-#if defined UNKNOWN_MACRO
-this_should_be_skipped = 1
-#end
-
-#if defined X
-orphan_block = 1

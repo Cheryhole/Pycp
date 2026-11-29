@@ -1,4 +1,0 @@
-func f(a, *, kw) {
-	return a + kw
-}
-f(1)

@@ -1,0 +1,7 @@
+import moduletools
+
+moduletools.as_program()
+
+func main(argv) {
+    return 0
+}

@@ -1,5 +1,0 @@
-# replace A with 1
-# lineno 100
-# filename "virtual_file.pycp"
-
-x = A

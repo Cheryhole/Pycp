@@ -1,9 +1,0 @@
-# replace VERSION with 2.0
-
-# send warning "compiling at line #{lineno}"
-
-# send message "file is #{filename}, version #{VERSION}"
-
-# send message "literal escape: \#{VERSION}"
-
-# send error "build failed at line #{lineno}"

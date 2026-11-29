@@ -1,0 +1,29 @@
+import io
+import pycp
+import sstream
+import maths
+import os
+import json
+import ast
+import bytecode
+import argparse
+import typehints
+import moduletools
+import classtools
+
+p = argparse.ArgumentParser("smoke")
+p.add_argument("--n", type = "int", default = 1)
+a = p.parse_args(["--n", "2"])
+io.print(a["n"])
+
+ss = sstream.StringStream()
+ss << "s" << 1
+io.print(ss.str())
+io.print(maths.floor(2.9), maths.sqrt(9))
+io.print(json.dump({"a": 1}))
+node = ast.parse("x = 1\n", "t.pycp")
+io.print(ast.dump(node))
+bytecode.compile("x = 1\n", "t.pycp")
+io.print(typehints.List["int"])
+io.print(pycp.range(3).length())
+io.print("MODULES PASS")

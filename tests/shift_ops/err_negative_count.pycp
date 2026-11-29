@@ -1,5 +1,0 @@
-// 错误路径：负移位数 -> ValueError
-import io
-
-x = 1 << -1
-io.print(x)

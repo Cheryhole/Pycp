@@ -1,6 +1,0 @@
-import io
-import pycp
-
-io.print(pycp.Map(42))
-
-io.print("unreachable")

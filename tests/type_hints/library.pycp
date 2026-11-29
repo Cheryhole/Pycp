@@ -1,8 +1,0 @@
-import io
-import typehints
-
-io.print(typehints.Any)
-io.print(typehints.List["int"])
-io.print(typehints.Optional["MyClass"])
-io.print(typehints.Ellipsis)
-io.print("LIBRARY PASS")

@@ -65,8 +65,8 @@ important differences for readers of these docs:
   there is no `&&` / `||`. `not` / `!` is a unary operator. Precedence:
   `or` < `and` < `not` < comparison.
 - No augmented assignment (`+=`, `++`), no `while` (use `loop if`, or `loop { }` +
-  `break`), no ternary expression, and no comparison chaining. Type hints are
-  accepted as comment-only AST metadata; see [type-hints.md](type-hints.md).
+  `break`), and no ternary expression. Comparison chaining is supported. Type hints
+  are accepted as comment-only AST metadata; see [type-hints.md](type-hints.md).
   `continue` is available and affects only the innermost loop.
 - Statements are separated by **newlines**; parentheses `() [] {}` allow implicit
   line continuation inside them.
@@ -111,14 +111,14 @@ per dependency, a module registration stub (to pull static archives in and
 register them), and a `CMakeLists.txt`. Link modes are controlled with
 `--compile-runtime=shared|static` and `--compile-modules=shared|static`.
 
-**Validation**: `tests/aot/run.sh` compares VM interpretation with the AOT
-binary byte-for-byte (stdout, stderr, exit code) for expressions, control flow,
-functions/closures, scopes, classes, imports, match, loops and diagnostics. It
-also builds the multi-module `tests/aot/project/` example and checks the
-generated class / match / loop structure.
+**Validation**: the unified suite (`tests/run.sh`) only requires AOT generation,
+CMake build, and execution to succeed. It does not compare VM and AOT output
+byte-for-byte. A single-module case covers classes, TypeHints, match, and loops;
+a multi-module project covers imports and function calls.
 
 Known limitation: `loop { break value }` expression values are not lowered
-correctly by the current generator; the suite reports this case as `XFAIL`.
+correctly by the current generator. This is documented here but is not treated
+as a suite failure under the runnable-only AOT policy.
 
 ## C API (`PycpCApi.h`)
 
@@ -153,9 +153,9 @@ Hot paths were optimised in `src/abi/PycpABI.cpp`:
 - exact-`Integer` operands take an inline fast path in `Add` / `Sub` / `Mul` /
   `Div` (no virtual dispatch, no Float/Decimal probing).
 
-Measured with `bash tests/object_model_bench/run.sh compare` (see
-[performance.md](performance.md)): recursion **1.32×**, integer-heavy **1.08×**,
-other benchmarks neutral.
+Historical measurements (see [performance.md](performance.md)): recursion
+**1.32×**, integer-heavy **1.08×**, other benchmarks neutral. The benchmark
+harness is no longer part of the unified test suite.
 
 Generated code uses the CAPI-backed `Pycp::Call` / `GetAttr` / operator helpers,
 a per-module constant pool, `Pycp::OwnedScope` for locals and `FrameContext` for

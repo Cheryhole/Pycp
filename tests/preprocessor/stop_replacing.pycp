@@ -1,9 +1,0 @@
-import io
-
-# replace PI with 314
-# stop replacing PI
-
-PI = 314
-
-x = PI
-io.print(x)

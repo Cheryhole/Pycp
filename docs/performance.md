@@ -2,14 +2,12 @@
 
 ## Benchmark method
 
-```
-bash tests/object_model_bench/run.sh before   # record baseline
-bash tests/object_model_bench/run.sh after    # record optimised run
-bash tests/object_model_bench/run.sh compare  # print speedups
-```
+The historical benchmark suite is not part of the unified `tests/run.sh` suite.
+The numbers below were recorded with a temporary benchmark harness that ran each
+fixture multiple times and reported the median wall-clock time. They are kept as
+design guidance, not as a currently runnable regression target.
 
-Each fixture runs `REPS` times (default 5) and the **median** wall-clock time is
-reported. Fixtures:
+Fixtures:
 
 | Fixture | What it stresses |
 |---|---|

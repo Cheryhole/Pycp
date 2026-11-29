@@ -1,3 +1,0 @@
-func f(**k, b) {
-	return b
-}

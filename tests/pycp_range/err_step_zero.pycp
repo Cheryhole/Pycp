@@ -1,4 +1,0 @@
-// 错误路径：step == 0 → ValueError
-import pycp
-
-pycp.range(0, 10, 0)

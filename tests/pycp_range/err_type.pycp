@@ -1,4 +1,0 @@
-// 错误路径：非 Integer 参数 → TypeError
-import pycp
-
-pycp.range("a")

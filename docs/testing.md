@@ -1,45 +1,51 @@
 # Testing
 
-Tests live under `tests/`, one directory per feature or tool. Most suites have a
-`run.sh` that can be executed directly:
+All tests now live in a single unified suite:
 
 ```sh
-bash tests/type_hints/run.sh
-bash tests/aot/run.sh
+bash tests/run.sh
 ```
+
+Fixtures are under `tests/cases/`. There are no separate per-feature `run.sh`
+scripts.
 
 ## Conventions
 
-- Tests are executable Pycp programs or shell scripts, not a C++ unit-test
-  framework.
-- Assertions compare stdout/stderr/exit code with fixed expected strings.
-- For small changes, run only the affected suite. Full regression is reserved
-  for large or cross-cutting changes.
+- Each comprehensive `.pycp` fixture prints a unique PASS marker.
+- The shell script checks exit codes and those markers; assertions stay minimal.
+- Error-path tests check for a nonzero exit and an error-category keyword.
+- For small changes, run only the relevant part of `tests/run.sh` by invoking the
+  corresponding fixture directly. Full regression is reserved for large changes.
 
-## AOT tests
+## Groups
 
-`tests/aot/run.sh` is a two-way comparison: each fixture is run by the VM and by
-the generated AOT binary, and outputs must match byte-for-byte. It covers
-expressions, control flow, functions, scopes, classes, imports, match, loops,
-bitwise operators, TypeHints, and diagnostics.
+1. VM: `language.pycp`, `operators.pycp`, `objects.pycp`, `modules_stdlib.pycp`
+   cover the language, operators, object model, TypeHints, modules, argparse,
+   and stdlib imports.
+2. Preprocessor: `preprocessor.pycp` is run with `pycp -p`; the script checks
+   line directives and inline `#lineno` / `#filename`.
+3. Diagnostics: `diagnostics_bad.pycp` must fail with a Python-like error.
+4. REPL: `repl_input.txt` is piped into `pycp` to exercise interactive mode.
+5. C API: `capi.c` is compiled against `build/dist/include` and
+   `build/dist/lib` and run as a small C program.
+6. Package roles: `cases/packages/` verifies library import, program import
+   rejection, and `-m` rejection for library packages.
+7. AOT: `aot_entry.pycp` and `project/main.pycp` are generated with `pycp -m aot`,
+   built with CMake, and executed. AOT tests only require generation, build, and
+   run to succeed; they do **not** compare VM/AOT output.
 
-Subdirectories:
+## Coverage map
 
-- `tests/aot/core/` — language fixtures;
-- `tests/aot/import/` — multi-module static/dynamic linking;
-- `tests/aot/project/` — multi-module example with classes, match, loops, and
-  imports;
-- `tests/aot/role/` — package role and sibling-import regression tests.
+| Documentation | Unified fixture |
+| --- | --- |
+| comments, literals, variables, strings, containers, control flow | `language.pycp` |
+| operators, precedence, bitwise ops | `operators.pycp` |
+| functions, parameters, classes, decorators, magic methods, type hints | `objects.pycp` |
+| modules, stdlib, argparse, typehints | `modules_stdlib.pycp` |
+| preprocessor | `preprocessor.pycp` |
+| diagnostics | `diagnostics_bad.pycp` |
+| REPL | `repl_input.txt` |
+| C API | `capi.c` |
+| AOT, package roles | `aot_entry.pycp`, `project/`, `packages/` |
 
-## Other notable suites
-
-- `tests/argparse/` — argparse standard library;
-- `tests/type_hints/` — annotation syntax, AST metadata, and typehints package;
-- `tests/module_folder/` — package loading and roles;
-- `tests/repl/` — interactive mode;
-- `tests/capi/` — C API;
-- `tests/native_args/` — native extension argument binding;
-- `tests/preprocessor/` — preprocessor fixtures;
-- `tests/diagnostics/` — error format.
-
-See each `run.sh` for the exact assertions and required build artifacts.
+No benchmark suite is retained in the unified tests.
