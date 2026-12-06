@@ -136,7 +136,23 @@ enum class Op : uint8_t {
 	// 裸赋值 `x = v`：弹栈顶存入【已声明】变量；未声明抛 NameError。
 	// 与 STORE_VAR（声明语义：无则新建）区分。编号接在 LOAD_DEFAULT_OBJECT
 	// 之后，不重排既有编号。
-	STORE_VAR_ASSIGN    = 0x63
+	STORE_VAR_ASSIGN    = 0x63,
+
+	// ---- 异常处理（try / catch / else / throw）----
+	// 以下 5 条编号接在 STORE_VAR_ASSIGN 之后，不重排既有编号。
+	// PUSH_HANDLER：操作数 = 相对跳转（编码同 JUMP）。登记一个异常处理器，
+	//   同时记录当前值栈深度；try 体内抛出异常时，VM 把值栈恢复到该深度，
+	//   压入异常实例并跳到目标地址（分派代码起点）。
+	PUSH_HANDLER = 0x64,
+	POP_HANDLER  = 0x65,  // 正常离开 try 块：弹出最近登记的处理器（无操作数）
+	// 操作数 = 类型名符号索引。弹栈顶异常实例，压入 Boolean：
+	// 类型名相等或目标类型名为 "Exception"（匹配一切）时为真。
+	MATCH_EXCEPT = 0x66,
+	// 弹栈顶对象并抛出：异常实例按其 type 重建；可调用对象先无参调用一次。
+	THROW        = 0x67,
+	// 弹栈顶异常实例：打印回溯（若有）与消息，然后以退出码 1 终止进程。
+	// 供 `try! expr` 使用（不可被外层 catch 捕获）。
+	FATAL        = 0x68
 };
 
 // 比较子操作码（COMPARE_OP 的操作数）

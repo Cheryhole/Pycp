@@ -1,0 +1,174 @@
+# Exceptions
+
+Pycp has `try` / `catch` / `else` blocks, a `throw` statement, and three
+call-site forms (`try`, `try?`, `try!`). There is **no `finally`**: a cleanup that
+must run in both paths is written as `catch { cleanup(); throw }`.
+
+```pycp
+import io
+import pycp
+
+func load(path: String) -> String {
+    throw pycp.exceptions.FileNotFoundError("missing: " + path)
+}
+
+try {
+    io.print(load("data.txt"))
+} catch FileNotFoundError as e {
+    io.print("missing", e.message)
+} catch (ValueError | IndexError) as e {
+    io.print("bad data", e.type)
+} catch {
+    io.print("unknown")
+} else {
+    io.print("loaded")      // only when the try body finished normally
+}
+```
+
+## `try` / `catch` / `else`
+
+- The `try` body runs first. Any exception raised in it is matched against the
+  `catch` clauses **in source order**; the first match wins.
+- `else` runs **only when the try body finished without an exception**. An exception
+  raised inside `else` is *not* caught by the sibling `catch` clauses — it propagates
+  to the enclosing `try` (same rule as Python).
+- At least one `catch` clause is required (`try { } else { }` alone is a syntax
+  error), because there is no `finally`.
+- `}` may be followed by `catch` / `else` on the next line; like `elif` / `else`,
+  blank lines and comments in between are ignored.
+
+## Matching a clause
+
+| Form | Meaning |
+| --- | --- |
+| `catch ValueError { }` | match one type, no binding |
+| `catch ValueError as e { }` | match one type, bind the exception object |
+| `catch (ValueError | IndexError) as e { }` | match any listed type |
+| `catch { }` | bare catch: match everything, must be the **last** clause |
+
+- Matching is **by type name** (`Pycp::Exception::error_name()`), so
+  `catch pycp.exceptions.ValueError` and `catch ValueError` are equivalent — only the last
+  dotted segment is used.
+- `catch Exception` is the root catch and matches every Pycp exception.
+- A typed clause placed after a bare `catch` is unreachable, so it is rejected at
+  parse time: `bare catch must be the last clause`.
+
+## The bound exception object
+
+`catch ... as e` binds a snapshot of the exception, available for the rest of the
+enclosing function (declaration semantics, function-scoped):
+
+| Member | Meaning |
+| --- | --- |
+| `e.type` | type name, e.g. `"ValueError"` |
+| `e.message` | message text without the `"Type: "` prefix |
+| `e.file` | source file of the raise site (may be empty) |
+| `e.line` | line number of the raise site (`-1` when unknown) |
+
+`io.print(e)` prints the message; `repr`-style output is `ValueError('msg')`.
+
+## `throw`
+
+```pycp
+throw pycp.exceptions.ValueError("bad input")   // instance: raised as ValueError
+throw pycp.exceptions.ValueError                // callable: instantiated with no arguments
+throw                                // bare: re-raise the exception being handled
+```
+
+- A bare `throw` is only valid inside a `catch` body; anywhere else it is a
+  **compile-time error** (`bare 'throw' is only allowed inside a 'catch' block.`).
+- Throwing something that is neither an exception instance nor callable raises
+  `TypeError: exceptions must derive from Exception`.
+- Built-in errors are ordinary exceptions: a `KeyError` raised by `Map` lookup, a
+  `ValueError` raised by arithmetic, or a `NameError` from an undeclared name can
+  all be caught by name.
+
+### Available exception names
+
+All built-in exception constructors live in the **`pycp.exceptions`** submodule
+(they are *not* available directly on `pycp`; `pycp.ValueError` raises
+`AttributeError`):
+
+`Exception`, `TypeError`, `ValueError`, `NameError`, `IndexError`, `KeyError`,
+`AttributeError`, `RuntimeError`, `ImportError`, `IOError`, `FileNotFoundError`,
+`MatchError`, `VMError`, `StopIteration`, `BytecodeError`,
+`NativeExtensionError`.
+
+Each takes an optional `message` (`pycp.exceptions.ValueError()` is valid). `catch`
+accepts any of these names, plus any name you throw yourself — matching never
+resolves the name at run time, so a typo simply never matches.
+
+Three equivalent ways to reach them:
+
+```pycp
+import pycp
+pycp.exceptions.ValueError("a")            // attribute access
+
+import pycp.exceptions                     // binds the root name `pycp`
+pycp.exceptions.ValueError("b")
+
+from pycp.exceptions import ValueError     // binds `ValueError` directly
+throw ValueError("c")
+```
+
+> `for` loops consume `StopIteration` internally; `catch StopIteration` therefore
+> only sees exceptions you throw explicitly.
+
+## Call-site forms
+
+| Form | Behaviour |
+| --- | --- |
+| `try expr` | transparent marker: evaluates `expr`, zero runtime cost |
+| `try? expr` | swallows **any** exception, the expression evaluates to `None` |
+| `try! expr` | on exception prints the traceback and exits with status 1 |
+
+```pycp
+let ok = try? io.read("maybe.txt")   // None on failure
+let forced = try! config.load()      // aborts the process on failure
+let plain = try io.read("a.txt")     // identical to io.read("a.txt")
+```
+
+The operand is a **postfix chain**: an identifier or a parenthesised expression
+followed by `.attr`, `[index]` and `(args)`. Because of that, `try {` always starts
+a `try` block; to pass a map literal, parenthesise it:
+
+```pycp
+risky(try ({ "k": 1 }))
+```
+
+`try?` / `try!` bind tighter than binary operators: `try? f() + 1` parses as
+`(try? f()) + 1`.
+
+`try!` output cannot be intercepted by an enclosing `catch`: it terminates the
+process immediately.
+
+## Uncaught exceptions
+
+An exception that reaches the top prints a Python-style traceback (outermost frame
+first) followed by `<Type>: <message>`:
+
+```
+Traceback (most recent call last):
+  File "app.pycp", line 12, in <module>
+  File "app.pycp", line 8, in outer
+  File "app.pycp", line 4, in inner
+ValueError: deep
+```
+
+- **VM (interpreted)**: every frame is reported with its call site line.
+- **AOT (compiled)**: frames are recorded per function without line numbers
+  (`File "app.pycp", in inner`); if no frame information is available the previous
+  single-location block (`File "... ", line N` + source line + `^` + message) is
+  printed instead.
+
+## Not supported
+
+- `finally` blocks — use `catch { cleanup(); throw }` (and `else` for the
+  no-exception path).
+- Exception class hierarchies / `except (A, B)` tuples — only the flat type names
+  above and `|` unions.
+- `raise ... from ...` / re-throwing a different exception with an explicit cause.
+
+See [control-flow.md](control-flow.md) for `match`, and
+[identifiers-and-keywords.md](identifiers-and-keywords.md) — `try`, `catch` and
+`throw` are reserved keywords.

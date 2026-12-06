@@ -61,6 +61,11 @@ const char* op_name(Op op) {
 		case Op::CONTINUE:       return "CONTINUE";
 		case Op::LOAD_DEFAULT_OBJECT: return "LOAD_DEFAULT_OBJECT";
 		case Op::STORE_VAR_ASSIGN:    return "STORE_VAR_ASSIGN";
+		case Op::PUSH_HANDLER:  return "PUSH_HANDLER";
+		case Op::POP_HANDLER:   return "POP_HANDLER";
+		case Op::MATCH_EXCEPT:  return "MATCH_EXCEPT";
+		case Op::THROW:         return "THROW";
+		case Op::FATAL:         return "FATAL";
 		default:                return "UNKNOWN";
 	}
 }

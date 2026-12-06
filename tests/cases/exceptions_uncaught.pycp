@@ -1,0 +1,16 @@
+// 未捕获异常：必须以 Python 风格回溯（最外层在前）结束进程，退出码非 0。
+// run.sh 断言 stderr 含 "Traceback (most recent call last):"、"in inner" 与
+// "ValueError: deep"，并检查 rc != 0。
+import io
+import pycp
+
+func inner() {
+    throw pycp.exceptions.ValueError("deep")
+}
+
+func outer() {
+    inner()
+}
+
+outer()
+io.print("NOT REACHED")

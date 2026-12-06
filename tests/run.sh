@@ -35,6 +35,7 @@ run_vm "语言基础" language.pycp "LANGUAGE PASS"
 run_vm "运算符与优先级" operators.pycp "OPERATORS PASS"
 run_vm "函数/类/装饰器/TypeHint" objects.pycp "OBJECTS PASS"
 run_vm "模块与标准库" modules_stdlib.pycp "MODULES PASS"
+run_vm "异常处理" exceptions.pycp "EXCEPTIONS PASS"
 
 echo "== 2) Preprocessor =="
 pp_out="$WORK/preprocessed.pycp"
@@ -60,6 +61,32 @@ if [[ $und_rc -ne 0 && "$und_out" == *"NameError"* && "$und_out" == *"'y' is not
 	ok "未声明赋值抛 NameError"
 else
 	bad "未声明赋值抛 NameError" "rc=$und_rc" "$und_out"
+fi
+
+# 未捕获异常：Python 风格回溯（最外层在前），退出码非 0。
+unc_out="$("$PYCP" "$CASES/exceptions_uncaught.pycp" 2>&1)"; unc_rc=$?
+if [[ $unc_rc -ne 0 && "$unc_out" == *"Traceback (most recent call last):"* &&
+      "$unc_out" == *"in inner"* && "$unc_out" == *"ValueError: deep"* ]]; then
+	ok "未捕获异常回溯"
+else
+	bad "未捕获异常回溯" "rc=$unc_rc" "$unc_out"
+fi
+
+# try! expr：打印回溯后以退出码 1 终止，且不被外层 catch 捕获。
+fat_out="$("$PYCP" "$CASES/exceptions_fatal.pycp" 2>&1)"; fat_rc=$?
+if [[ $fat_rc -eq 1 && "$fat_out" == *"Traceback (most recent call last):"* &&
+      "$fat_out" == *"ValueError: fatal boom"* && "$fat_out" != *"MUST NOT PRINT"* ]]; then
+	ok "try! 打印回溯并终止"
+else
+	bad "try! 打印回溯并终止" "rc=$fat_rc" "$fat_out"
+fi
+
+# 裸 throw 在 catch 之外：编译期错误。
+bt_out="$("$PYCP" "$CASES/exceptions_bad_throw.pycp" 2>&1)"; bt_rc=$?
+if [[ $bt_rc -ne 0 && "$bt_out" == *"bare 'throw'"* ]]; then
+	ok "裸 throw 仅限 catch 内"
+else
+	bad "裸 throw 仅限 catch 内" "rc=$bt_rc" "$bt_out"
 fi
 
 echo "== 4) REPL =="
@@ -122,6 +149,7 @@ if "$PYCP" -m aot --help 2>&1 | grep -Fq "usage: pycp -m aot"; then ok "AOT --he
 else bad "AOT --help" "missing usage"; fi
 build_aot "aot_entry.pycp" "$WORK/aot_entry" "aot_entry" "AOT PASS" "--show-imports"
 build_aot "project/main.pycp" "$WORK/aot_project" "main" "AOT PROJECT PASS" "--compile-modules=static"
+build_aot "aot_exceptions.pycp" "$WORK/aot_exceptions" "aot_exceptions" "AOT EXCEPTIONS PASS"
 
 echo ""
 echo "RESULT: pass=$pass fail=$fail"

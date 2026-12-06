@@ -1,0 +1,146 @@
+// 异常处理：try / catch / else / throw、类型匹配、as 绑定与三种表达式糖。
+// 覆盖点见 docs/exceptions.md；本文件只需打印唯一 PASS 标记。
+import io
+import pycp
+// 异常构造器位于 pycp.exceptions 子模块：以下两种导入形式都应可用。
+import pycp.exceptions
+from pycp.exceptions import ValueError, IndexError
+
+func risky(kind: Integer) -> Integer {
+    if kind == 1 {
+        throw pycp.exceptions.ValueError("bad value")
+    }
+    if kind == 2 {
+        throw pycp.exceptions.TypeError("bad type")
+    }
+    return kind * 10
+}
+
+// 1) try 正常结束 → 执行 else；catch 不执行
+try {
+    io.print("body", risky(0))
+} catch ValueError as e {
+    io.print("unexpected", e.message)
+} else {
+    io.print("else ran")
+}
+
+// 2) 类型匹配 + as 绑定（type / message）
+try {
+    risky(1)
+} catch ValueError as e {
+    io.print("caught", e.type, e.message)
+}
+
+// 3) 联合匹配
+try {
+    risky(2)
+} catch (ValueError | IndexError) as e {
+    io.print("wrong branch")
+} catch (TypeError | KeyError) as e {
+    io.print("union", e.type, e.message)
+}
+
+// 4) 裸 catch 兜底
+try {
+    throw pycp.exceptions.RuntimeError("fallback")
+} catch ValueError {
+    io.print("wrong")
+} catch {
+    io.print("fallback ok")
+}
+
+// 5) 内建错误也能按类型捕获（e.message 已剥离 "Type: " 前缀）
+try {
+    let m = {"a": 1}
+    io.print(m["missing"])
+} catch KeyError as e {
+    io.print("builtin", e.type, e.message)
+}
+
+// 6) catch Exception 兜底一切
+try {
+    risky(2)
+} catch Exception as e {
+    io.print("root", e.type)
+}
+
+// 7) 嵌套 try + 裸重抛
+try {
+    try {
+        throw pycp.exceptions.ValueError("inner")
+    } catch ValueError as e {
+        io.print("inner", e.message)
+        throw
+    }
+} catch Exception as e {
+    io.print("outer", e.type, e.message)
+}
+
+// 8) 循环内的 try：break / continue 需正确退出处理器
+let hits = 0
+for i in pycp.range(5) {
+    try {
+        if i == 2 { continue }
+        if i == 4 { break }
+        hits = hits + 1
+    } catch {
+        io.print("never")
+    }
+}
+io.print("hits", hits)
+
+// 9) return 在 try / catch 内
+func pick(flag: Boolean) -> Integer {
+    try {
+        if flag { return 7 }
+        throw pycp.exceptions.ValueError("bad")
+    } catch ValueError as e {
+        return -1
+    }
+}
+io.print("return", pick(True), pick(False))
+
+// 10) throw 可调用对象：无参实例化后再抛
+try {
+    throw pycp.exceptions.TypeError
+} catch TypeError as e {
+    io.print("ctor", e.type)
+}
+
+// 11) try? 吞掉异常得 None；无异常时取原值
+io.print("silent", try? risky(1), try? risky(3))
+
+// 12) 透明前缀 try：零语义
+io.print("prefix", try risky(3))
+
+// 13) 无异常时不执行 catch（else 与 catch 互斥）
+try {
+    let ok = 1
+} catch {
+    io.print("must not run")
+} else {
+    io.print("clean")
+}
+
+// 14) pycp.exceptions 子模块：属性访问与三种导入形式
+io.print("submodule", pycp.exceptions.NameError, pycp.exceptions.RuntimeError)
+try {
+    throw ValueError("from-import")      // from pycp.exceptions import ValueError
+} catch ValueError as e {
+    io.print("from-import", e.type, e.message)
+}
+try {
+    throw IndexError("from-import 2")    // 同名多导入
+} catch IndexError as e {
+    io.print("from-import 2", e.message)
+}
+
+// 15) 旧名彻底移除：pycp.ValueError 应抛 AttributeError
+try {
+    pycp.ValueError("gone")
+} catch AttributeError as e {
+    io.print("old-name gone", e.type)
+}
+
+io.print("EXCEPTIONS PASS")

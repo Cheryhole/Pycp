@@ -71,7 +71,9 @@ constexpr uint16_t BYTECODE_VERSION_MAJOR = 3;
 // minor 4：新增 Op::LOAD_DEFAULT_OBJECT（`let x` 省略初值时压默认 Object 单例）
 //          与 Op::STORE_VAR_ASSIGN（裸赋值 `x = v`：目标未声明即抛 NameError）。
 //          记录布局未变，仅指令集扩充。
-constexpr uint16_t BYTECODE_VERSION_MINOR = 4;
+// minor 5：新增异常处理指令 PUSH_HANDLER / POP_HANDLER / MATCH_EXCEPT /
+//          THROW / FATAL。记录布局未变，仅指令集扩充。
+constexpr uint16_t BYTECODE_VERSION_MINOR = 5;
 
 // =============================================================
 // AOT 生成符号前缀（跨模块链接约定）

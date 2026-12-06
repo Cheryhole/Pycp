@@ -1,0 +1,99 @@
+// AOT 侧的异常处理：类型匹配 / as 绑定 / 联合匹配 / 裸 catch / 重抛 /
+// try? 糖 / 函数内 try。run.sh 只要求生成、构建、运行成功并输出 PASS 标记。
+import io
+import pycp
+// 子模块导入形式（AOT 侧同样需要支持点号模块名）。
+import pycp.exceptions
+from pycp.exceptions import ValueError
+
+func risky(kind: Integer) -> Integer {
+    if kind == 1 {
+        throw pycp.exceptions.ValueError("bad value")
+    }
+    if kind == 2 {
+        throw pycp.exceptions.TypeError("bad type")
+    }
+    return kind * 10
+}
+
+// try / catch / else
+try {
+    io.print("body", risky(0))
+} catch ValueError as e {
+    io.print("unexpected", e.message)
+} else {
+    io.print("else ran")
+}
+
+// as 绑定 + 联合匹配
+try {
+    risky(2)
+} catch (ValueError | IndexError) as e {
+    io.print("wrong")
+} catch (TypeError | KeyError) as e {
+    io.print("union", e.type, e.message)
+}
+
+// 裸 catch 兜底 + 内建错误
+try {
+    let m = {"a": 1}
+    io.print(m["missing"])
+} catch KeyError as e {
+    io.print("builtin", e.type)
+} catch {
+    io.print("fallback")
+}
+
+// 嵌套 try + 裸重抛
+try {
+    try {
+        throw pycp.exceptions.RuntimeError("inner")
+    } catch RuntimeError as e {
+        io.print("inner", e.message)
+        throw
+    }
+} catch Exception as e {
+    io.print("outer", e.type, e.message)
+}
+
+// 循环与 return 内的 try
+let hits = 0
+for i in pycp.range(5) {
+    try {
+        if i == 2 { continue }
+        if i == 4 { break }
+        hits = hits + 1
+    } catch {
+        io.print("never")
+    }
+}
+io.print("hits", hits)
+
+func pick(flag: Boolean) -> Integer {
+    try {
+        if flag { return 7 }
+        throw pycp.exceptions.ValueError("bad")
+    } catch ValueError as e {
+        return -1
+    }
+}
+io.print("return", pick(True), pick(False))
+
+// try? 糖
+io.print("silent", try? risky(1), try? risky(3))
+
+// 子模块属性访问 + from-import 绑定
+io.print("submodule", pycp.exceptions.NameError)
+try {
+    throw ValueError("from-import")
+} catch ValueError as e {
+    io.print("from-import", e.message)
+}
+// 旧名已移除：pycp.AttributeError 之类会抛 AttributeError，可被捕获
+try {
+    pycp.KeyError("gone")
+} catch AttributeError as e {
+    io.print("old-name gone", e.type)
+}
+
+io.print("AOT EXCEPTIONS PASS")

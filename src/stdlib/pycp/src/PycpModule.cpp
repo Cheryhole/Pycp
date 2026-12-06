@@ -15,6 +15,7 @@
 #include "object/PycpEllipsis.hpp" // Ellipsis 单例（`...`）
 #include "object/PycpGC.hpp"
 #include "object/PycpException.hpp"
+#include "object/PycpExceptionInstance.hpp" // 异常构造器返回的脚本侧异常实例
 #include "object/PycpConfig.hpp"
 #include "abi/PycpABI.hpp"
 #include "object/PycpClass.hpp"     // RegisterObjectClass / 类型对象注册（Module::set_type）
@@ -367,6 +368,100 @@ Object* _builtin_typeof(Object*, FixedList* args, Map* kwargs) {
 }
 
 // =============================================================
+// 异常构造器：pycp.ValueError("bad") / pycp.ValueError()
+// -------------------------------------------------------------
+// 返回脚本侧异常实例（ExceptionInstance），供 `throw` 与 `catch ... as e`
+// 使用；类型名同时是 catch 的匹配键，故与下面的构造器名严格一致。
+// 消息参数可选，任意对象按其 str() 取文本（与 Python str(e) 一致）。
+// 各类型仅类型名不同，用宏生成薄包装，避免十几份逐字重复的实现。
+// =============================================================
+#define PYCP_DEFINE_EXCEPTION_CTOR(fn_name, type_name)                         \
+	Object* fn_name(Object*, FixedList* args, Map* kwargs) {                   \
+		static const Extension::ArgTable spec = Extension::CompileArgs(        \
+			type_name, { Extension::Arg::Optional("message") });               \
+		Extension::ArgResult r = spec.Bind(args, kwargs);                      \
+		Object* raw = r["message"];                                            \
+		std::string msg;                                                       \
+		if (raw != nullptr && raw != None::instance) {                         \
+			/* __string__ 可能返回 Borrowed（String 返回 this），仅在返回新对象 */ \
+			/* 时释放，否则会误减 String 自身的引用计数（导致悬垂）。          */ \
+			Object* text = raw->__string__();                                  \
+			if (text != nullptr && IsString(text)) {                           \
+				msg = AsString(text);                                          \
+			}                                                                  \
+			if (text != nullptr && text != raw) Decref(text);                  \
+		}                                                                      \
+		return New<ExceptionInstance>(type_name, msg);                         \
+	}
+
+PYCP_DEFINE_EXCEPTION_CTOR(_exc_Exception, "Exception")
+PYCP_DEFINE_EXCEPTION_CTOR(_exc_TypeError, "TypeError")
+PYCP_DEFINE_EXCEPTION_CTOR(_exc_ValueError, "ValueError")
+PYCP_DEFINE_EXCEPTION_CTOR(_exc_NameError, "NameError")
+PYCP_DEFINE_EXCEPTION_CTOR(_exc_IndexError, "IndexError")
+PYCP_DEFINE_EXCEPTION_CTOR(_exc_KeyError, "KeyError")
+PYCP_DEFINE_EXCEPTION_CTOR(_exc_AttributeError, "AttributeError")
+PYCP_DEFINE_EXCEPTION_CTOR(_exc_RuntimeError, "RuntimeError")
+PYCP_DEFINE_EXCEPTION_CTOR(_exc_ImportError, "ImportError")
+PYCP_DEFINE_EXCEPTION_CTOR(_exc_IOError, "IOError")
+PYCP_DEFINE_EXCEPTION_CTOR(_exc_FileNotFoundError, "FileNotFoundError")
+PYCP_DEFINE_EXCEPTION_CTOR(_exc_MatchError, "MatchError")
+PYCP_DEFINE_EXCEPTION_CTOR(_exc_VMError, "VMError")
+PYCP_DEFINE_EXCEPTION_CTOR(_exc_StopIteration, "StopIteration")
+PYCP_DEFINE_EXCEPTION_CTOR(_exc_BytecodeError, "BytecodeError")
+PYCP_DEFINE_EXCEPTION_CTOR(_exc_NativeExtensionError, "NativeExtensionError")
+
+#undef PYCP_DEFINE_EXCEPTION_CTOR
+
+// 异常构造器表：注册顺序即脚本侧可访问的类型集合（类型名 = 成员名）。
+struct ExceptionCtorEntry {
+	const char* name;
+	PycpCFunction fn;
+};
+
+const ExceptionCtorEntry kExceptionCtors[] = {
+    {"Exception", _exc_Exception},
+    {"TypeError", _exc_TypeError},
+    {"ValueError", _exc_ValueError},
+    {"NameError", _exc_NameError},
+    {"IndexError", _exc_IndexError},
+    {"KeyError", _exc_KeyError},
+    {"AttributeError", _exc_AttributeError},
+    {"RuntimeError", _exc_RuntimeError},
+    {"ImportError", _exc_ImportError},
+    {"IOError", _exc_IOError},
+    {"FileNotFoundError", _exc_FileNotFoundError},
+    {"MatchError", _exc_MatchError},
+    {"VMError", _exc_VMError},
+    {"StopIteration", _exc_StopIteration},
+    {"BytecodeError", _exc_BytecodeError},
+    {"NativeExtensionError", _exc_NativeExtensionError},
+};
+
+// =============================================================
+// pycp.exceptions 子模块
+// -------------------------------------------------------------
+// 16 个异常构造器集中挂在这里（`pycp.exceptions.ValueError("bad")`），
+// pycp 顶层不再保留同名绑定（`pycp.ValueError` 已移除）。
+// 子模块在构造 pycp 模块时即挂到命名空间，因此
+// `ImportModule("pycp.exceptions")` 经「父模块属性 → 子模块」回退即可命中
+// （见 src/abi/PycpABI.cpp 的 ImportModule 末尾）。
+// 与其它模块一致：命名空间供 VM 属性访问 / from-import，native 注册表供
+// AOT 生成的代码按「模块名 + 符号名」直连。
+// =============================================================
+Module* make_exceptions_module() {
+	static const char* kExceptionsModule = "pycp.exceptions";
+	Module* ex = Module::New(kExceptionsModule);
+	ModuleNativeFunctionTable native_table;
+	for (const ExceptionCtorEntry& e : kExceptionCtors) {
+		ex->set_function(e.name, e.fn, /*with_keywords=*/true);
+		native_table.push_back({e.name, e.fn});
+	}
+	RegisterModuleNativeFunctions(kExceptionsModule, native_table);
+	return ex;
+}
+
+// =============================================================
 // private / public / readonly：可见性 / 只读装饰器
 //
 // 实现已上提到 stdlib/common（visibility.hpp）：本库与 classtools 库曾
@@ -562,10 +657,16 @@ Module* make_pycp_module() {
 	Incref(Ellipsis::instance);
 	mod->set_variable("Ellipsis", Ellipsis::instance);
 
-	RegisterModuleNativeFunctions(MODULE_NAME, {
+	// 异常类型构造器：统一归入 `pycp.exceptions` 子模块（消息可省略）。
+	// 顶层不再保留 `pycp.ValueError` 这类旧名，命名空间位置由文档与
+	// CHANGELOG 明确记录为不兼容变更。
+	mod->set_variable("exceptions", make_exceptions_module());
+
+	ModuleNativeFunctionTable native_table = {
 	    {"insp", _builtin_insp}, {"typeof", _builtin_typeof}, {"exec", _builtin_exec},
 	    {"private", CommonPrivate}, {"public", CommonPublic}, {"readonly", CommonReadonly},
-	});
+	};
+	RegisterModuleNativeFunctions(MODULE_NAME, native_table);
 	return mod;
 }
 

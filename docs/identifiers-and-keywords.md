@@ -13,12 +13,13 @@ let _func = func() {}
 
 ## Keywords (reserved words)
 
-The following 25 tokens are reserved and cannot be used as identifiers:
+The following 28 tokens are reserved and cannot be used as identifiers:
 
 ```
 func  return  if  elif  else  None  True  False  let
 import  from  as  class  inherits  loop  match  break  continue
 delete  for  in  or  and  not  of
+try  catch  throw
 ```
 
 > **Released (2026-10-11)**: `repeat`, `to` and `by` are no longer reserved — they are
@@ -48,5 +49,6 @@ delete  for  in  or  and  not  of
 ## Quirks
 
 - Comparison and arithmetic operators are not identifiers; they are separate tokens.
-- Module names in `import` / `from` are single identifiers (no dot syntax); use
-  packages for hierarchical modules — see [modules.md](modules.md).
+- Module names in `import` / `from` may be dotted (`import pkg.sub`,
+  `from pycp.exceptions import ValueError`); without `as` only the first segment is
+  bound — see [modules.md](modules.md).

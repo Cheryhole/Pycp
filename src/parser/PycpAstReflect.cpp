@@ -139,6 +139,15 @@ const char* ParamKindName(ParamKind k) {
 	return "UNKNOWN";
 }
 
+const char* TryExprKindName(TryExprKind k) {
+	switch (k) {
+		case TryExprKind::PREFIX: return "Prefix";
+		case TryExprKind::NONE:   return "TryNone";
+		case TryExprKind::FATAL:  return "TryFatal";
+	}
+	return "UNKNOWN";
+}
+
 // =============================================================
 // 映射器
 // =============================================================
@@ -185,6 +194,39 @@ public:
 			o->SetField("name", OptStr(ls->name));
 			o->SetField("type_hint", TypeHintObj(ls->type_hint));
 			o->SetField("value", Maybe(ls->value));
+			return o;
+		}
+		if (auto* ts = dynamic_cast<TryStatement*>(n)) {
+			ApiNode* o = Make("TryStatement", ts);
+			o->SetField("body", Maybe(ts->body));
+			List* clauses = List::New();
+			if (ts->clauses != nullptr) {
+				for (TryClause* c : *ts->clauses) {
+					Object* item = Maybe(c);
+					clauses->append(item);
+					Decref(item);
+				}
+			}
+			o->SetField("clauses", clauses);
+			o->SetField("else_body", Maybe(ts->else_body));
+			return o;
+		}
+		if (auto* tc = dynamic_cast<TryClause*>(n)) {
+			ApiNode* o = Make("TryClause", tc);
+			o->SetField("type_names", StrList(tc->type_names));
+			o->SetField("as_name", OptStr(tc->as_name));
+			o->SetField("body", Maybe(tc->body));
+			return o;
+		}
+		if (auto* th = dynamic_cast<ThrowStatement*>(n)) {
+			ApiNode* o = Make("ThrowStatement", th);
+			o->SetField("value", Maybe(th->value));
+			return o;
+		}
+		if (auto* te = dynamic_cast<TryExpression*>(n)) {
+			ApiNode* o = Make("TryExpression", te);
+			o->SetField("kind", Str(TryExprKindName(te->kind)));
+			o->SetField("operand", Maybe(te->operand));
 			return o;
 		}
 		if (auto* r = dynamic_cast<ReturnStatement*>(n)) {

@@ -151,6 +151,20 @@ std::string FormatLocation(const std::string& file, int line, int column) {
 std::string Exception::format() const {
 	const std::string msg = what();
 	if (msg.empty()) return std::string();
+	// 有回溯：Python 风格多帧输出（逐帧 File/line/in），末尾接错误类别与消息。
+	// 无回溯：保持既有单帧格式，编译期诊断与旧行为完全一致。
+	if (!traceback.empty()) {
+		// 帧按「内层先入列」顺序存放（异常每穿过一帧追加一次），
+		// 输出时逆序排列为 Python 习惯的「最外层在前」。
+		std::string out = "Traceback (most recent call last):\n";
+		for (std::size_t i = traceback.size(); i > 0; --i) {
+			const TraceFrame& f = traceback[i - 1];
+			out += "  File \"" + f.file + "\", line " + std::to_string(f.line) +
+			       ", in " + (f.func.empty() ? std::string("<module>") : f.func) + "\n";
+		}
+		out += msg;
+		return out;
+	}
 	if (file.empty() || !show_location) return msg;
 	return Diag::FormatLocation(file, lineno, -1) + msg;
 }

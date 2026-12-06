@@ -3,7 +3,82 @@
 本文件记录 Pycp 语言、运行时与工具链的用户可见变更，最新条目在最前。
 结构参考 [Keep a Changelog](https://keepachangelog.com/)，日期为提交日期（UTC+8）。
 
-## 2026-12-06
+## 2026-12-06 — `pycp.exceptions` 子模块与点号模块名
+
+### 新增
+
+- **`pycp.exceptions` 子模块**：16 个内置异常构造器（`Exception`、`TypeError`、
+  `ValueError`、`KeyError`、`FileNotFoundError` 等）集中于此，用法为
+  `pycp.exceptions.ValueError("bad")`。
+- **点号模块名导入**：`import pkg.sub`、`import pkg.sub as s`、
+  `from pkg.sub import name` 均可用。无别名时 `import a.b` 只绑定首段 `a`
+  （绑定值为根模块，与 Python 一致）；有别名时绑定完整（子）模块。
+- **loader 子模块回退**：`ImportModule("a.b")` 在「进程内符号/静态注册表 → cwd →
+  脚本目录 → stdlib」全部未命中后，回退为「导入父模块 `a`，取其成员 `b`
+  且必须是模块对象」，并复用进程级导入缓存。原生扩展据此挂载子模块。
+
+### 变更
+
+- **不兼容**：`pycp.ValueError`、`pycp.NameError` 等旧写法已移除，访问会抛
+  `AttributeError`，请改用 `pycp.exceptions.*`（或 `from pycp.exceptions import ...`）。
+- VM codegen 对点号导入生成「完整名解析 + 根模块绑定」两条路径；AOT 同步生成
+  `ImportModule("<full>")` 校验与 `ImportModule("<root>")` 绑定，两侧语义一致。
+- AOT 的 `ctx["imports"]` 键改为**绑定名**（别名或首段），避免生成
+  `pycp_2eexceptions` 这类由点号转义而来的变量名。
+
+### 测试与文档
+
+- `tests/cases/exceptions*.pycp` 与 `aot_exceptions.pycp` 全部迁移到
+  `pycp.exceptions.*`；新增断言覆盖 `import pycp.exceptions`、
+  `from pycp.exceptions import ValueError` 与「旧名抛 `AttributeError`」，
+  `bash tests/run.sh` 21 项全通过。
+- 更新 `docs/exceptions.md`（命名空间与三种导入形式）、`docs/modules.md`
+  （点号模块名与子模块解析规则）、`docs/identifiers-and-keywords.md`、
+  `README.md` 标准库表与 `features.md` 实现注记。
+
+## 2026-12-06 — 异常处理
+
+### 新增
+
+- **`try` / `catch` / `else` 语句**：`try { } catch <类型> [as e] { } catch { } else { }`。
+  `else` 仅在 try 体正常结束时执行，其内部异常不被同一条 try 捕获；
+  **不提供 `finally`**（用 `catch { cleanup(); throw }` 代替）。
+- `catch` 支持单类型名、`(A | B)` 联合匹配与裸 `catch` 兜底（裸 catch 必须最后）；
+  匹配按异常类型名进行，`catch Exception` 匹配一切。
+- `catch ... as e` 绑定异常实例：`e.type` / `e.message` / `e.file` / `e.line`；
+  `pycp` 模块新增 16 个异常构造器（`ValueError`、`TypeError`、`KeyError`、
+  `FileNotFoundError` 等），`throw pycp.ValueError("msg")` 可用。
+- `throw` 语句：抛出异常实例（可调用对象先无参实例化）；裸 `throw` 在 catch 内重抛。
+- 表达式糖：`try? expr`（捕获一切，求值为 `None`）、`try! expr`（打印回溯后退出码 1）、
+  透明前缀 `try expr`（零语义）。
+- 未捕获异常输出 Python 风格调用栈回溯
+  （`Traceback (most recent call last):` + 逐帧 `File "...", line N, in <fn>`）。
+
+### 变更
+
+- `try` / `catch` / `throw` 成为**硬关键字**（与 `let` 一致），不可再作标识符；
+  关键字总数 25 → 28。
+- 字节码新增 5 条指令：`PUSH_HANDLER` / `POP_HANDLER` / `MATCH_EXCEPT` / `THROW` /
+  `FATAL`；格式 minor 4 → 5（记录布局未变）。
+- VM 在每帧维护异常处理器栈；`break` / `continue` 跳出 try 块时按差值补
+  `POP_HANDLER`，`return` 随帧销毁处理器。
+- AOT 以原生 C++ `try/catch` 实现同一语义，并按函数插入帧守卫：回溯为函数级
+  （无行号），与 VM 的逐行回溯存在差异（详见 `docs/exceptions.md`）。
+
+### 修复
+
+- 异常构造器对消息实参使用 `__string__()` 时，避免对返回借用 `this` 的
+  `String` 误 `Decref`（曾导致常量池字符串悬垂、随机崩溃）。
+
+### 测试与文档
+
+- 新增 `tests/cases/exceptions.pycp`、`exceptions_uncaught.pycp`、
+  `exceptions_fatal.pycp`、`exceptions_bad_throw.pycp`、`aot_exceptions.pycp`；
+  `tests/run.sh` 增加回溯文本、退出码、编译期裸 throw 与 AOT 分组断言（21 项全通过）。
+- 新增 `docs/exceptions.md`，更新 `docs/README.md`、`docs/identifiers-and-keywords.md`、
+  `docs/testing.md`、`README.md` 与 `features.md`（构想 → 实现状态注记）。
+
+## 2026-12-06 — `let` 变量声明系统
 
 ### 新增
 

@@ -1,0 +1,4 @@
+// 裸 `throw` 只在 catch 块内合法：这里是编译期错误（无活动异常）。
+import io
+
+throw

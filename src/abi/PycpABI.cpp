@@ -763,6 +763,33 @@ Module* ImportModule(const std::string& name, BC::Module** out_source,
 		}
 	}
 
+	// ---- ⑤ 子模块回退：`a.b` → 先导入父模块 `a`，再取其同名成员 ----
+	// 原生扩展可把子模块作为成员挂进自身命名空间（如 pycp.exceptions），
+	// 这类名字在文件系统与进程符号表里都不存在。此处刻意放在全部既有探测
+	// 之后，保证源码包（pkg.sub）、动态库、AOT 静态注册表的优先级不变。
+	// 约束：成员必须确实是模块对象，否则按「未找到」交回调用方报 ImportError。
+	{
+		const std::size_t dot = name.find_last_of('.');
+		if (dot != std::string::npos && dot > 0 && dot + 1 < name.size()) {
+			const std::string parent_name = name.substr(0, dot);
+			const std::string leaf = name.substr(dot + 1);
+			Module* parent = ImportModule(parent_name, nullptr, nullptr, nullptr);
+			if (parent != nullptr) {
+				Object* child = parent->TryGetAttr(leaf); // Borrowed
+				// Module 的 type_name 是模块名（如 "pycp.exceptions"），不能用
+				// is_type("Module") 判型，须用精确 type_id。
+				if (child != nullptr &&
+				    child->type_id() == PycpTypeId::Module) {
+					return cached(static_cast<Module*>(child));
+				}
+				if (diagnostics != nullptr) {
+					*diagnostics += "\n  - submodule: module '" + parent_name +
+					                "' has no module member '" + leaf + "'";
+				}
+			}
+		}
+	}
+
 	// 全部未命中：交回调用方处理（如解释器 registry）。
 	return nullptr;
 }

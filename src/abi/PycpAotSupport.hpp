@@ -39,6 +39,15 @@
 #include "abi/PycpCApi.h"
 #include "abi/PycpCapi.hpp"
 #include "object/PycpException.hpp"
+#include "object/PycpExceptionInstance.hpp"
+
+#include <cstdlib>
+#include <exception>
+#include <initializer_list>
+#include <iostream>
+#include <string>
+#include <vector>
+#include "object/PycpException.hpp"
 #include "object/PycpExtension.hpp"
 #include "object/PycpFrameContext.hpp"
 
@@ -736,6 +745,122 @@ inline Object* NewClosureKw(std::string_view name, PycpCFunction fn,
                             FrameContext* frame) {
 	return New<FrameFunctionKw>(name, fn, frame);
 }
+
+// =============================================================
+// 异常处理支撑（AOT 生成的 try / catch / throw 代码使用）
+// -------------------------------------------------------------
+// 生成代码用原生 C++ try/catch 实现异常处理，本段提供四类桥接：
+//   1) 类型匹配（按 Pycp::Exception::error_name() 名字）；
+//   2) 异常 → 脚本侧实例（`catch ... as e` 的绑定值）；
+//   3) 脚本侧实例 → C++ 异常（`throw <expr>`）；
+//   4) 函数级帧记录（AOT 回溯只有「文件 + 函数名」，无行号，见文档）。
+// =============================================================
+namespace AotSupport {
+
+// 异常类型匹配：名字相等即命中；"Exception" 是根类型，匹配一切。
+inline bool ExceptionNameIs(const ::Pycp::Exception& e, const char* name) {
+	const std::string want(name != nullptr ? name : "");
+	return want == "Exception" || e.error_name() == want;
+}
+
+// 联合匹配：任一名字命中即可（`catch (A | B) as e`）。
+inline bool ExceptionNamesIn(const ::Pycp::Exception& e,
+                             std::initializer_list<const char*> names) {
+	for (const char* n : names) {
+		if (ExceptionNameIs(e, n)) return true;
+	}
+	return false;
+}
+
+// 异常 → 脚本侧实例（Owned，调用方负责用 __scope.own 接管）。
+inline ::Pycp::Object* BindException(const ::Pycp::Exception& e) {
+	return ::Pycp::MakeExceptionInstance(e);
+}
+
+// `throw <expr>`：借用一个引用（生成代码里的表达式结果都由 __scope 持有），
+// 内部 +1 后交给 RaiseFromInstance 消费，故作用域退出时的释放仍然配对。
+[[noreturn]] inline ::Pycp::Object* RaiseInstance(::Pycp::Object* borrowed,
+                                                  const char* file, int line) {
+	if (borrowed != nullptr) ::Pycp::Incref(borrowed);
+	::Pycp::RaiseFromInstance(borrowed, file != nullptr ? file : "", line);
+}
+
+namespace detail {
+
+// 当前活跃的帧（FrameGuard 压栈/弹栈）与已展开帧（异常传播时记录）。
+// 均为 thread_local：多线程各自独立，互不干扰。
+inline std::vector<::Pycp::Exception::TraceFrame>& LiveFrames() {
+	static thread_local std::vector<::Pycp::Exception::TraceFrame> frames;
+	return frames;
+}
+
+inline std::vector<::Pycp::Exception::TraceFrame>& PendingFrames() {
+	static thread_local std::vector<::Pycp::Exception::TraceFrame> frames;
+	return frames;
+}
+
+inline ::Pycp::Exception::TraceFrame MakeFrame(const char* file, const char* func) {
+	::Pycp::Exception::TraceFrame f;
+	f.file = file != nullptr ? file : "";
+	f.line = -1;   // AOT 侧不记录行号（生成代码无逐语句位置表）
+	f.func = func != nullptr ? func : "";
+	return f;
+}
+
+} // namespace detail
+
+// 函数级帧守卫：生成函数体开头构造，返回/抛出处自动析构。
+// 异常展开（uncaught_exceptions > 0）时把本帧追加到「已展开帧」列表，
+// 供 try! 与顶层未捕获处理输出函数级回溯。
+struct FrameGuard {
+	::Pycp::Exception::TraceFrame frame_;
+
+	FrameGuard(const char* file, const char* func)
+			: frame_(detail::MakeFrame(file, func)) {
+		detail::LiveFrames().push_back(frame_);
+	}
+	~FrameGuard() {
+		auto& live = detail::LiveFrames();
+		if (!live.empty()) live.pop_back();
+		if (std::uncaught_exceptions() > 0) {
+			detail::PendingFrames().push_back(frame_);
+		}
+	}
+	FrameGuard(const FrameGuard&) = delete;
+	FrameGuard& operator=(const FrameGuard&) = delete;
+};
+
+// 已展开帧的格式化文本（最外层在前）；无帧时返回空串。
+inline std::string FormatPendingTraceback() {
+	const auto& frames = detail::PendingFrames();
+	std::string out;
+	for (std::size_t i = frames.size(); i > 0; --i) {
+		const ::Pycp::Exception::TraceFrame& f = frames[i - 1];
+		out += "  File \"" + f.file + "\", in " + f.func + "\n";
+	}
+	return out;
+}
+
+// 异常被某个 catch 子句处理掉后清理已展开帧，避免污染后续错误输出。
+inline void ClearPendingTraceback() {
+	detail::PendingFrames().clear();
+}
+
+// `try! expr` 的兜底：打印回溯（若有）与消息后以退出码 1 终止进程。
+// 生成代码在 catch 块内调用本函数，异常不会被外层 catch 捕获。
+[[noreturn]] inline void FatalException(const ::Pycp::Exception& e) {
+	const std::string tb = FormatPendingTraceback();
+	if (!tb.empty()) {
+		std::cerr << "Traceback (most recent call last):\n" << tb << e.what()
+		          << std::endl;
+	} else {
+		const std::string em = e.format();
+		if (!em.empty()) std::cerr << em << std::endl;
+	}
+	std::exit(1);
+}
+
+} // namespace AotSupport
 
 } // namespace Pycp
 

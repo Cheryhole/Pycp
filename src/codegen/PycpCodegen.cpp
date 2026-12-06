@@ -27,6 +27,9 @@ struct LoopCtx {
 	std::vector<std::size_t> continues;
 	std::size_t continue_target;
 	bool value_loop;
+	// 进入本层循环时的处理器深度：break / continue 跳出 try 块时据差值补
+	// POP_HANDLER，保证异常处理器栈与运行期栈一致。
+	int handler_depth;
 };
 
 // 函数体（独立代码对象）编译期间临时清空 loop_stack：
@@ -156,6 +159,13 @@ public:
 	// 再 pop。嵌套循环各层 break 自然归位，正确实现"仅退出当前一层"。
 	std::vector<LoopCtx> loop_stack;
 
+	// 当前已登记、尚未弹出的异常处理器层数（编译期计数）。
+	// break / continue 跳出 try 块时按「当前深度 - 循环入口深度」补 POP_HANDLER。
+	int handler_depth = 0;
+
+	// 正在编译的 catch 子句持有的隐藏异常槽名（裸 `throw` 重抛时取栈顶）。
+	std::vector<std::string> exc_stack;
+
 	// 生成唯一临时变量名（供范围循环缓存 end/step），避免嵌套循环冲突。
 	int next_temp_id = 0;
 	std::string new_temp(const std::string& hint) {
@@ -253,6 +263,17 @@ static void collect_assignment_targets(Program* p, std::unordered_set<std::strin
 			for (IfBranch* br : *(is->elif_branches))
 				collect_assignment_targets(br->body, out);
 			if (is->else_body) collect_assignment_targets(is->else_body, out);
+		} else if (s->get_type() == NodeType::TRY_STATEMENT) {
+			// try 体 / 各 catch 体 / else 体中的声明与赋值同样是本帧局部；
+			// `as e` 的绑定名也算赋值目标（catch 分支内可见）。
+			TryStatement* ts = static_cast<TryStatement*>(s);
+			collect_assignment_targets(ts->body, out);
+			for (TryClause* c : *(ts->clauses)) {
+				if (c->as_name != nullptr) out.insert(*c->as_name);
+				collect_assignment_targets(c->body, out);
+			}
+			if (ts->else_body != nullptr)
+				collect_assignment_targets(ts->else_body, out);
 		}
 	}
 }
@@ -566,7 +587,8 @@ static void compile_expr(Emitter& em, Expression* e, Scope& scope) {
 			// 压 None，见 BREAK_STATEMENT），故 loop_end 处栈上恰好留 1 个值。
 			LoopExpression* le = static_cast<LoopExpression*>(e);
 			std::size_t loop_start = em.here();
-			em.loop_stack.push_back(LoopCtx{{}, {}, static_cast<std::size_t>(-1), /*value_loop=*/true});
+			em.loop_stack.push_back(LoopCtx{{}, {}, static_cast<std::size_t>(-1), /*value_loop=*/true,
+			                                 em.handler_depth});
 			em.loop_stack.back().continue_target = loop_start;
 			compile_program(em, le->body, scope, false);
 			// 回跳到循环起点（无限循环，不存在正常出口）
@@ -588,6 +610,33 @@ static void compile_expr(Emitter& em, Expression* e, Scope& scope) {
 			compile_expr(em, ie->target, scope);
 			compile_expr(em, ie->index, scope);
 			em.emit(Op::GET_ITEM);
+			break;
+		}
+		case NodeType::TRY_EXPRESSION: {
+			TryExpression* te = static_cast<TryExpression*>(e);
+			// 透明前缀 `try expr`：零语义，直接求值 operand（不产生指令）。
+			if (te->kind == TryExprKind::PREFIX) {
+				compile_expr(em, te->operand, scope);
+				break;
+			}
+			std::size_t push_idx = em.emit(Op::PUSH_HANDLER);
+			++em.handler_depth;
+			compile_expr(em, te->operand, scope);
+			em.emit(Op::POP_HANDLER);
+			--em.handler_depth;
+			std::size_t end_jump = em.emit(Op::JUMP);
+
+			// 处理器入口：栈顶为异常实例（两种糖都不需要它本身）
+			em.patch_jump(push_idx, em.here());
+			if (te->kind == TryExprKind::NONE) {
+				em.emit(Op::POP_TOP);    // 丢弃异常实例
+				em.emit(Op::LOAD_NONE);  // `try?` 的求值结果为 None
+			} else {
+				// `try!`：FATAL 弹出异常实例、打印回溯与消息后终止进程。
+				em.emit(Op::FATAL);
+			}
+			std::size_t end = em.here();
+			em.patch_jump(end_jump, end);
 			break;
 		}
 		case NodeType::MATCH_EXPRESSION: {
@@ -807,11 +856,25 @@ static void compile_stmt(Emitter& em, Statement* s, Scope& scope, bool top_level
 		}
 		case NodeType::IMPORT_STATEMENT: {
 			ImportStatement* is = static_cast<ImportStatement*>(s);
+			const std::string& full = *is->module_name;
+			const std::size_t dot = full.find('.');
+			const std::string root =
+			    (dot == std::string::npos) ? full : full.substr(0, dot);
 			// LOAD_MODULE <import_idx> 加载模块对象压栈
 			em.emit(Op::LOAD_MODULE,
-			        static_cast<int32_t>(em.intern_import(*is->module_name)));
-			// 绑定名：alias 优先，否则模块名
-			const std::string& bind_name = (is->alias != nullptr) ? *is->alias : *is->module_name;
+			        static_cast<int32_t>(em.intern_import(full)));
+			if (dot != std::string::npos && is->alias == nullptr) {
+				// 点号路径 + 无别名：按 Python 语义只绑定首段，且绑定值是
+				// **根模块**（完整名解析出的是子模块，绑定它会让
+				// `pycp.range` 这类根模块成员不可见）。故先丢弃子模块引用，
+				// 再单独加载根模块——POP_TOP 与 LOAD_MODULE 的压栈引用严格配对。
+				em.emit(Op::POP_TOP);
+				em.emit(Op::LOAD_MODULE,
+				        static_cast<int32_t>(em.intern_import(root)));
+			}
+			// 绑定名：alias 优先（有别名时指向完整模块，含子模块），否则首段
+			const std::string& bind_name =
+			    (is->alias != nullptr) ? *is->alias : root;
 			em.emit(Op::STORE_VAR, static_cast<int32_t>(em.intern_name(bind_name)));
 			break;
 		}
@@ -839,6 +902,96 @@ static void compile_stmt(Emitter& em, Statement* s, Scope& scope, bool top_level
 			ReturnStatement* rs = static_cast<ReturnStatement*>(s);
 			compile_expr(em, rs->expression, scope);
 			em.emit(Op::RETURN);
+			break;
+		}
+		case NodeType::TRY_STATEMENT: {
+			TryStatement* ts = static_cast<TryStatement*>(s);
+
+			// 隐藏异常槽：处理器命中后异常实例落在栈顶，先存入该槽，供类型
+			// 匹配、`as` 绑定与兜底重抛复用（函数体内登记为本帧局部）。
+			const std::string exc = em.new_temp("exc");
+			if (scope.has_locals) scope.add(exc);
+			const std::size_t exc_idx = em.intern_name(exc);
+
+			std::size_t push_idx = em.emit(Op::PUSH_HANDLER);
+			++em.handler_depth;
+			compile_program(em, ts->body, scope, false);
+			em.emit(Op::POP_HANDLER);
+			--em.handler_depth;
+			// else：仅在 try 体正常结束时执行。此时处理器已弹出，故 else 内
+			// 抛出的异常不会被本 try 的 catch 捕获（对齐 Python 语义）。
+			if (ts->else_body != nullptr) {
+				compile_program(em, ts->else_body, scope, false);
+			}
+			std::size_t end_jump = em.emit(Op::JUMP);
+
+			// ---- 分派代码（异常实例已在栈顶）----
+			em.patch_jump(push_idx, em.here());
+			em.emit(Op::STORE_VAR, static_cast<int32_t>(exc_idx));
+
+			std::vector<std::size_t> clause_end_jumps;  // 子句正常结束 → end
+			std::vector<std::size_t> miss_jumps;        // 当前子句未命中 → 下一子句
+			for (TryClause* c : *(ts->clauses)) {
+				const bool catch_all =
+					(c->type_names == nullptr || c->type_names->empty());
+				if (!catch_all) {
+					// 逐个类型试探：任一命中即进入本子句体；全部未命中则
+					// 落到下面的 JUMP（跳往下一子句）。单类型与联合匹配
+					// 共用同一布局，避免两套回填逻辑。
+					std::vector<std::size_t> matched_jumps;
+					for (std::size_t i = 0; i < c->type_names->size(); ++i) {
+						em.emit(Op::LOAD_VAR, static_cast<int32_t>(exc_idx));
+						em.emit(Op::MATCH_EXCEPT,
+						        static_cast<int32_t>(em.intern_name(
+						            *((*c->type_names)[i]))));
+						matched_jumps.push_back(em.emit(Op::JUMP_IF_TRUE));
+					}
+					miss_jumps.push_back(em.emit(Op::JUMP));
+					std::size_t hit = em.here();
+					for (std::size_t j : matched_jumps) em.patch_jump(j, hit);
+				}
+				// 命中：可选的 `as e` 绑定（声明语义，函数内为本帧局部）
+				if (c->as_name != nullptr) {
+					em.emit(Op::LOAD_VAR, static_cast<int32_t>(exc_idx));
+					em.emit(Op::STORE_VAR,
+					        static_cast<int32_t>(em.intern_name(*c->as_name)));
+					if (scope.has_locals) scope.add(*c->as_name);
+				}
+				// 子句体：裸 `throw` 重抛当前异常，故登记隐藏槽名
+				em.exc_stack.push_back(exc);
+				compile_program(em, c->body, scope, false);
+				em.exc_stack.pop_back();
+				clause_end_jumps.push_back(em.emit(Op::JUMP));
+
+				std::size_t next_clause = em.here();
+				for (std::size_t j : miss_jumps) em.patch_jump(j, next_clause);
+				miss_jumps.clear();
+			}
+			// 所有子句都未命中：原样重抛
+			em.emit(Op::LOAD_VAR, static_cast<int32_t>(exc_idx));
+			em.emit(Op::THROW);
+
+			std::size_t end = em.here();
+			em.patch_jump(end_jump, end);
+			for (std::size_t j : clause_end_jumps) em.patch_jump(j, end);
+			break;
+		}
+		case NodeType::THROW_STATEMENT: {
+			ThrowStatement* ts = static_cast<ThrowStatement*>(s);
+			if (ts->value != nullptr) {
+				compile_expr(em, ts->value, scope);
+				em.emit(Op::THROW);
+				break;
+			}
+			// 裸重抛：只在 catch 块内有意义（无活动异常属静态错误）
+			if (em.exc_stack.empty()) {
+				throw em.make_error(
+					ts->lineno,
+					"bare 'throw' is only allowed inside a 'catch' block.");
+			}
+			em.emit(Op::LOAD_VAR,
+			        static_cast<int32_t>(em.intern_name(em.exc_stack.back())));
+			em.emit(Op::THROW);
 			break;
 		}
 		case NodeType::IF_STATEMENT: {
@@ -893,7 +1046,8 @@ static void compile_stmt(Emitter& em, Statement* s, Scope& scope, bool top_level
 			// 循环起始标签（body 前）
 			std::size_t loop_start = em.here();
 			// 新建一层循环栈（条件循环不允许带值 break）
-			em.loop_stack.push_back(LoopCtx{{}, {}, static_cast<std::size_t>(-1), /*value_loop=*/false});
+			em.loop_stack.push_back(LoopCtx{{}, {}, static_cast<std::size_t>(-1), /*value_loop=*/false,
+			                                 em.handler_depth});
 			em.loop_stack.back().continue_target = loop_start;
 
 			// `loop if <cond> { }`（while 语义）：每轮 body 前先判断 cond，为假则退出。
@@ -941,6 +1095,12 @@ static void compile_stmt(Emitter& em, Statement* s, Scope& scope, bool top_level
 				// loop_end 处栈一致（各留 1 个值）。
 				em.emit(Op::LOAD_CONST, static_cast<int32_t>(em.intern_none()));
 			}
+			// break 跳出 try 块时，必须先弹出那些已登记的异常处理器，
+			// 否则处理器栈会保留指向本循环体内部的分派地址（下次抛出异常
+			// 将跳回已退出区域）。按「当前深度 - 循环入口深度」补齐。
+			for (int d = em.handler_depth; d > ctx.handler_depth; --d) {
+				em.emit(Op::POP_HANDLER);
+			}
 			// emit 占位，循环编译完成时回填到本层 loop_end
 			std::size_t bidx = em.emit(Op::BREAK);
 			ctx.breaks.push_back(bidx);
@@ -955,6 +1115,11 @@ static void compile_stmt(Emitter& em, Statement* s, Scope& scope, bool top_level
 				throw Pycp::Exception(
 					em.make_error(cs->lineno,
 						"continue is only allowed inside a loop."));
+			}
+			// 同 break：continue 跳回循环入口前必须弹出 try 块留下的处理器，
+			// 使处理器栈与「每轮进入时」的深度一致。
+			for (int d = em.handler_depth; d > em.loop_stack.back().handler_depth; --d) {
+				em.emit(Op::POP_HANDLER);
 			}
 			std::size_t cidx = em.emit(Op::CONTINUE);
 			em.loop_stack.back().continues.push_back(cidx);
@@ -975,7 +1140,8 @@ static void compile_stmt(Emitter& em, Statement* s, Scope& scope, bool top_level
 			em.emit(Op::STORE_VAR, static_cast<int32_t>(em.intern_name(it_tmp)));
 
 			// 新建一层循环栈（for 循环不允许带值 break）
-			em.loop_stack.push_back(LoopCtx{{}, {}, static_cast<std::size_t>(-1), /*value_loop=*/false});
+			em.loop_stack.push_back(LoopCtx{{}, {}, static_cast<std::size_t>(-1), /*value_loop=*/false,
+			                                 em.handler_depth});
 
 			std::size_t loop_start = em.here();
 			// continue 的回填目标：FOR_ITER 指令位置（重新 LOAD_VAR it + FOR_ITER，

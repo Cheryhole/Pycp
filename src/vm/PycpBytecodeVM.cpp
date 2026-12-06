@@ -1,10 +1,14 @@
 #include "vm/PycpBytecodeVM.hpp"
 #include "abi/PycpABI.hpp"
 #include "object/PycpBoolean.hpp"
+#include "object/PycpExceptionInstance.hpp"
 #include "object/PycpExtension.hpp"
 #include "object/PycpFixedList.hpp"
 #include "object/PycpMap.hpp"
 #include "object/PycpManager.hpp"
+
+#include <cstdlib>
+#include <iostream>
 
 namespace Pycp::BC {
 
@@ -559,11 +563,24 @@ Object* VM::execute(CodeObject* co,
 	const std::vector<Object*>& consts = module_->runtime_consts;
 
 	const std::size_t pc_end = co->code.size();
+
+	// 帧内异常处理器栈（try 块）：PUSH_HANDLER 登记「分派代码地址 + 进入时
+	// 值栈深度」，命中处理器或 POP_HANDLER 时弹出。处理器不跨帧——RETURN
+	// 直接返回，随本帧一并销毁。
+	struct Handler {
+		std::size_t target;  // 分派代码的指令地址
+		std::size_t depth;   // 进入 try 块时的值栈深度
+	};
+	std::vector<Handler> handlers;
+
 	try {
 	for (std::size_t pc = 0; pc < pc_end; ++pc) {
 		dbg_pc = pc;
 		const Instruction& ins = co->code[pc];
 
+		// 逐指令捕获：把「帧内处理器」与「跨帧传播」统一在一个位置处理。
+		// 无异常时 C++ 的零成本异常模型不产生额外开销。
+		try {
 		switch (ins.op) {
 			// ---- 加载 / 存储 ----
 			case Op::LOAD_CONST: {
@@ -642,6 +659,67 @@ Object* VM::execute(CodeObject* co,
 				Object* value = pop(); // 所有权
 				Env::Store(env.get(), name, value);
 				break;
+			}
+
+			// ---- 异常处理（try / catch / throw）----
+			case Op::PUSH_HANDLER: {
+				// 登记处理器：目标是分派代码入口，并记录当前值栈深度，
+				// 供异常命中时丢弃 try 体内已压入的中间值。
+				const int64_t target =
+					static_cast<int64_t>(pc) + static_cast<int32_t>(ins.operand);
+				if (target < 0 || static_cast<std::size_t>(target) >= pc_end)
+					throw VMError(cur_file(), cur_line(), "jump out of range.");
+				handlers.push_back(
+					Handler{static_cast<std::size_t>(target), stack.size()});
+				break;
+			}
+
+			case Op::POP_HANDLER: {
+				// 正常离开 try 块（含 else 分支与 break/continue 跳出）。
+				if (!handlers.empty()) handlers.pop_back();
+				break;
+			}
+
+			case Op::MATCH_EXCEPT: {
+				// 类型匹配：异常实例的 type 与目标名相等即命中；
+				// "Exception" 是根类型，匹配一切（对齐 except Exception）。
+				std::size_t idx = static_cast<std::size_t>(ins.operand);
+				if (idx >= module_->symtab.size())
+					throw VMError(cur_file(), cur_line(), "symbol index out of range.");
+				const std::string& want = module_->symtab[idx];
+				Object* v = pop();
+				ExceptionInstance* ei = dynamic_cast<ExceptionInstance*>(v);
+				const bool matched = ei != nullptr &&
+				                     (want == "Exception" ||
+				                      ei->error_type() == want);
+				Decref(v);
+				push(matched ? Boolean::True() : Boolean::False());
+				break;
+			}
+
+			case Op::THROW: {
+				// 抛出栈顶对象：异常实例按其 type 重建为 C++ 异常；可调用对象
+				// 先无参调用一次（`throw ValueError`）。RaiseFromInstance 会
+				// 消费该引用且必定抛出，故此处无需再 Decref。
+				RaiseFromInstance(pop(), cur_file(), cur_line());
+			}
+
+			case Op::FATAL: {
+				// `try! expr`：打印回溯与消息后立即终止进程（不被外层捕获）。
+				Object* v = pop();
+				ExceptionInstance* ei = dynamic_cast<ExceptionInstance*>(v);
+				std::string head;
+				std::string msg = "<unknown exception>";
+				if (ei != nullptr) {
+					msg = ei->error_type() + ": " + ei->message();
+					if (!ei->traceback_text().empty()) {
+						head = "Traceback (most recent call last):\n" +
+						       ei->traceback_text();
+					}
+				}
+				Decref(v);
+				std::cerr << head << msg << std::endl;
+				std::exit(1);
 			}
 
 			case Op::MARK_BINDING: {
@@ -1326,6 +1404,25 @@ Object* VM::execute(CodeObject* co,
 			default:
 				throw VMError(cur_file(), cur_line(), "unknown opcode.");
 		}
+		} catch (const Exception& e) {
+			// 本帧无处理器：交给外层 catch 补齐位置与回溯后继续传播。
+			if (handlers.empty()) throw;
+
+			// 命中本帧最近的处理器：恢复值栈深度（多压的中间值逐个释放）、
+			// 压入异常实例（脚本侧 catch 的匹配与 as 绑定都基于它），
+			// 跳到分派代码起点继续执行。
+			const Handler h = handlers.back();
+			handlers.pop_back();
+			while (stack.size() > h.depth) {
+				Decref(stack.back());
+				stack.pop_back();
+			}
+			Exception with_frame = e;
+			with_frame.traceback.push_back({cur_file(), cur_line(), co->name});
+			push(MakeExceptionInstance(with_frame));
+			pc = h.target - 1;   // 循环的 ++pc 使下一轮正好落在 target
+			continue;
+		}
 	}
 
 	// 正常走到代码末尾（无 RETURN）：同样按闭包捕获情况释放局部槽。
@@ -1334,18 +1431,17 @@ Object* VM::execute(CodeObject* co,
 	return None::instance;
 	}
 	catch (const Exception& e) {
-		// 若异常已带位置信息（VM 内用 VMError/NameError/TypeError 等带
-		// file/lineno 构造），直接重抛；否则为 ABI/运行时底层抛出的错误
-		// （如除零、类型错误），补充当前位置后重抛。底层异常的类别标签
-		// （如 "ValueError: "）已内嵌在 what() 中，故原样保留。
-		if (e.file.empty()) {
-			Exception ne(cur_file(), cur_line(), e.what());
-			// 保留「不显示位置块」标记（如 FileNotFoundError），否则
-			// 重构出的基类 Exception 会回显调用点源码行，污染文件级错误。
-			ne.show_location = e.show_location;
-			throw ne;
-		}
-		throw;
+		// 跨帧传播：追加本帧回溯（内层帧先入列，格式化时逆序输出为
+		// 「最外层在前」），并在消息缺少位置信息时补充当前调用点。异常类别
+		// 与回溯一并透传——否则按名 catch 与 try! 的回溯输出都会丢信息。
+		Exception ne(e.error_name(),
+		             e.file.empty() ? cur_file() : e.file,
+		             e.file.empty() ? cur_line() : e.lineno,
+		             e.what(),
+		             e.show_location);
+		ne.traceback = e.traceback;
+		ne.traceback.push_back({cur_file(), cur_line(), co->name});
+		throw ne;
 	}
 }
 

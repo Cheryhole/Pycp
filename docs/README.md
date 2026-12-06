@@ -17,6 +17,7 @@ lexer (`src/parser/PycpLexer.l`), parser (`src/parser/PycpParser.y`), and runtim
 | Strings | [strings.md](strings.md) |
 | Containers (List, FixedList, Map) | [containers.md](containers.md) |
 | Control flow (if/elif/else, loop, for, match, break/continue) | [control-flow.md](control-flow.md) |
+| Exceptions (try/catch/else, throw, try?/try!/try) | [exceptions.md](exceptions.md) |
 | Preprocessor directives | [preprocessor.md](preprocessor.md) |
 
 ### Expressions & operators
@@ -73,6 +74,8 @@ important differences for readers of these docs:
   line continuation inside them.
 - `self` and `this` are **not** keywords: `self` is just the conventional first
   parameter name of a method, and `this` is the module function `moduletools.this`.
+- Exceptions use `try` / `catch` / `else` plus `throw`; there is **no `finally`**
+  (write `catch { cleanup(); throw }`). See [exceptions.md](exceptions.md).
 
 ## Error messages (diagnostics)
 

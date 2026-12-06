@@ -21,12 +21,18 @@ scripts.
 
 1. VM: `language.pycp`, `operators.pycp`, `objects.pycp`, `modules_stdlib.pycp`
    cover the language, operators, object model, TypeHints, modules, argparse,
-   and stdlib imports.
+   and stdlib imports. `exceptions.pycp` covers `try` / `catch` / `else`,
+   `throw` (including bare re-throw), type unions and the `try?` / `try!` / `try`
+   call-site forms.
 2. Preprocessor: `preprocessor.pycp` is run with `pycp -p`; the script checks
    line directives and inline `#lineno` / `#filename`.
 3. Diagnostics: `diagnostics_bad.pycp` must fail with a Python-like error;
    `undeclared_assign.pycp` must fail with `NameError` (bare assignment to an
-   undeclared name).
+   undeclared name); `exceptions_uncaught.pycp` must exit non-zero with a
+   `Traceback (most recent call last):` block, `exceptions_fatal.pycp` must exit
+   with status 1 after printing the traceback (`try!`), and
+   `exceptions_bad_throw.pycp` must be rejected at compile time (bare `throw`
+   outside `catch`).
 4. REPL: `repl_input.txt` is piped into `pycp` to exercise interactive mode.
 5. C API: `capi.c` is compiled against `build/dist/include` and
    `build/dist/lib` and run as a small C program.
@@ -45,7 +51,9 @@ scripts.
 | functions, parameters, classes, decorators, magic methods, type hints | `objects.pycp` |
 | modules, stdlib, argparse, typehints | `modules_stdlib.pycp` |
 | preprocessor | `preprocessor.pycp` |
-| diagnostics | `diagnostics_bad.pycp`, `undeclared_assign.pycp` |
+| exceptions | `exceptions.pycp`, `aot_exceptions.pycp` |
+| diagnostics | `diagnostics_bad.pycp`, `undeclared_assign.pycp`,
+  `exceptions_uncaught.pycp`, `exceptions_fatal.pycp`, `exceptions_bad_throw.pycp` |
 | REPL | `repl_input.txt` |
 | C API | `capi.c` |
 | AOT, package roles | `aot_entry.pycp`, `project/`, `packages/` |

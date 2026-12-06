@@ -112,6 +112,7 @@ AOT 经 `-m aot` 进入：`pycp -m aot <entry.pycp | 模块文件夹> [out_dir] 
 - `func name(params) { ... }` 与匿名函数 `func(params) { ... }`
 - 默认值形参、`*args`（收集为不可变 `FixedList`）、`**kwargs`（收集为 `Map`）、关键字-only 形参（裸 `*` 之后）
 - 闭包（匿名函数捕获外层局部变量）
+- 异常处理：`try { } catch <类型> [as e] { } catch { } else { }`（无 `finally`）；`throw <异常实例>` 与裸 `throw` 重抛；表达式糖 `try? expr` / `try! expr` / 透明 `try expr`；未捕获异常输出 Python 风格调用栈回溯（VM 含行号，AOT 为函数级）
 
 ### 类与对象
 
@@ -148,7 +149,7 @@ from foo import a, b
 | 模块 | 说明 |
 |------|------|
 | `io` | `print` / `input`、`stdin` / `stdout` / `stderr`、`File`（write / read / readline / flush 等） |
-| `pycp` | 类型转换构造器、`public` / `private` / `readonly` 装饰器、`argv`、类型内省 |
+| `pycp` | 类型转换构造器、`public` / `private` / `readonly` 装饰器、`argv`、类型内省；异常构造器在子模块 `pycp.exceptions`（`pycp.exceptions.ValueError` 等） |
 | `classtools` | `super()`、可见性装饰器 |
 | `moduletools` | 包角色声明（`as_program` / `as_library`）、`this()`、AOT `Project` 配置 |
 | `argparse` | 命令行参数解析（位置/选项、默认值、choices、help；纯 Pycp 包） |

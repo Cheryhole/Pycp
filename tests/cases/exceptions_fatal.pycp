@@ -1,0 +1,17 @@
+// try! expr：异常时打印回溯并以退出码 1 终止进程，且不可被外层 catch 捕获。
+// run.sh 断言 rc == 1、输出含 "Traceback (most recent call last):" 与
+// "ValueError: fatal boom"，且不出现 "MUST NOT PRINT"。
+import io
+import pycp
+
+func boom() {
+    throw pycp.exceptions.ValueError("fatal boom")
+}
+
+try {
+    let v = try! boom()
+    io.print("MUST NOT PRINT", v)
+} catch {
+    io.print("MUST NOT PRINT")
+}
+io.print("MUST NOT PRINT")

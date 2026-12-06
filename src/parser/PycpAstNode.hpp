@@ -53,7 +53,11 @@ enum class NodeType : uint16_t {
 	CONTINUE_STATEMENT = 37,   // `continue`：跳到当前最内层循环的下一轮
 	TYPE_HINT = 38,            // 注释性类型标注（不进入 Codegen）
 	ELLIPSIS_LITERAL = 39,     // `...` 字面量
-	LET_STATEMENT = 40         // `let x [: T] [= v]` 变量声明
+	LET_STATEMENT = 40,        // `let x [: T] [= v]` 变量声明
+	TRY_STATEMENT = 41,        // `try { } catch ... [else { }]`
+	THROW_STATEMENT = 42,      // `throw <expr>` / 裸 `throw`（重抛）
+	TRY_EXPRESSION = 43,       // `try <postfix>` / `try? <postfix>` / `try! <postfix>`
+	TRY_CLAUSE = 44            // try 的单个 catch 子句
 };
 
 enum class UnaryOp : uint16_t {
@@ -193,6 +197,77 @@ struct LetStatement : Statement {
 	~LetStatement() override;
 
 	NodeType get_type() const override { return NodeType::LET_STATEMENT; }
+	std::string to_string() const override;
+};
+
+// ============================================================
+// 异常处理：try / catch / throw
+// ============================================================
+// catch 子句：`catch <types> [as <name>] { ... }`。
+//   type_names 为 nullptr 或空列表表示裸 catch（捕获一切，必须是最后一个子句）；
+//   仅保留类型名末段（`pycp.ValueError` → `ValueError`），匹配按名字进行。
+//   as_name 为 nullptr 表示不绑定异常对象。
+struct TryClause : Node {
+	std::vector<std::string*>* type_names;
+	std::string* as_name;
+	Program* body;
+
+	TryClause(std::vector<std::string*>* types, std::string* as,
+	          Program* b, int line = -1)
+		: type_names(types), as_name(as), body(b) { lineno = line; }
+	~TryClause() override;
+
+	NodeType get_type() const override { return NodeType::TRY_CLAUSE; }
+	std::string to_string() const override;
+};
+
+// try 语句：body 为受保护块；clauses 至少 1 个 catch；
+// else_body 为 nullptr 表示无 else（无异常时才执行，其内异常不被本 try 捕获）。
+struct TryStatement : Statement {
+	Program* body;
+	std::vector<TryClause*>* clauses;
+	Program* else_body;
+
+	TryStatement(Program* b, std::vector<TryClause*>* cls, Program* else_b,
+	             int line = -1)
+		: body(b), clauses(cls), else_body(else_b) { lineno = line; }
+	~TryStatement() override;
+
+	NodeType get_type() const override { return NodeType::TRY_STATEMENT; }
+	std::string to_string() const override;
+};
+
+// throw 语句：value 为 nullptr 表示裸重抛（仅 catch 块内合法，
+// 由 Codegen 在无活动异常时报告编译期错误）。
+struct ThrowStatement : Statement {
+	Expression* value;
+
+	explicit ThrowStatement(Expression* v, int line = -1) : value(v) { lineno = line; }
+	~ThrowStatement() override;
+
+	NodeType get_type() const override { return NodeType::THROW_STATEMENT; }
+	std::string to_string() const override;
+};
+
+// 调用点异常糖 / 透明前缀（三者共用同一节点，用 kind 区分）：
+//   PREFIX : `try f()`   —— 零语义，直接求值 operand
+//   NONE   : `try? f()`  —— 捕获一切异常，表达式求值为 None
+//   FATAL  : `try! f()`  —— 捕获一切异常，打印回溯后终止进程
+enum class TryExprKind : uint16_t {
+	PREFIX = 0,
+	NONE = 1,
+	FATAL = 2
+};
+
+struct TryExpression : Expression {
+	TryExprKind kind;
+	Expression* operand;
+
+	TryExpression(TryExprKind k, Expression* op, int line = -1)
+		: kind(k), operand(op) { lineno = line; }
+	~TryExpression() override;
+
+	NodeType get_type() const override { return NodeType::TRY_EXPRESSION; }
 	std::string to_string() const override;
 };
 

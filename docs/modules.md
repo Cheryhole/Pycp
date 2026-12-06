@@ -2,17 +2,25 @@
 
 ## import
 
-Import a module by a single identifier. Optionally rename it with `as`.
-
 ```pycp
 import io
 import json as j
+import pkg.sub                 // dotted path; binds `pkg`
+import pycp.exceptions as exc  // alias binds the full (sub)module
 ```
 
-- Module names are single identifiers (no dot syntax). `import a.b` is **not**
-  supported; use packages instead.
+- Module names may be **dotted paths**: `import pkg.sub` and
+  `from pkg.sub import name` are both valid.
+- Without `as`, only the **first segment** is bound (`import pkg.sub` binds `pkg`,
+  the root module) — matching Python. With `as`, the alias refers to the full
+  (sub)module.
 - After import, the module's exported names are accessed via the module object
-  (e.g. `io.print`, `json.load`).
+  (e.g. `io.print`, `json.load`, `pycp.exceptions.ValueError`).
+- Resolution order for a dotted name: first try the full name everywhere a plain
+  module name is tried (in-process symbol / AOT registry / cwd / script dir /
+  stdlib); only if all of them miss, import the parent (`a` of `a.b`) and look up
+  member `b`, which must itself be a module. This is how native submodules such as
+  `pycp.exceptions` are reachable.
 
 ## from ... import
 
@@ -21,9 +29,11 @@ Import specific names from a module into the current scope:
 ```pycp
 from io import print, input
 from json import load, dump
+from pycp.exceptions import ValueError
 ```
 
-Multiple names are comma-separated, with an optional trailing comma.
+Multiple names are comma-separated, with an optional trailing comma. Dotted module
+paths are allowed, as in `import`.
 
 ## Packages (module folders)
 

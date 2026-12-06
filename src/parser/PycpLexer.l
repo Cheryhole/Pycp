@@ -48,6 +48,8 @@ int _line_ret_state = 0;
 //                 code_block 的 { 保持原 EXPECT_ELIF 流程（顶层换行仍为语句分隔符）。
 //                 注意：`=>`（match 分支箭头）同样置 0，使 `=> {` 的 `{` 走代码块
 //                 路径（分支体是语句块）；代价是 map 字面量作分支值需写 `=> ({...})`。
+//                 异常关键字同理：`try` / `catch` 之后跟代码块（置 0），
+//                 `throw` / `try?` / `try!` 之后跟表达式（置 1）。
 int brk_depth = 0;
 int brk_expr_ctx = 0;
 %}
@@ -111,6 +113,11 @@ and      { brk_expr_ctx = 1; return KW_AND; }
 not      { brk_expr_ctx = 1; return KW_NOT; }
 of       { brk_expr_ctx = 1; return KW_OF; }
 let      { return KW_LET; }
+try\?    { brk_expr_ctx = 1; return KW_TRY_NONE; }
+try!     { brk_expr_ctx = 1; return KW_TRY_FATAL; }
+try      { brk_expr_ctx = 0; return KW_TRY; }
+catch    { brk_expr_ctx = 0; return KW_CATCH; }
+throw    { brk_expr_ctx = 1; return KW_THROW; }
 
 [a-zA-Z_][a-zA-Z0-9_]* { // identifier
 	Pycplval.text = new std::string(Pycptext);
@@ -213,6 +220,7 @@ let      { return KW_LET; }
 
 <EXPECT_ELIF>"elif"/[^a-zA-Z0-9_]	{ BEGIN(INITIAL); return KW_ELIF; }
 <EXPECT_ELIF>"else"/[^a-zA-Z0-9_]	{ BEGIN(INITIAL); return KW_ELSE; }
+<EXPECT_ELIF>"catch"/[^a-zA-Z0-9_]	{ BEGIN(INITIAL); return KW_CATCH; }
 <EXPECT_ELIF>"/*"	{ _comment_return_state = EXPECT_ELIF; BEGIN(COMMENT); }
 <EXPECT_ELIF>\n	{ /* 忽略换行 */ }
 <EXPECT_ELIF>\r\n	{ /* 忽略换行 */ }

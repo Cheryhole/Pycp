@@ -3,6 +3,7 @@
 
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 #include "object/PycpConfig.hpp"
 
@@ -32,21 +33,64 @@ class Object;
 // RTTI 一致（MSVC 跨 DLL catch 自定义异常类型须该类导出）。
 class PYCP_API Exception : public std::runtime_error{
 	public:
+		// 异常回溯帧：仅在异常向未捕获方向展开时逐帧追加（VM 由解释器循环追加，
+		// AOT 由生成的 FrameGuard 记录），用于 Python 风格 traceback 输出。
+		struct TraceFrame {
+			std::string file;
+			int line = -1;
+			std::string func;
+		};
+
 		std::string file;   // 出错文件路径（空表示无位置信息）
 		int lineno = -1;    // 出错行号（-1 表示未知）
 		// 是否显示位置块。文件级错误（如 FileNotFoundError）置 false：
 		// 它们没有「出错行源码」可回显，且不应被调用点位置污染文案。
 		bool show_location = true;
+		// 回溯帧（从最外层到最内层）。为空时 format() 保持原有单帧格式，
+		// 因此编译期诊断与无回溯的运行时错误输出完全不变。
+		std::vector<TraceFrame> traceback;
 
 		explicit Exception(const std::string& msg)
-				: std::runtime_error(msg) {}
+				: std::runtime_error(msg) {
+			error_name_ = ExtractErrorName(msg);
+		}
 
 		Exception(const std::string& file_, int lineno_, const std::string& msg)
-				: std::runtime_error(msg), file(file_), lineno(lineno_) {}
+				: std::runtime_error(msg), file(file_), lineno(lineno_) {
+			error_name_ = ExtractErrorName(msg);
+		}
+
+		// 显式指定异常类型名（用户 throw / 跨帧重抛 / Pycp 侧异常实例转 C++）。
+		// 消息仍按 "<Name>: <msg>" 约定由调用方拼好，故输出格式与内置错误一致。
+		Exception(const std::string& name, const std::string& file_, int lineno_,
+		          const std::string& msg, bool show_location_ = true)
+				: std::runtime_error(msg), file(file_), lineno(lineno_),
+				  show_location(show_location_), error_name_(name) {}
+
+		// 异常类型名（供 catch 按名匹配与 `as e` 绑定）：默认从消息前缀
+		// "<Name>: " 提取（各内置子类均按该约定拼消息），无前缀时为 "Exception"。
+		const std::string& error_name() const { return error_name_; }
 
 		// 输出 Python 风格位置块 + 错误描述；空消息返回空串（不重复输出）。
+		// 存在 traceback 时输出多帧回溯 + 错误描述。
 		// 实现位于 PycpDiagnostics.cpp，与编译期报错共用同一格式化入口。
 		std::string format() const;
+
+	private:
+		std::string error_name_;
+
+		// 解析消息前缀提取类型名：仅当前缀为单个纯字母单词时采纳，
+		// 否则回退 "Exception"（避免把 "cannot open file: x" 之类误判为类型名）。
+		static std::string ExtractErrorName(const std::string& msg) {
+			const std::size_t pos = msg.find(": ");
+			if (pos == std::string::npos || pos == 0) return "Exception";
+			for (std::size_t i = 0; i < pos; ++i) {
+				const char c = msg[i];
+				const bool alpha = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
+				if (!alpha) return "Exception";
+			}
+			return msg.substr(0, pos);
+		}
 		};
 
 // 类型错误：对不支持的类型的对象执行运算、调用非可调用对象等

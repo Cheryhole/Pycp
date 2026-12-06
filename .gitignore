@@ -5,7 +5,7 @@ build/
 bin/
 
 Makefile
-
+.DS_Store
 simplebuild.sh
 simplebuild.bat
 

@@ -128,6 +128,81 @@ std::string LetStatement::to_string() const {
 }
 
 // ============================================================
+// 异常处理节点实现（try / catch / throw）
+// ============================================================
+TryClause::~TryClause() {
+	if (type_names != nullptr) {
+		for (std::string* n : *type_names) {
+			delete n;
+		}
+		delete type_names;
+	}
+	delete as_name;
+	delete body;
+}
+
+std::string TryClause::to_string() const {
+	std::string out = "<Catch";
+	if (type_names != nullptr && !type_names->empty()) {
+		out += ": ";
+		for (std::size_t i = 0; i < type_names->size(); ++i) {
+			if (i != 0) out += " | ";
+			out += *(*type_names)[i];
+		}
+		if (as_name != nullptr) out += " as " + *as_name;
+	}
+	if (body != nullptr) out += " " + body->to_string();
+	return out + ">";
+}
+
+TryStatement::~TryStatement() {
+	delete body;
+	if (clauses != nullptr) {
+		for (TryClause* c : *clauses) {
+			delete c;
+		}
+		delete clauses;
+	}
+	delete else_body;
+}
+
+std::string TryStatement::to_string() const {
+	std::string out = "<Try:";
+	if (body != nullptr) out += " " + body->to_string();
+	if (clauses != nullptr) {
+		for (const TryClause* c : *clauses) {
+			out += " " + c->to_string();
+		}
+	}
+	if (else_body != nullptr) out += " <Else: " + else_body->to_string() + ">";
+	return out + ">";
+}
+
+ThrowStatement::~ThrowStatement() {
+	delete value;
+}
+
+std::string ThrowStatement::to_string() const {
+	if (value == nullptr) return "<Throw: rethrow>";
+	return "<Throw: " + value->to_string() + ">";
+}
+
+TryExpression::~TryExpression() {
+	delete operand;
+}
+
+std::string TryExpression::to_string() const {
+	const char* label = "<Try: ";
+	if (kind == TryExprKind::NONE) {
+		label = "<Try?: ";
+	} else if (kind == TryExprKind::FATAL) {
+		label = "<Try!: ";
+	}
+	std::string op = (operand != nullptr) ? operand->to_string() : std::string("?");
+	return std::string(label) + op + ">";
+}
+
+// ============================================================
 // AssignmentStatement 实现
 // ============================================================
 AssignmentStatement::AssignmentStatement(Expression* t, Expression* v, int line,

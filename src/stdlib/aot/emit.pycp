@@ -13,7 +13,7 @@ import sstream
 import ast
 from util import cpp_string_literal, sanitize_identifier, sanitize_module_name, list_has, map_has, sorted_map_keys, str_len, substr
 from model import node_type, stmts, function_specs, function_name, has_self_param, expr_name
-from symbols import analyze_function, collect_globals
+from symbols import analyze_function, collect_globals, _import_bind_name
 from constants import new_pool, pool_add_literal, pool_emit, c_ref
 
 // ---------------------------------------------------------------------
@@ -158,6 +158,32 @@ func emit_expr(ctx: Map, e: Object, indent: String, locals_: Map) -> String {
 	}
 	if (t == "MatchExpression") {
 		return emit_match(ctx, e, indent, locals_)
+	}
+	if (t == "TryExpression") {
+		// `try expr` 透明前缀：零语义，直接生成 operand。
+		let kind = pycp.String(e.kind)
+		if (kind == "Prefix") {
+			return emit_expr(ctx, e.operand, indent, locals_)
+		}
+		// `try? expr` / `try! expr`：生成「局部临时 + 原生 try/catch」。
+		// 操作数结果由 __scope 持有（与其它表达式一致），异常路径另行赋值。
+		let tmp = next_temp(ctx)
+		emitln(ctx, indent + "Pycp::Object* " + tmp + " = nullptr;")
+		emitln(ctx, indent + "try {")
+		let inner = emit_expr(ctx, e.operand, indent + "    ", locals_)
+		emitln(ctx, indent + "    " + tmp + " = __scope.own(" + inner + ");")
+		if (kind == "TryNone") {
+			// 吞掉异常：表达式求值为 None，并清空已展开帧。
+			emitln(ctx, indent + "} catch (const Pycp::Exception&) {")
+			emitln(ctx, indent + "    Pycp::AotSupport::ClearPendingTraceback();")
+			emitln(ctx, indent + "    " + tmp + " = __scope.retain(Pycp::None::instance);")
+		} else {
+			// try!：打印回溯后终止进程（不可被外层捕获）。
+			emitln(ctx, indent + "} catch (const Pycp::Exception& __pycp_fatal) {")
+			emitln(ctx, indent + "    Pycp::AotSupport::FatalException(__pycp_fatal);")
+		}
+		emitln(ctx, indent + "}")
+		return tmp
 	}
 	// 不支持的表达式：编译期明确报错。
 	emitln(ctx, indent + "// aot: unsupported expression " + t)
@@ -347,6 +373,8 @@ func emit_function(ctx: Map, fn: Object, idx: Integer, fn_name: String, indent: 
 		emitln(ctx, indent + "Pycp::Scope self{ g_module };")
 	}
 	emitln(ctx, indent + "Pycp::OwnedScope __scope;")
+	// 函数级帧守卫：异常展开时把本帧记入「已展开帧」，形成 AOT 侧回溯。
+	emitln(ctx, indent + "Pycp::AotSupport::FrameGuard __pycp_frame(" + src_lit(ctx) + ", " + cpp_string_literal(fn_name) + ");")
 
 	let declared = {}
 	for name in locals_.keys() {
@@ -447,6 +475,16 @@ func emit_stmt(ctx: Map, st: Object, indent: String, locals_: Map) -> None {
 		emitln(ctx, indent + "    if (Pycp::is_true(" + cond + ") == false) { break; }")
 		emit_block(ctx, st.body, indent + "    ", locals_)
 		emitln(ctx, indent + "}")
+	} elif (t == "TryStatement") {
+		emit_try(ctx, st, indent, locals_)
+	} elif (t == "ThrowStatement") {
+		if (st.value == None) {
+			// 裸重抛：只在生成的 catch 块内合法（C++ 的 `throw;` 语义）。
+			emitln(ctx, indent + "throw;")
+		} else {
+			let v = emit_expr(ctx, st.value, indent, locals_)
+			emitln(ctx, indent + "throw Pycp::AotSupport::RaiseInstance(" + v + ", " + src_lit(ctx) + ", " + pycp.String(st.lineno) + ");")
+		}
 	} elif (t == "BreakStatement") {
 		emitln(ctx, indent + "break;")
 	} elif (t == "ContinueStatement") {
@@ -481,6 +519,64 @@ func emit_if(ctx: Map, st: Object, indent: String, locals_: Map) -> None {
 	}
 	if (st.else_body != None) {
 		emitln(ctx, indent + "else {")
+		emit_block(ctx, st.else_body, indent + "    ", locals_)
+		emitln(ctx, indent + "}")
+	}
+}
+
+// try / catch / else：直接映射为原生 C++ try/catch。
+//   * 用 __try_ok_N 标记 try 体是否正常结束，据此决定是否执行 else（return /
+//     抛出都不会走到 else）；
+//   * 各 catch 子句按异常类型名匹配（"Exception" 匹配一切），裸 catch 用 true；
+//   * 子句体开头清理「已展开帧」，避免已处理异常污染后续错误输出；
+//   * 全部不匹配时 `throw;` 继续向外传播。
+func emit_try(ctx: Map, st: Object, indent: String, locals_: Map) -> None {
+	let okv = next_temp(ctx)
+	let exv = next_temp(ctx)
+	emitln(ctx, indent + "bool " + okv + " = false;")
+	emitln(ctx, indent + "try {")
+	emit_block(ctx, st.body, indent + "    ", locals_)
+	emitln(ctx, indent + "    " + okv + " = true;")
+	emitln(ctx, indent + "} catch (const Pycp::Exception& " + exv + ") {")
+	let first = True
+	for c in st.clauses {
+		let cond = "true"
+		if (c.type_names.length() == 1) {
+			cond = "Pycp::AotSupport::ExceptionNameIs(" + exv + ", " + cpp_string_literal(pycp.String(c.type_names[0])) + ")"
+		} elif (c.type_names.length() > 1) {
+			let names = ""
+			for i in range(c.type_names.length()) {
+				if (i > 0) { names = names + ", " }
+				names = names + cpp_string_literal(pycp.String(c.type_names[i]))
+			}
+			cond = "Pycp::AotSupport::ExceptionNamesIn(" + exv + ", {" + names + "})"
+		}
+		if (first == True) {
+			emitln(ctx, indent + "    if (" + cond + ") {")
+			first = False
+		} else {
+			emitln(ctx, indent + "    } else if (" + cond + ") {")
+		}
+		emitln(ctx, indent + "        Pycp::AotSupport::ClearPendingTraceback();")
+		if (c.as_name != None) {
+			let name = pycp.String(c.as_name)
+			if (map_has(locals_, name)) {
+				emitln(ctx, indent + "        " + cpp_id(name) + " = __scope.own(Pycp::AotSupport::BindException(" + exv + "));")
+			} else {
+				emitln(ctx, indent + "        self[" + cpp_string_literal(name) + "] = Pycp::AotSupport::BindException(" + exv + ");")
+			}
+		}
+		emit_block(ctx, c.body, indent + "        ", locals_)
+	}
+	if (first == True) {
+		// 语法上 try 至少有一个 catch；此分支仅为防御。
+		emitln(ctx, indent + "    throw;")
+	} else {
+		emitln(ctx, indent + "    } else { throw; }")
+	}
+	emitln(ctx, indent + "}")
+	if (st.else_body != None) {
+		emitln(ctx, indent + "if (" + okv + ") {")
 		emit_block(ctx, st.else_body, indent + "    ", locals_)
 		emitln(ctx, indent + "}")
 	}
@@ -584,6 +680,7 @@ func emit_class(ctx: Map, cdef: Object, idx: Integer) -> None {
 		emitln(ctx, "    Pycp::Extension::ArgResult __pycp_args = spec.BindLanguage(pycp_argv);")
 		emitln(ctx, "    Pycp::Scope self{ pycp_self != nullptr ? pycp_self : g_module };")
 		emitln(ctx, "    Pycp::OwnedScope __scope;")
+		emitln(ctx, "    Pycp::AotSupport::FrameGuard __pycp_frame(" + src_lit(ctx) + ", \"__init_defaults__\");")
 		let locals_ = {}
 		for mv in inits {
 			let v = emit_expr(ctx, mv.value, "    ", locals_)
@@ -746,17 +843,29 @@ func emit_module(ctx: Map, module_name: String, program: Object, is_entry: Boole
 	emitln(ctx, "        g_mod_ns = mod->get_namespace();")
 	emitln(ctx, "        mod->set_variable(\"__name__\", Pycp::String::FromCString(" + cpp_string_literal(module_name) + "));")
 	emitln(ctx, "        Pycp::OwnedScope __scope;")
+	emitln(ctx, "        Pycp::AotSupport::FrameGuard __pycp_frame(" + src_lit(ctx) + ", \"<module>\");")
 	emitln(ctx, "        Pycp::Scope self{ mod };")
 	for name in sorted_map_keys(ctx["imports"]) {
-		let modname = ctx["imports"][pycp.String(name)]
-		let modname_str = pycp.String(modname)
-		emitln(ctx, "        " + cpp_id(pycp.String(name)) + " = Pycp::ImportModule(" + cpp_string_literal(modname_str) + ");")
-		// import 失败对齐解释器：抛 ImportError，而非后续 set_variable(null) 的 TypeError。
-		// 用 sstream 拼接模块名（`+` 拼接对中间变量不求值，见 emit_import_err）。
-		emit_import_err(ctx, cpp_id(pycp.String(name)), modname_str, "        ")
+		let modname_str = pycp.String(ctx["imports"][pycp.String(name)])
+		let bind = pycp.String(name)
+		let root = _import_bind_name(modname_str)
+		if (str_len(root) < str_len(modname_str) and root == bind) {
+			// `import a.b`（无别名）：完整名只用于触发子模块解析/校验，随后
+			// 绑定**根模块**（`a`），否则 `a` 的其它成员会不可见。
+			emitln(ctx, "        { Pycp::Module* __pycp_sub = Pycp::ImportModule(" + cpp_string_literal(modname_str) + ");")
+			emit_import_err(ctx, "__pycp_sub", modname_str, "          ")
+			emitln(ctx, "        }")
+			emitln(ctx, "        " + cpp_id(bind) + " = Pycp::ImportModule(" + cpp_string_literal(root) + ");")
+			emit_import_err(ctx, cpp_id(bind), root, "        ")
+		} else {
+			emitln(ctx, "        " + cpp_id(bind) + " = Pycp::ImportModule(" + cpp_string_literal(modname_str) + ");")
+			// import 失败对齐解释器：抛 ImportError，而非后续 set_variable(null) 的 TypeError。
+			// 用 sstream 拼接模块名（`+` 拼接对中间变量不求值，见 emit_import_err）。
+			emit_import_err(ctx, cpp_id(bind), modname_str, "        ")
+		}
 		// import 绑定同时写入模块命名空间：顶层/闭包的 self["别名"] 才能解析
 		// （静态指针继续用于模块方法直连）。
-		emitln(ctx, "        mod->set_variable(" + cpp_string_literal(pycp.String(name)) + ", " + cpp_id(pycp.String(name)) + ");")
+		emitln(ctx, "        mod->set_variable(" + cpp_string_literal(bind) + ", " + cpp_id(bind) + ");")
 	}
 	// from M import A, B：导入模块后把指定成员绑定到当前命名空间。
 	for st in stmts(program) {
@@ -870,8 +979,15 @@ func emit_main(ctx: Map, module_name: String, is_program: Boolean) -> None {
 	emitln(ctx, "        Pycp::Finalize();")
 	emitln(ctx, "        return pycp_exit_code;")
 	emitln(ctx, "    } catch (const Pycp::Exception& e) {")
-	emitln(ctx, "        std::string em = e.format();")
-	emitln(ctx, "        if (!em.empty()) std::cerr << em << std::endl;")
+	// 有函数级回溯时按 Python 风格先输出帧，再接 `<Type>: <msg>`；
+	// 无回溯（如模块导入期错误）时保持既有单帧格式。
+	emitln(ctx, "        std::string tb = Pycp::AotSupport::FormatPendingTraceback();")
+	emitln(ctx, "        if (!tb.empty()) {")
+	emitln(ctx, "            std::cerr << \"Traceback (most recent call last):\\n\" << tb << e.what() << std::endl;")
+	emitln(ctx, "        } else {")
+	emitln(ctx, "            std::string em = e.format();")
+	emitln(ctx, "            if (!em.empty()) std::cerr << em << std::endl;")
+	emitln(ctx, "        }")
 	emitln(ctx, "        return 1;")
 	emitln(ctx, "    } catch (const std::exception& e) {")
 	emitln(ctx, "        std::cerr << \"Error: \" << e.what() << std::endl;")
@@ -902,6 +1018,16 @@ func prescan_program(ctx: Map, program: Object) -> None {
 				ctx["fn_index"][fname2] = idx
 				ctx["fn_kw"][fname2] = needs_kw(ctx, md.function, fname2)
 			}
+		} elif (t == "TryStatement") {
+			// try / catch / else 体里的函数与类定义同样需要前向声明，
+			// 否则生成代码里会出现「使用未声明符号」。
+			prescan_program(ctx, st.body)
+			for c in st.clauses {
+				prescan_program(ctx, c.body)
+			}
+			if (st.else_body != None) {
+				prescan_program(ctx, st.else_body)
+			}
 		}
 	}
 }
@@ -911,9 +1037,13 @@ func emit_one_module(name: String, source_path: String, program: Object, is_entr
 	let ctx = new_ctx(pycp.String(name), pycp.String(source_path), globals_)
 	for st in stmts(program) {
 		if (node_type(st) == "ImportStatement") {
-			let alias = pycp.String(st.alias)
-			if (st.alias == None) { alias = pycp.String(st.module_name) }
-			ctx["imports"][alias] = pycp.String(st.module_name)
+			// 键是脚本侧可见的绑定名：有别名用别名，否则点号路径只绑定首段
+			// （`import a.b` 绑定 `a`，与 VM codegen / Python 语义一致）；
+			// 值始终是完整模块名，供 ImportModule 解析。
+			let full = pycp.String(st.module_name)
+			let alias = _import_bind_name(full)
+			if (st.alias != None) { alias = pycp.String(st.alias) }
+			ctx["imports"][alias] = full
 		}
 	}
 	// 记录「存在关键字实参调用点」的函数名：决定是否生成三参签名。
@@ -1001,6 +1131,16 @@ func collect_match_binds_block(block: Object, out: Map) -> None {
 			collect_match_binds_block(st.body, out)
 		} elif (t == "LoopStatement") {
 			collect_match_binds_block(st.body, out)
+		} elif (t == "TryStatement") {
+			collect_match_binds_block(st.body, out)
+			for c in st.clauses {
+				collect_match_binds_block(c.body, out)
+			}
+			if (st.else_body != None) {
+				collect_match_binds_block(st.else_body, out)
+			}
+		} elif (t == "ThrowStatement") {
+			collect_match_binds_expr(st.value, out)
 		}
 	}
 }
@@ -1022,6 +1162,8 @@ func collect_match_binds_expr(e: Object, out: Map) -> None {
 		collect_match_binds_expr(e.left, out)
 		collect_match_binds_expr(e.right, out)
 	} elif (t == "UnaryExpression") {
+		collect_match_binds_expr(e.operand, out)
+	} elif (t == "TryExpression") {
 		collect_match_binds_expr(e.operand, out)
 	}
 }

@@ -57,6 +57,8 @@ func collect_expr_match_binds(e: Object, out: Map) -> None {
 		for a in e.arguments { collect_expr_match_binds(a, out) }
 	} elif (t == "ReturnStatement") {
 		collect_expr_match_binds(e.expression, out)
+	} elif (t == "TryExpression") {
+		collect_expr_match_binds(e.operand, out)
 	}
 }
 
@@ -93,6 +95,17 @@ func collect_stmt_targets(st: Object, out: Map) -> None {
 			}
 			if (br.rhs_is_block == True) { collect_block_targets(br.rhs, out) }
 		}
+	} elif (t == "TryStatement") {
+		// try 体 / 各 catch 体 / else 体里的声明都是本帧局部；
+		// `as e` 的绑定名同样视为局部目标。
+		collect_block_targets(st.body, out)
+		for c in st.clauses {
+			if (c.as_name != None) { _add(out, pycp.String(c.as_name)) }
+			collect_block_targets(c.body, out)
+		}
+		collect_block_targets(st.else_body, out)
+	} elif (t == "ThrowStatement") {
+		collect_expr_match_binds(st.value, out)
 	}
 }
 
@@ -136,6 +149,8 @@ func collect_expr_uses(e: Object, out: Map) -> None {
 			if (br.guard != None) { collect_expr_uses(br.guard, out) }
 			if (br.rhs_is_block == False) { collect_expr_uses(br.rhs, out) }
 		}
+	} elif (t == "TryExpression") {
+		collect_expr_uses(e.operand, out)
 	}
 	// FunctionExpression / ClassExpression 的体由外层单独处理，
 	// 其自由变量分析在 analyze_function 内按闭包判据进行。
@@ -171,6 +186,14 @@ func collect_stmt_uses(st: Object, out: Map) -> None {
 		collect_stmt_uses_as_match(st, out)
 	} elif (t == "DeleteStatement") {
 		collect_expr_uses(st.target, out)
+	} elif (t == "TryStatement") {
+		collect_block_uses(st.body, out)
+		for c in st.clauses {
+			collect_block_uses(c.body, out)
+		}
+		collect_block_uses(st.else_body, out)
+	} elif (t == "ThrowStatement") {
+		collect_expr_uses(st.value, out)
 	}
 }
 
@@ -237,6 +260,12 @@ func _walk_stmt_binds(block: Object, out: Map) -> None {
 		}
 		elif (t == "ForeachStatement") { _walk_stmt_binds(st.body, out) }
 		elif (t == "LoopStatement") { _walk_stmt_binds(st.body, out) }
+		elif (t == "TryStatement") {
+			_walk_stmt_binds(st.body, out)
+			for c in st.clauses { _walk_stmt_binds(c.body, out) }
+			_walk_stmt_binds(st.else_body, out)
+		}
+		elif (t == "ThrowStatement") { _walk_expr_binds(st.value, out) }
 	}
 }
 
@@ -263,6 +292,8 @@ func _walk_expr_binds(e: Object, out: Map) -> None {
 	} elif (t == "CallExpression") {
 		_walk_expr_binds(e.callee, out)
 		for a in e.arguments { _walk_expr_binds(a, out) }
+	} elif (t == "TryExpression") {
+		_walk_expr_binds(e.operand, out)
 	}
 }
 
@@ -298,7 +329,40 @@ func collect_globals(program: Object) -> Map {
 			_add(g, pycp.String(st.name))
 		} elif (t == "ClassDefinition") {
 			_add(g, pycp.String(st.name))
+		} elif (t == "TryStatement") {
+			// 顶层 try 块内的定义同样绑定到模块命名空间，故递归收集。
+			_collect_globals_block(st.body, g)
+			for c in st.clauses { _collect_globals_block(c.body, g) }
+			_collect_globals_block(st.else_body, g)
 		}
 	}
 	return g
+}
+
+// collect_globals 的块级递归：与顶层同名规则，但只处理块内语句。
+func _collect_globals_block(block: Object, g: Map) -> None {
+	for st in stmts(block) {
+		let t = node_type(st)
+		if (t == "AssignmentStatement") {
+			if (node_type(st.target) == "IdentifierExpression") {
+				_add(g, pycp.String(st.target.name))
+			}
+		} elif (t == "LetStatement") {
+			_add(g, pycp.String(st.name))
+		} elif (t == "ClassDefinition") {
+			_add(g, pycp.String(st.name))
+		} elif (t == "ImportStatement") {
+			let alias = pycp.String(st.alias)
+			if (st.alias == None) {
+				alias = _import_bind_name(pycp.String(st.module_name))
+			}
+			_add(g, alias)
+		} elif (t == "FromImportStatement") {
+			for n in st.names { _add(g, pycp.String(n)) }
+		} elif (t == "TryStatement") {
+			_collect_globals_block(st.body, g)
+			for c in st.clauses { _collect_globals_block(c.body, g) }
+			_collect_globals_block(st.else_body, g)
+		}
+	}
 }

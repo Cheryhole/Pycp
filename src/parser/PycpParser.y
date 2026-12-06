@@ -42,6 +42,7 @@ static void report_syntax_error(int line, const std::string& msg, int column) {
 	          << "SyntaxError: " << msg << std::endl;
 }
 
+
 // 构建函数表达式节点：把解析期收集的 Param* 列表折叠为按值持有的
 // std::vector<Param>（转移成员所有权后释放外壳），再构造 FunctionExpression。
 // 顶层函数 / 匿名函数 / 类内方法三处共用，统一所有权管理。
@@ -157,6 +158,8 @@ static Pycp::Ast::FunctionExpression* make_func_expr(
 	Pycp::Ast::MatchBranch* match_branch;   // 单个 match 分支（owning）
 	// if 语句可选后缀：elif 分支列表 + 可选 else 代码块
 	IfSuffix if_suffix;
+	// try 语句的 catch 子句列表（owning）：元素为 TryClause*，由 TryStatement 接管
+	std::vector<Pycp::Ast::TryClause*>* try_clauses;
 }
 
 %define api.prefix {Pycp}
@@ -191,6 +194,45 @@ static Pycp::Ast::FunctionExpression* make_func_expr(
 	};
 }
 
+// 该块内容注入实现文件（在 prologue 之后、解析器状态机之前），可使用
+// %code requires 中声明的 CallArg / IfSuffix 等类型。
+%code {
+	// 构建调用表达式节点：把解析期收集的实参项折叠为位置实参 / 关键字实参两组，
+	// 并做调用侧结构校验（与 Python 一致，均为解析期 SyntaxError）：
+	//   1) 位置实参不得出现在关键字实参之后；
+	//   2) 同一调用内关键字名不得重复。
+	// 普通后缀调用与 `try` 前缀操作数（`try f()` / `try? f()` / `try! f()`）
+	// 共用这一漏斗，保证两种写法的实参校验完全一致。
+	static Pycp::Ast::Expression* make_call_expr(Pycp::Ast::Expression* callee,
+	                                             std::vector<CallArg>* args,
+	                                             int line) {
+		std::vector<Pycp::Ast::Expression*> pos_args;
+		std::vector<std::pair<std::string*, Pycp::Ast::Expression*>> kw_args;
+		bool seen_keyword = false;
+		std::unordered_set<std::string> kw_names;
+		for (CallArg& a : *args) {
+			if (a.kind == 0) {
+				if (seen_keyword) {
+					report_syntax_error(
+						a.line, "positional argument follows keyword argument", -1);
+				}
+				pos_args.push_back(a.value);
+			} else {
+				seen_keyword = true;
+				if (!kw_names.insert(*a.name).second) {
+					report_syntax_error(
+						a.line, "keyword argument repeated: " + *a.name, -1);
+				}
+				kw_args.emplace_back(a.name, a.value);
+			}
+		}
+		Pycp::Ast::CallExpression* call = new Pycp::Ast::CallExpression(
+			callee, std::move(pos_args), line, std::move(kw_args));
+		delete args; // 实参已移动进 CallExpression
+		return call;
+	}
+}
+
 %token NEWLINE
 %token <text> LT_INTEGER LT_FLOAT LT_DECIMAL LT_STRING IDENTIFIER
 %token KW_FUNC KW_RETURN KW_IF KW_ELIF KW_ELSE KW_NONE KW_IMPORT KW_AS KW_CLASS KW_TRUE KW_FALSE
@@ -198,6 +240,7 @@ static Pycp::Ast::FunctionExpression* make_func_expr(
 %token KW_FOR KW_IN
 %token KW_NOT KW_OF
 %token KW_LET
+%token KW_TRY KW_CATCH KW_THROW KW_TRY_NONE KW_TRY_FATAL
 %token OP_PLUS OP_MINUS OP_MULTIPLY OP_DIVIDE OP_POWER
 %token OP_LPARENTHESES OP_RPARENTHESES
 %token OP_LBRACKET OP_RBRACKET
@@ -219,6 +262,10 @@ static Pycp::Ast::FunctionExpression* make_func_expr(
 %right UMINUS
 %left OP_LPARENTHESES OP_RPARENTHESES
 %nonassoc OP_LT OP_GT OP_LE OP_GE OP_EQ OP_NE KW_IN
+// 模块路径归约优先级：低于 OP_DOT，使 `import a.b` 遇到 '.' 时优先移进
+// （继续读点号路径），而不是先归约成单段模块名。该符号只用于定优先级，
+// 词法层永远不会产出。
+%precedence MODULE_PATH_DOT
 // 后缀绑定（属性访问 / 下标）最紧：`a | b.c` 解析为 `a | (b.c)`，
 // `a | b[c]` 解析为 `a | (b[c])`。
 %left OP_DOT OP_LBRACKET
@@ -230,6 +277,7 @@ static Pycp::Ast::FunctionExpression* make_func_expr(
 %type <node> assignment_statement
 %type <node> import_statement
 %type <node> from_import_statement
+%type <text> module_path
 %type <string_ptrs> from_import_names
 
 %type <node> function_def_statement
@@ -261,6 +309,14 @@ static Pycp::Ast::FunctionExpression* make_func_expr(
 %type <node> if_statement
 %type <if_branches> elif_clauses
 %type <if_suffix> opt_elif_else
+%type <node> try_statement
+%type <node> throw_statement
+%type <node> try_clause
+%type <try_clauses> try_clauses
+%type <statements> opt_try_else
+%type <string_ptrs> catch_types catch_type_list
+%type <text> catch_type opt_as_name
+%type <node> try_operand try_operand_base
 %type <node> loop_statement
 %type <node> loop_expression
 %type <node> break_statement
@@ -382,6 +438,12 @@ statement: assignment_statement {
 			$$ = $1;
 		}
 		| if_statement {
+			$$ = $1;
+		}
+		| try_statement {
+			$$ = $1;
+		}
+		| throw_statement {
 			$$ = $1;
 		}
 		| loop_statement {
@@ -1031,6 +1093,117 @@ elif_clauses: KW_ELIF expression code_block {
 		}
 ;
 
+// ============================================================
+// 异常处理：try / catch / else 与 throw
+//
+//   try { ... } catch <types> [as <name>] { ... } catch { ... } else { ... }
+//
+// 设计要点（对齐 features.md 的构想，仅省略 finally）：
+//   - catch 子句串由后缀非终结符 try_clauses 承载，避免多条 try 规则歧义；
+//   - `}` 之后允许跨行写 catch / else（词法 EXPECT_ELIF 状态忽略换行与注释）；
+//   - 裸 catch（`catch { }`）必须最后一个：其后的类型匹配永远不可达，
+//     故在归约时按 Python 习惯报语法错误；
+//   - else 仅在 try 体正常结束时执行，其内异常不被本条 try 捕获
+//     （由 Codegen 的跳转布局保证）；
+//   - 不提供 finally：需要清理时写 `catch { cleanup(); throw }`。
+// ============================================================
+try_statement: KW_TRY code_block try_clauses opt_try_else {
+			$$ = new TryStatement(
+				new Program($2),
+				static_cast<std::vector<TryClause*>*>($3),
+				$4 != nullptr ? new Program($4) : nullptr,
+				@$.first_line
+			);
+		}
+;
+
+try_clauses: try_clause {
+			$$ = new std::vector<TryClause*>();
+			$$->push_back(static_cast<TryClause*>($1));
+		}
+		| try_clauses try_clause {
+			TryClause* prev = $1->back();
+			if (prev->type_names == nullptr || prev->type_names->empty()) {
+				report_syntax_error(
+					@2.first_line, "bare catch must be the last clause", -1);
+			}
+			$1->push_back(static_cast<TryClause*>($2));
+			$$ = $1;
+		}
+;
+
+try_clause: KW_CATCH catch_types opt_as_name code_block {
+			$$ = new TryClause(
+				static_cast<std::vector<std::string*>*>($2),
+				$3,
+				new Program($4),
+				@$.first_line
+			);
+		}
+		| KW_CATCH code_block {
+			// 裸 catch：捕获一切（类型名列表为空）。
+			$$ = new TryClause(nullptr, nullptr, new Program($2), @$.first_line);
+		}
+;
+
+catch_types: catch_type {
+			$$ = new std::vector<std::string*>();
+			$$->push_back($1);
+		}
+		| OP_LPARENTHESES catch_type_list OP_RPARENTHESES {
+			$$ = $2;
+		}
+;
+
+catch_type_list: catch_type {
+			$$ = new std::vector<std::string*>();
+			$$->push_back($1);
+		}
+		| catch_type_list OP_BIT_OR catch_type {
+			$1->push_back($3);
+			$$ = $1;
+		}
+;
+
+// 单个异常类型名：`ValueError` 或 `pycp.ValueError`（只保留末段用于匹配）。
+catch_type: IDENTIFIER {
+			$$ = new std::string(*$1);
+			delete $1;
+		}
+		| IDENTIFIER OP_DOT IDENTIFIER {
+			$$ = new std::string(*$3);
+			delete $1;
+			delete $3;
+		}
+;
+
+opt_as_name: %empty {
+			$$ = nullptr;
+		}
+		| KW_AS IDENTIFIER {
+			$$ = $2;
+		}
+;
+
+opt_try_else: %empty {
+			$$ = nullptr;
+		}
+		| KW_ELSE code_block {
+			$$ = $2;
+		}
+;
+
+// throw：`throw <expr>` 抛出异常对象；裸 `throw` 重抛当前正在处理的异常
+// （仅 catch 块内合法，由 Codegen 校验）。表达式不可能以 NEWLINE / `}` 起始，
+// 故两种形式靠 1 个 lookahead 即可区分。
+throw_statement: KW_THROW expression {
+			$$ = new ThrowStatement(static_cast<Expression*>($2), @$.first_line);
+		}
+		| KW_THROW {
+			$$ = new ThrowStatement(nullptr, @$.first_line);
+		}
+;
+
 /// ============================================================
 // loop 循环语句 / 无限循环表达式
 //
@@ -1239,19 +1412,33 @@ for_statement: KW_FOR IDENTIFIER KW_IN expression code_block {
 		}
 ;
 
-// import 语句：import foo 或 import foo as bar
-// 模块名暂为单标识符（不含点，对应"仅入口目录查找"的第一阶段实现）。
-import_statement: KW_IMPORT IDENTIFIER {
+// 模块路径：单段或点号多段（`a` / `a.b` / `a.b.c`）。
+// 语义动作把各段以 '.' 拼成一个字符串（AST 只保存完整模块名）；父子关系与
+// 解析顺序由 loader 负责——先按完整名解析，全部探测失败后再按
+// 「父模块 + 同名成员」回退（见 src/abi/PycpABI.cpp 的 ImportModule）。
+module_path: IDENTIFIER %prec MODULE_PATH_DOT {
+			$$ = $1;
+		}
+		| module_path OP_DOT IDENTIFIER {
+			$$ = new std::string(*$1 + "." + *$3);
+			delete $1;
+			delete $3;
+		}
+;
+
+// import 语句：import foo / import foo as bar / import pkg.sub
+// 点号路径按 Python 语义只绑定首段（见 PycpCodegen.cpp）。
+import_statement: KW_IMPORT module_path {
 			$$ = new ImportStatement($2, nullptr, @$.first_line);
 		}
-		| KW_IMPORT IDENTIFIER KW_AS IDENTIFIER {
+		| KW_IMPORT module_path KW_AS IDENTIFIER {
 			$$ = new ImportStatement($2, $4, @$.first_line);
 		}
 ;
 
 // from ... import ... 语句：from module import name1, name2, ...
 // 名称均为普通标识符（含 super/private/public，它们不再是关键字）。
-from_import_statement: KW_FROM IDENTIFIER KW_IMPORT from_import_names {
+from_import_statement: KW_FROM module_path KW_IMPORT from_import_names {
 		$$ = new FromImportStatement($2, $4, @$.first_line);
 	}
 ;
@@ -1521,6 +1708,23 @@ unary_expression: power_expression
 				static_cast<Expression*>($2),
 				@$.first_line
 			);
+		}
+		// 异常糖与透明前缀：`try f()` / `try? f()` / `try! f()`。
+		// 三者均只吃 postfix 链（见 try_operand），故 `try {` 恒为块形式。
+		| KW_TRY try_operand {
+			// 透明前缀：零语义，直接求值 operand（仅作可读性标注）。
+			$$ = new TryExpression(TryExprKind::PREFIX,
+			                       static_cast<Expression*>($2), @$.first_line);
+		}
+		| KW_TRY_NONE try_operand {
+			// try? f()：捕获一切异常，整个表达式求值为 None。
+			$$ = new TryExpression(TryExprKind::NONE,
+			                       static_cast<Expression*>($2), @$.first_line);
+		}
+		| KW_TRY_FATAL try_operand {
+			// try! f()：异常时打印回溯并终止进程。
+			$$ = new TryExpression(TryExprKind::FATAL,
+			                       static_cast<Expression*>($2), @$.first_line);
 		};
 
 power_expression: of_expression
@@ -1545,6 +1749,40 @@ of_expression: IDENTIFIER KW_OF of_expression {
 			);
 		}
 		| primary_expression;
+
+// `try` / `try?` / `try!` 的操作数：只接受「标识符或括号表达式 + 后缀链」
+// （属性 / 下标 / 调用）。刻意不允许以 map 字面量 `{` 起始，使语句开头的
+// `try {` 只能归约为块形式（try_statement），从语法层面消除歧义；
+// map 字面量作操作数时加括号即可：`try f({"k": 1})`。
+try_operand: try_operand_base {
+			$$ = $1;
+		}
+		| try_operand OP_DOT IDENTIFIER {
+			$$ = new AttributeExpression(
+				static_cast<Expression*>($1),
+				$3,
+				@$.first_line
+			);
+		}
+		| try_operand OP_LBRACKET expression OP_RBRACKET {
+			$$ = new IndexExpression(
+				static_cast<Expression*>($1),
+				static_cast<Expression*>($3),
+				@$.first_line
+			);
+		}
+		| try_operand OP_LPARENTHESES call_arguments OP_RPARENTHESES {
+			$$ = make_call_expr(static_cast<Expression*>($1), $3, @$.first_line);
+		}
+;
+
+try_operand_base: IDENTIFIER {
+			$$ = new IdentifierExpression($1, @$.first_line);
+		}
+		| OP_LPARENTHESES expression OP_RPARENTHESES {
+			$$ = $2;
+		}
+;
 
 primary_expression: LT_INTEGER {
 			$$ = new IntegerLiteral($1, @$.first_line);
@@ -1605,37 +1843,8 @@ primary_expression: LT_INTEGER {
 			$$ = $1;
 		}
 		| primary_expression OP_LPARENTHESES call_arguments OP_RPARENTHESES {
-			// 实参项列表拆分为位置实参 / 关键字实参两组，并做调用侧结构校验：
-			//   1) 位置实参不得出现在关键字实参之后（Python: positional argument
-			//      follows keyword argument）；
-			//   2) 同一调用内关键字名不得重复（Python: keyword argument repeated: x）。
-			std::vector<Expression*> pos_args;
-			std::vector<std::pair<std::string*, Expression*>> kw_args;
-			bool seen_keyword = false;
-			std::unordered_set<std::string> kw_names;
-			for (CallArg& a : *$3) {
-				if (a.kind == 0) {
-					if (seen_keyword) {
-						report_syntax_error(
-							a.line, "positional argument follows keyword argument", -1);
-					}
-					pos_args.push_back(a.value);
-				} else {
-					seen_keyword = true;
-					if (!kw_names.insert(*a.name).second) {
-						report_syntax_error(
-							a.line, "keyword argument repeated: " + *a.name, -1);
-					}
-					kw_args.emplace_back(a.name, a.value);
-				}
-			}
-			$$ = new CallExpression(
-				static_cast<Expression*>($1),
-				std::move(pos_args),
-				@$.first_line,
-				std::move(kw_args)
-			);
-			delete $3; // 实参已移动进 CallExpression
+			// 实参校验与折叠统一在 make_call_expr 中完成（与 try 前缀共用）。
+			$$ = make_call_expr(static_cast<Expression*>($1), $3, @$.first_line);
 		}
 		| primary_expression OP_DOT IDENTIFIER {
 			$$ = new AttributeExpression(
