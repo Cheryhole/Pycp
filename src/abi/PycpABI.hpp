@@ -159,7 +159,7 @@ PYCP_API Object* CallKw(Object* callable, Object** argv, std::size_t argc,
 // 让 AOT 产物对「调用点抛出且自身不带位置」的异常（参数绑定错误、不可调用、
 // 原生函数内部错误等）给出一致的 `File "...", line N` 前缀。
 // 仅在 catch 块内调用；异常已带位置、或不是 Pycp::Exception 时原样传播。
-PYCP_API [[noreturn]] void RethrowWithPosition(const char* file, int lineno);
+[[noreturn]] PYCP_API void RethrowWithPosition(const char* file, int lineno);
 
 // 关键字实参字典构建（CALL_KW 的 VM / AOT 生成代码共用）。
 //   NewKwargs  : 新建空 Map（Owned，由调用方 Decref）

@@ -14,6 +14,11 @@
 
 namespace Pycp {
 
+// 注册完整前端能力：源码字符串编译 / 执行 / AST 解析钩子 + 源码模块编译器。
+// 运行时库自包含（PYCP_WITH_FRONTEND）后，由 Pycp::Initialize() 自动调用；
+// 宿主无需再手动注册。
+void RegisterFrontend();
+
 // 注册源码字符串编译 / 执行钩子（AST 解析钩子随 ast 反射模块一并注册）。
 // 幂等：重复调用覆盖为同一组实现。
 void RegisterSourceHooks();

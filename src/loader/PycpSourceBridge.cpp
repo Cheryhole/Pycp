@@ -95,4 +95,14 @@ void RegisterSourceHooks() {
 	SetSourceModuleSetLoader(&bridge_load_module_set);
 }
 
+void RegisterFrontend() {
+	RegisterSourceHooks();
+	// 源码模块编译器：把 .pycp 文件路径编译为字节码模块（供 import .pycp /
+	// 模块文件夹清单加载）。原由宿主（PycpMain）注册，运行时自包含后统一
+	// 在此注册，AOT 产物亦因此获得源码模块导入能力。
+	SetSourceModuleCompiler([](const char* path) -> BC::Module* {
+		return new BC::Module(ModuleLoader::compile_file(path));
+	});
+}
+
 } // namespace Pycp

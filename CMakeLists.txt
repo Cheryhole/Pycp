@@ -151,10 +151,8 @@ add_executable(pycp
     ${PYCP_SRC_DIR}/main/PycpMain.cpp
 )
 
-# 前端 OBJECT 库的产物直接并入可执行文件（OBJECT 库保证静态自注册对象，
-# 如 CMake/构建脚本生成器，不被静态库链接期裁撤）。
-target_sources(pycp PRIVATE $<TARGET_OBJECTS:PycpFrontend_obj>)
-
+# 前端已并入 PycpRuntime（自包含运行时），pycp 仅链接运行时库即可获得
+# parser/codegen/loader 与源码解析钩子（Pycp::Initialize 自动注册）。
 target_include_directories(pycp
     PRIVATE
     ${PYCP_SRC_DIR}
@@ -187,7 +185,7 @@ if(UNIX AND NOT APPLE)
 endif()
 
 # io/Pycp 等库已改为动态库（src/stdlib/），import 时通过 LoadNativeModule
-# 动态加载，不再静态链接进 pycp。pycp 链接运行时；前端以 OBJECT 并入。
+# 动态加载，不再静态链接进 pycp。pycp 链接自包含的运行时（已含前端）。
 target_link_libraries(pycp PRIVATE ${PYCP_RUNTIME_TARGET})
 
 # 原生扩展（dlopen/LoadLibrary 加载的 .so/.dll）需解析运行时 C++ 符号
@@ -442,7 +440,10 @@ add_custom_target(pycp-aot-equiv
         # 并行分片：空 -> 脚本按 CPU 核数自动决定
         -DJOBS=${PYCP_EQUIV_JOBS}
         # 已知缺陷用例降级为 XFAIL（与 tests/modules/import_tests/run.sh 一致）。
-        -DXFAIL=circular_import|mod_circ|preprocessings|import_unknown|miss_main|shadow_main|argv_demo
+        # import_lib / import_prog：import 不存在的包时，解释器带 File/line 与
+        # 候选目录 diagnostics，AOT 产物按 release 约定只保留错误类型与简述，
+        # 故 stderr 诊断细节不一致（退出码/语义一致），属预期差异。
+        -DXFAIL=circular_import|mod_circ|preprocessings|import_unknown|miss_main|shadow_main|argv_demo|import_lib|import_prog
         -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/PycpAotEquivalence.cmake
     COMMENT "Comparing AOT vs interpreter behaviour on ${_pycp_equiv_case_count} test case(s)"
     VERBATIM

@@ -101,6 +101,11 @@ func emit_expr(ctx: Map, e: Object, indent: String, locals_: Map) -> String {
 		if (e.name == None) { return "__scope.retain(Pycp::None::instance)" }
 		if (e.name == "True") { return "__scope.retain(Pycp::Boolean::True())" }
 		if (e.name == "False") { return "__scope.retain(Pycp::Boolean::False())" }
+		// 模块级全局名字（全局变量/类/函数）：方法体内 self 是实例，查不到
+		// 模块命名空间，须经 g_module 直接取；模块级函数 self 即 g_module，二者等价。
+		if (map_has(ctx["globals"], name)) {
+			return "__scope.own(Pycp::GetAttr(g_module, " + cpp_string_literal(name) + "))"
+		}
 		return "__scope.retain(self[" + cpp_string_literal(name) + "])"
 	}
 	if (t == "BinaryExpression") {
@@ -550,6 +555,37 @@ func emit_class(ctx: Map, cdef: Object, idx: Integer) -> None {
 	name = pycp.String(cdef.name)
 	sym = "make_class_" + pycp.String(idx)
 
+	// 带初始值的成员变量：生成隐式 __init_defaults__（实例化时 self.<name> = <expr>，
+	// 对齐解释器 codegen 的成员默认值语义）。函数体在 make_class 之前输出，
+	// 使 make_class 内可直接引用。
+	inits = []
+	for mv in cdef.member_variables {
+		if (mv.value != None) { inits.append(mv) }
+	}
+	init_sym = ""
+	if (inits.length() > 0) {
+		// 序号须随类索引 idx 递增：同一类节点可能被 prescan 与顶层发射各登记
+		// 一次（ctx["classes"] 含重复），仅用 func_names 长度会让两个副本拿到
+		// 同一序号而重定义。加 idx 保证每个类副本的 __init_defaults__ 序号唯一。
+		init_idx = ctx["func_names"].length() + ctx["pending"].length() + idx
+		if (init_idx >= ctx["func_counter"]) { ctx["func_counter"] = init_idx + 1 }
+		init_sym = fn_symbol(init_idx)
+		emitln(ctx, "// [aot] __init_defaults__ for class " + name)
+		emitln(ctx, "static Pycp::Object* " + init_sym + "(Pycp::Object* pycp_self, Pycp::FixedList* pycp_argv) {")
+		emitln(ctx, "    static const Pycp::Extension::ArgTable spec = Pycp::Extension::CompileArgs(\"__init_defaults__\", {});")
+		emitln(ctx, "    Pycp::Extension::ArgResult __pycp_args = spec.BindLanguage(pycp_argv);")
+		emitln(ctx, "    Pycp::Scope self{ pycp_self != nullptr ? pycp_self : g_module };")
+		emitln(ctx, "    Pycp::OwnedScope __scope;")
+		locals_ = {}
+		for mv in inits {
+			v = emit_expr(ctx, mv.value, "    ", locals_)
+			emitln(ctx, "    Pycp::SetAttr(__scope.retain(self), " + cpp_string_literal(pycp.String(mv.name)) + ", " + v + ");")
+		}
+		emitln(ctx, "    return Pycp::None::instance;")
+		emitln(ctx, "}")
+		emitln(ctx, "")
+	}
+
 	emitln(ctx, "// [aot] class " + name)
 	emitln(ctx, "static Pycp::Class* " + sym + "(Pycp::Object* parent_obj) {")
 	emitln(ctx, "    if (Pycp::IsType(parent_obj, Pycp::PycpTypeId::Class) == false) {")
@@ -587,8 +623,22 @@ func emit_class(ctx: Map, cdef: Object, idx: Integer) -> None {
 		emitln(ctx, "      Pycp::Decref(m);")
 		emitln(ctx, "    }")
 	}
+	if (init_sym != "") {
+		emitln(ctx, "    { Pycp::Function* m = Pycp::NewFunction(\"__init_defaults__\", &" + init_sym + ", Pycp::FnFlags::HasSelf);")
+		emitln(ctx, "      Pycp::Class::AddMethod(cls, \"__init_defaults__\", m);")
+		emitln(ctx, "      Pycp::Decref(m);")
+		emitln(ctx, "    }")
+	}
 	emitln(ctx, "    return cls;")
 	emitln(ctx, "}")
+}
+
+// 生成 import 失败的 ImportError 抛出语句。用 sstream 拼接模块名（`+` 拼接
+// 对中间变量不求值，会原样输出变量名）。
+func emit_import_err(ctx: Map, cond: String, modname: String, indent: String) -> None {
+	out = sstream.StringStream()
+	out << indent << "if (" << cond << " == nullptr) throw Pycp::ImportError(\"No module named '" << modname << "'.\");"
+	emitln(ctx, out.str())
 }
 
 // ---------------------------------------------------------------------
@@ -676,7 +726,11 @@ func emit_module(ctx: Map, module_name: String, program: Object, is_entry: Boole
 	emitln(ctx, "        Pycp::Scope self{ mod };")
 	for name in sorted_map_keys(ctx["imports"]) {
 		modname = ctx["imports"][pycp.String(name)]
-		emitln(ctx, "        " + cpp_id(pycp.String(name)) + " = Pycp::ImportModule(" + cpp_string_literal(pycp.String(modname)) + ");")
+		modname_str = pycp.String(modname)
+		emitln(ctx, "        " + cpp_id(pycp.String(name)) + " = Pycp::ImportModule(" + cpp_string_literal(modname_str) + ");")
+		// import 失败对齐解释器：抛 ImportError，而非后续 set_variable(null) 的 TypeError。
+		// 用 sstream 拼接模块名（`+` 拼接对中间变量不求值，见 emit_import_err）。
+		emit_import_err(ctx, cpp_id(pycp.String(name)), modname_str, "        ")
 		// import 绑定同时写入模块命名空间：顶层/闭包的 self["别名"] 才能解析
 		// （静态指针继续用于模块方法直连）。
 		emitln(ctx, "        mod->set_variable(" + cpp_string_literal(pycp.String(name)) + ", " + cpp_id(pycp.String(name)) + ");")
@@ -697,6 +751,7 @@ func emit_module(ctx: Map, module_name: String, program: Object, is_entry: Boole
 				}
 			}
 			emitln(ctx, "        { Pycp::Module* __fm = Pycp::ImportModule(" + cpp_string_literal(modname) + ");")
+			emit_import_err(ctx, "__fm", modname, "          ")
 			for n in st.names {
 				emitln(ctx, "          mod->set_variable(" + cpp_string_literal(pycp.String(n)) + ", Pycp::GetAttr(__fm, " + cpp_string_literal(pycp.String(n)) + "));")
 			}
@@ -704,6 +759,7 @@ func emit_module(ctx: Map, module_name: String, program: Object, is_entry: Boole
 		}
 	}
 	emitln(ctx, "        g_pycp = Pycp::ImportModule(\"pycp\");")
+	emitln(ctx, "        if (g_pycp == nullptr) throw Pycp::ImportError(\"No module named 'pycp'.\");")
 	for st in stmts(program) {
 		emit_top_stmt(ctx, st, "        ")
 	}
@@ -763,6 +819,10 @@ func emit_main(ctx: Map, module_name: String, is_program: Boolean) -> None {
 	emitln(ctx, "    try {")
 	emitln(ctx, "        std::vector<std::string> pycp_argv(argv, argv + argc);")
 	emitln(ctx, "        Pycp::SetArgv(pycp_argv);")
+	// shared 依赖模块（.dylib/.so）与 exe 同目录输出，须把 exe 目录登记为
+	// 脚本目录，使 ImportModule 第 3 层能命中同名动态库（否则 ImportModule
+	// 返回 null → 入口 set_variable(null) 抛 TypeError）。
+	emitln(ctx, "        Pycp::SetModuleSearchDir(Pycp::GetExeDir());")
 	emitln(ctx, "        Pycp::Module* entry_mod = " + mod_init_symbol(module_name) + "();")
 	if (is_program == True) {
 		emitln(ctx, "        Pycp::Object* entry_fn = Pycp::GetAttr(entry_mod, \"main\");")

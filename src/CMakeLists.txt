@@ -253,13 +253,13 @@ file(GLOB PYCP_RUNTIME_HEADERS
 if(BUILD_RUNTIME_STATIC)
     add_library(PycpRuntime_obj_static OBJECT ${PYCP_RUNTIME_SOURCES} ${PYCP_RUNTIME_HEADERS})
     target_include_directories(PycpRuntime_obj_static PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-    target_compile_definitions(PycpRuntime_obj_static PUBLIC PYCP_STATIC)
+    target_compile_definitions(PycpRuntime_obj_static PUBLIC PYCP_STATIC PRIVATE PYCP_WITH_FRONTEND)
     target_link_libraries(PycpRuntime_obj_static PUBLIC mpdec)
     # PIC：OBJECT 库可能被动态库（Linux .so）复用；非 PIC 的 thread_local 会
     # 触发 R_X86_64_TPOFF32（local-exec）与 -shared 不兼容的链接错误。
     set_target_properties(PycpRuntime_obj_static PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
-    add_library(PycpRuntime_static STATIC $<TARGET_OBJECTS:PycpRuntime_obj_static>)
+    add_library(PycpRuntime_static STATIC $<TARGET_OBJECTS:PycpRuntime_obj_static> $<TARGET_OBJECTS:PycpFrontend_obj>)
     target_include_directories(PycpRuntime_static PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
     # mpdecimal（PycpDecimal 依赖）必须直接链接到本库：OBJECT 库的链接接口
     # 不会经 $<TARGET_OBJECTS> 聚合传递，消费方需经此处 PUBLIC 接口获得 mpdec。
@@ -286,13 +286,13 @@ endif()
 if(BUILD_RUNTIME_SHARED)
     add_library(PycpRuntime_obj_shared OBJECT ${PYCP_RUNTIME_SOURCES} ${PYCP_RUNTIME_HEADERS})
     target_include_directories(PycpRuntime_obj_shared PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-    target_compile_definitions(PycpRuntime_obj_shared PRIVATE PYCP_BUILD_DLL)
+    target_compile_definitions(PycpRuntime_obj_shared PRIVATE PYCP_BUILD_DLL PYCP_WITH_FRONTEND)
     target_link_libraries(PycpRuntime_obj_shared PUBLIC mpdec)
     # PIC：本 OBJECT 库直接聚合进 PycpRuntime_shared（.so/DLL）。缺 PIC 时
     # Linux 下 thread_local 走 local-exec，与 -shared 冲突而链接失败。
     set_target_properties(PycpRuntime_obj_shared PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
-    add_library(PycpRuntime_shared SHARED $<TARGET_OBJECTS:PycpRuntime_obj_shared>)
+    add_library(PycpRuntime_shared SHARED $<TARGET_OBJECTS:PycpRuntime_obj_shared> $<TARGET_OBJECTS:PycpFrontend_obj>)
     target_include_directories(PycpRuntime_shared PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
     # 同静态库：mpdec 直接并入运行时 DLL，stdlib 扩展 DLL 无需单独链接。
     target_link_libraries(PycpRuntime_shared PUBLIC mpdec)
@@ -358,6 +358,8 @@ target_include_directories(PycpFrontend_obj PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}
     ${PYCP_GENERATED_DIR}
 )
+# 前端 objects 需并入 PycpRuntime_shared（动态库），必须 PIC。
+set_target_properties(PycpFrontend_obj PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 if(MSVC)
     target_compile_options(PycpFrontend_obj PRIVATE /W4 /EHsc /utf-8)

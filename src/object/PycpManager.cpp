@@ -14,6 +14,12 @@
 
 namespace Pycp {
 
+#ifdef PYCP_WITH_FRONTEND
+// 前端注册入口（实现在 loader/PycpSourceBridge.cpp）。前置声明避免 object
+// 层直接 include 前端头文件，保持分层解耦；运行时库合并前端后该符号同库可见。
+void RegisterFrontend();
+#endif
+
 namespace {
 	std::atomic<bool> g_initialized{false};
 }
@@ -33,6 +39,13 @@ void Initialize(){
 	Function::Initialize();  // 内建函数（print 等）
 
 	// 将 None 实例登记为根（已在 None::Initialize 内完成 AddRoot）
+
+	// 运行时自包含（前端并入运行时库）时，自动注册源码解析/编译/执行钩子，
+	// 使 ast.parse / bytecode.compile / exec / import .pycp 在 AOT 产物中可用。
+	// 仅做几次 std::atomic 赋值，无热路径开销。
+#ifdef PYCP_WITH_FRONTEND
+	RegisterFrontend();
+#endif
 }
 
 void Finalize(){
