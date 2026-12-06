@@ -8,14 +8,14 @@ from util import map_has
 from model import literal_key, literal_cpp
 
 func new_pool() -> Map {
-	p = {}
+	let p = {}
 	p["index"] = {}      // key -> 下标
 	p["exprs"] = []     // 每个键对应的 C++ 构造表达式
 	return p
 }
 
 func pool_add_expr(pool: Map, key: String, cpp_expr: String) -> Integer {
-	idx = -1
+	let idx = -1
 	if (map_has(pool["index"], key)) {
 		idx = pool["index"][key]
 	} else {
@@ -27,15 +27,15 @@ func pool_add_expr(pool: Map, key: String, cpp_expr: String) -> Integer {
 }
 
 func pool_add_literal(pool: Map, e: Object) -> Integer {
-	key = literal_key(e)
+	let key = literal_key(e)
 	if (key == "") { return -1 }
 	return pool_add_expr(pool, key, literal_cpp(e))
 }
 
 // 生成常量池 C++ 声明 / 初始化 / 释放三段代码。
 func pool_emit(pool: Map) -> String {
-	n = pool["exprs"].length()
-	out = sstream.StringStream()
+	let n = pool["exprs"].length()
+	let out = sstream.StringStream()
 	out << "// module constant pool: deduplicated literals and default values\n"
 	out << "static Pycp::Object* g_c[" << pycp.String(n) << "];\n\n"
 	out << "static void pycp_init_consts() {\n"

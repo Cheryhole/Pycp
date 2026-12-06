@@ -7,8 +7,8 @@ Literals produce constant values of the built-in types.
 Strings are delimited by double quotes. Single-quoted strings are **not** supported.
 
 ```pycp
-let_greeting = "hello"
-path = "C:/temp/out.txt"
+let greeting = "hello"
+let path = "C:/temp/out.txt"
 ```
 
 ### Escape sequences
@@ -53,8 +53,8 @@ Unknown escape sequences are kept verbatim (backslash + character) without error
 `None` is the null literal. These are keywords, not identifiers.
 
 ```pycp
-flag = True
-empty = None
+let flag = True
+let empty = None
 ```
 
 ## Container literals

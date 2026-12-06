@@ -4,7 +4,7 @@
 `String`.
 
 ```pycp
-s = "abcdef"
+let s = "abcdef"
 s.length()          // 6
 s[0]                // "a"
 s[-1]               // "f"
@@ -49,7 +49,7 @@ io.print("ell" in "hello")   // True
 import io
 import pycp
 
-s = "a-b-c"
+let s = "a-b-c"
 io.print(s.replace("-", "_"))          // a_b_c
 io.print("123".isdigit())              // True
 io.print("+12".is_int(), "1.5".is_float())

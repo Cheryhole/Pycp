@@ -8,9 +8,9 @@ Pycp supports Python-style type annotations, but they are **comments only**:
 - no bytecode or AOT instruction is emitted for an annotation.
 
 ```pycp
-x: Integer = 1
-name: "MyClass" = MyClass()
-unused: Integer     // no runtime binding is created
+let x: Integer = 1
+let name: "MyClass" = MyClass()
+let unused: Integer     // bound to the default Object instance
 
 func add(a: Integer, b: Integer = 2) -> Integer {
     return a + b
@@ -29,12 +29,12 @@ class Box {
 
 | Form | Example |
 | --- | --- |
-| Name | `x: Integer`, `x: MyClass` |
-| Dotted name | `x: typehints.List`, `x: pycp.Boolean` |
-| String | `x: "MyClass"`, `x: "Integer | None"` |
-| Ellipsis | `x: ...` |
-| Subscript | `x: typehints.List["String"]`, `x: Union["Integer", "String"]` |
-| Union | `x: Integer | None`, `x: a | b` |
+| Name | `let x: Integer = 1`, `let x: MyClass` |
+| Dotted name | `let x: typehints.List`, `let x: pycp.Boolean` |
+| String | `let x: "MyClass"`, `let x: "Integer | None"` |
+| Ellipsis | `let x: ...` |
+| Subscript | `let x: typehints.List["String"]`, `let x: Union["Integer", "String"]` |
+| Union | `let x: Integer | None`, `let x: a | b` |
 
 `None` is a valid type name without quotes. Use concrete Pycp type names where
 possible:
@@ -43,10 +43,10 @@ possible:
 import pycp
 from pycp import String, Integer
 
-count: Integer = 0
-name: String = "demo"
-flag: pycp.Boolean = True
-maybe: Map | None = None
+let count: Integer = 0
+let name: String = "demo"
+let flag: pycp.Boolean = True
+let maybe: Map | None = None
 ```
 
 Union annotations use the same `|` token as runtime bitwise-or, but are stored
@@ -54,10 +54,12 @@ only as AST metadata (`TypeHintKind::Union`) and never evaluated.
 
 Annotations are accepted on:
 
-- variable assignments (`x: T = value`) and declarations (`x: T`);
+- `let` declarations (`let x: T = value`, `let x: T`);
 - function parameters, including `*args` / `**kwargs`;
 - function return types (`-> T`);
 - class members (`value: T`, `value: T = value`).
+
+A bare `x: T` is **not** a statement — declaring a variable always needs `let`.
 
 `=>` remains the match-branch arrow; `->` is only a return-type marker.
 
@@ -83,8 +85,8 @@ annotations:
 ```pycp
 import typehints
 
-value: typehints.List["int"]
-other: typehints.Optional["MyClass"]
+let value: typehints.List["int"]
+let other: typehints.Optional["MyClass"]
 ```
 
 Available names include `Any`, `NoReturn`, `NoneType`, `Ellipsis`, `List`,
@@ -97,10 +99,10 @@ type checking.
 
 ## AST visibility
 
-`ast.parse` / `ast.dump` expose annotations as `TypeHint` nodes. Parameters gain
-`type_hint`, functions gain `return_type_hint`, and assignments / members gain
-`type_hint`. Codegen and AOT ignore these fields except when `...` is used as a
-literal expression.
+`ast.parse` / `ast.dump` expose annotations as `TypeHint` nodes and declarations as
+`LetStatement` nodes (`name`, `type_hint`, `value`). Parameters gain `type_hint`,
+functions gain `return_type_hint`, and class members gain `type_hint`. Codegen and
+AOT ignore these fields except when `...` is used as a literal expression.
 
 See [parameters.md](parameters.md) and [functions.md](functions.md) for the
 surrounding syntax.

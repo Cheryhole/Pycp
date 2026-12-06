@@ -53,7 +53,7 @@ enum class NodeType : uint16_t {
 	CONTINUE_STATEMENT = 37,   // `continue`：跳到当前最内层循环的下一轮
 	TYPE_HINT = 38,            // 注释性类型标注（不进入 Codegen）
 	ELLIPSIS_LITERAL = 39,     // `...` 字面量
-	TYPE_HINT_STATEMENT = 40   // `x: T`（无初值）声明，运行时 no-op
+	LET_STATEMENT = 40         // `let x [: T] [= v]` 变量声明
 };
 
 enum class UnaryOp : uint16_t {
@@ -180,16 +180,19 @@ struct TypeHint : Node {
 	std::string to_string() const override;
 };
 
-// `x: T`（无初值）：保留标注，运行期为 no-op。
-struct TypeHintStatement : Statement {
+// `let x [: T] [= v]`：变量声明。
+//   value 为 nullptr 表示省略初值，运行期绑定全局默认 Object 单例；
+//   type_hint 为 nullptr 表示无类型标注（标注本身仅作元数据，不校验）。
+struct LetStatement : Statement {
 	std::string* name;
 	TypeHint* type_hint;
+	Expression* value;
 
-	TypeHintStatement(std::string* n, TypeHint* hint, int line = -1)
-		: name(n), type_hint(hint) { lineno = line; }
-	~TypeHintStatement() override;
+	LetStatement(std::string* n, TypeHint* hint, Expression* v, int line = -1)
+		: name(n), type_hint(hint), value(v) { lineno = line; }
+	~LetStatement() override;
 
-	NodeType get_type() const override { return NodeType::TYPE_HINT_STATEMENT; }
+	NodeType get_type() const override { return NodeType::LET_STATEMENT; }
 	std::string to_string() const override;
 };
 
@@ -202,6 +205,10 @@ struct AssignmentStatement : Statement {
 	// 变量声明装饰器列表（@readonly x = expr 语法糖，可叠加），nullptr 表示无装饰器。
 	std::vector<Expression*>* decorators;
 	TypeHint* type_hint;
+	// 声明语义标记：由语法糖（`func name(){}`）产生的赋值是变量声明，
+	// 即使目标名尚不存在也应成功绑定；裸赋值 `x = v` 则为 false，
+	// 运行期要求目标已声明（否则 NameError）。
+	bool declaration = false;
 
 	AssignmentStatement(Expression* t, Expression* v, int line = -1,
 	                    std::vector<Expression*>* decos = nullptr,

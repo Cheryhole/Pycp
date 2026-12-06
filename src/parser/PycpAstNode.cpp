@@ -80,7 +80,7 @@ std::string Program::to_string() const {
 }
 
 // ============================================================
-// TypeHint / TypeHintStatement 实现（纯元数据，不参与运行）
+// TypeHint / LetStatement 实现（标注为纯元数据，不参与运行）
 // ============================================================
 static const char* type_hint_kind_name(TypeHintKind kind) {
 	switch (kind) {
@@ -114,14 +114,17 @@ std::string TypeHint::to_string() const {
 	return out + ">";
 }
 
-TypeHintStatement::~TypeHintStatement() {
+LetStatement::~LetStatement() {
 	delete name;
 	delete type_hint;
+	delete value;
 }
 
-std::string TypeHintStatement::to_string() const {
-	return "<TypeHintStmt: " + (name != nullptr ? *name : std::string("?"))
-	     + " " + (type_hint != nullptr ? type_hint->to_string() : std::string("None")) + ">";
+std::string LetStatement::to_string() const {
+	std::string out = "<Let: " + (name != nullptr ? *name : std::string("?"));
+	if (type_hint != nullptr) out += " : " + type_hint->to_string();
+	if (value != nullptr) out += " = " + value->to_string();
+	return out + ">";
 }
 
 // ============================================================

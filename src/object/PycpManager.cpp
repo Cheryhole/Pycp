@@ -22,6 +22,12 @@ void RegisterFrontend();
 
 namespace {
 	std::atomic<bool> g_initialized{false};
+	// 全局默认 Object 单例：`let x`（省略初值）的绑定值。
+	Object* g_default_object = nullptr;
+}
+
+Object* DefaultObject(){
+	return g_default_object;
 }
 
 void Initialize(){
@@ -37,6 +43,11 @@ void Initialize(){
 	String::Initialize();    // 预留：字符串驻留表等
 	Ellipsis::Initialize();  // `...` 常驻单例（持有 String 文本）
 	Function::Initialize();  // 内建函数（print 等）
+
+	// 全局默认 Object 单例：`let x` 省略初值时的绑定值（PERMANENT + root）。
+	g_default_object = New<Object>("Object");
+	g_default_object->_set_gc_flags(g_default_object->_gc_flags() | GCFlag::PERMANENT);
+	GC::AddRoot(g_default_object);
 
 	// 将 None 实例登记为根（已在 None::Initialize 内完成 AddRoot）
 
@@ -65,6 +76,15 @@ void Finalize(){
 	Float::Finalize();       // 无资源，保持与 Initialize 对称
 	Boolean::Finalize();     // 先于 Integer 释放（Boolean 依赖 Integer 池）
 	Integer::Finalize();
+
+	// 默认 Object 单例（无子引用，顺序不敏感）。
+	if (g_default_object != nullptr) {
+		GC::RemoveRoot(g_default_object);
+		g_default_object->_set_gc_flags(GCFlag::NONE);
+		Decref(g_default_object);
+		g_default_object = nullptr;
+	}
+
 	None::Finalize();
 }
 

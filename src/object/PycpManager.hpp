@@ -10,9 +10,16 @@
 
 namespace Pycp {
 
+class Object;
+
 // 标记 PYCP_API：Windows 下构建 shared 运行时时导出，供 pycp.exe 跨 DLL 调用。
 PYCP_API void Initialize();
 PYCP_API void Finalize();
+
+// 全局默认 Object 单例：`let x`（省略初值）绑定的初始值。
+// 由 Initialize 创建并登记为 GC root（PERMANENT），Finalize 释放；
+// 未初始化时返回 nullptr。Borrowed 引用，调用方不得释放。
+PYCP_API Object* DefaultObject();
 
 } // namespace Pycp
 

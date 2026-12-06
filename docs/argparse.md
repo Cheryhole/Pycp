@@ -7,7 +7,7 @@ Import it as a library package:
 import argparse
 import io
 
-p = argparse.ArgumentParser("demo", "demo parser")
+let p = argparse.ArgumentParser("demo", "demo parser")
 p.add_argument("name")
 p.add_argument("out_dir", nargs = "?", default = "out")
 p.add_argument("--count", type = "int", default = 1)
@@ -15,7 +15,7 @@ p.add_argument("--verbose", action = "store_true")
 p.add_argument("--tag", action = "append")
 p.add_argument("--mode", choices = ["fast", "safe"], default = "fast")
 
-args = p.parse_args(["alice", "--count", "3", "--verbose", "--tag", "a"])
+let args = p.parse_args(["alice", "--count", "3", "--verbose", "--tag", "a"])
 if args == None {
 	return p.exit_status
 }

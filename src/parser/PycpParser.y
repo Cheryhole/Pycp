@@ -197,6 +197,7 @@ static Pycp::Ast::FunctionExpression* make_func_expr(
 %token KW_FROM KW_INHERITS KW_LOOP KW_BREAK KW_CONTINUE KW_DELETE
 %token KW_FOR KW_IN
 %token KW_NOT KW_OF
+%token KW_LET
 %token OP_PLUS OP_MINUS OP_MULTIPLY OP_DIVIDE OP_POWER
 %token OP_LPARENTHESES OP_RPARENTHESES
 %token OP_LBRACKET OP_RBRACKET
@@ -218,6 +219,9 @@ static Pycp::Ast::FunctionExpression* make_func_expr(
 %right UMINUS
 %left OP_LPARENTHESES OP_RPARENTHESES
 %nonassoc OP_LT OP_GT OP_LE OP_GE OP_EQ OP_NE KW_IN
+// 后缀绑定（属性访问 / 下标）最紧：`a | b.c` 解析为 `a | (b.c)`，
+// `a | b[c]` 解析为 `a | (b[c])`。
+%left OP_DOT OP_LBRACKET
 
 %type <node> program 
 %type <statements> statements
@@ -707,11 +711,13 @@ function_def_statement: KW_FUNC IDENTIFIER OP_LPARENTHESES parameter_list OP_RPA
 			func->return_type_hint = $6;
 			delete $2;
 
-			$$ = new AssignmentStatement(
+			AssignmentStatement* as = new AssignmentStatement(
 				new IdentifierExpression(new std::string(func->name)),
 				static_cast<Expression*>(func),
 				@$.first_line
 			);
+			as->declaration = true;  // `func name(){}` 是声明，无需预先 `let`
+			$$ = as;
 		}
 	| decorator_list KW_FUNC IDENTIFIER OP_LPARENTHESES parameter_list OP_RPARENTHESES opt_return_hint code_block {
 			FunctionExpression* func = make_func_expr(
@@ -724,11 +730,13 @@ function_def_statement: KW_FUNC IDENTIFIER OP_LPARENTHESES parameter_list OP_RPA
 			func->return_type_hint = $7;
 			delete $3;
 
-			$$ = new AssignmentStatement(
+			AssignmentStatement* as = new AssignmentStatement(
 				new IdentifierExpression(new std::string(func->name)),
 				static_cast<Expression*>(func),
 				@$.first_line
 			);
+			as->declaration = true;  // `@deco func name(){}` 是声明
+			$$ = as;
 		}
 ;
 
@@ -1266,8 +1274,15 @@ return_statement: KW_RETURN expression {
 		);
 };
 
+// 赋值与声明：
+//   `x = v`           仅用于对【已声明】变量赋值（Codegen 发 STORE_VAR_ASSIGN，
+//                     运行期未声明则抛 NameError）。
+//   `obj.attr = v`    成员赋值；`obj[k] = v` 下标赋值。
+//   `let x` / `let x: T` / `let x = v` / `let x: T = v`
+//                     声明变量；省略初值时绑定全局默认 Object 单例，
+//                     类型标注 T 仅作元数据（不参与运行期校验）。
 assignment_statement: primary_expression OP_EQUALS expression {
-		// 赋值目标复用 primary_expression（标识符或属性访问）。
+		// 赋值目标复用 primary_expression（标识符或属性访问 / 下标）。
 		// 非法的目标（字面量、调用、函数等）在 Codegen 中校验拒绝。
 		$$ = new AssignmentStatement(
 			static_cast<Expression*>($1),
@@ -1277,19 +1292,19 @@ assignment_statement: primary_expression OP_EQUALS expression {
 			nullptr
 		);
 	}
-	| IDENTIFIER OP_COLON type_hint {
-		// `x: T` 仅保留标注，运行期 no-op（Python 语义：不创建绑定）。
-		$$ = new TypeHintStatement($1, $3, @$.first_line);
+	| KW_LET IDENTIFIER {
+		$$ = new LetStatement($2, nullptr, nullptr, @$.first_line);
 	}
-	| IDENTIFIER OP_COLON type_hint OP_EQUALS expression {
-		$$ = new AssignmentStatement(
-			new IdentifierExpression(new std::string(*$1), @1.first_line),
-			static_cast<Expression*>($5),
-			@$.first_line,
-			nullptr,
-			$3
-		);
-		delete $1;
+	| KW_LET IDENTIFIER OP_COLON type_hint {
+		$$ = new LetStatement($2, $4, nullptr, @$.first_line);
+	}
+	| KW_LET IDENTIFIER OP_EQUALS expression {
+		$$ = new LetStatement($2, nullptr, static_cast<Expression*>($4),
+		                      @$.first_line);
+	}
+	| KW_LET IDENTIFIER OP_COLON type_hint OP_EQUALS expression {
+		$$ = new LetStatement($2, $4, static_cast<Expression*>($6),
+		                      @$.first_line);
 	}
 ;
 

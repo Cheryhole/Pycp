@@ -54,6 +54,7 @@ lexer (`src/parser/PycpLexer.l`), parser (`src/parser/PycpParser.y`), and runtim
 | C API / ABI | [c-api.md](c-api.md) |
 | Testing | [testing.md](testing.md) |
 | Performance | [performance.md](performance.md) |
+| Changelog (user-visible changes) | [../CHANGELOG.md](../CHANGELOG.md) |
 
 ## Quick orientation
 

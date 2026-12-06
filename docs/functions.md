@@ -47,10 +47,10 @@ A function literal (no name) can be assigned or passed directly. It closes over 
 enclosing scope:
 
 ```pycp
-adder = func(n) {
+let adder = func(n) {
     return func(x) { return x + n }
 }
-add5 = adder(5)
+let add5 = adder(5)
 io.print(add5(10))   // 15
 ```
 
@@ -61,8 +61,8 @@ containers, returned, and called.
 
 ```pycp
 greet("world")
-value = square(3)
-result = apply(func(x) { return x * 2 }, 4)
+let value = square(3)
+let result = apply(func(x) { return x * 2 }, 4)
 ```
 
 Positional and keyword arguments follow Python-like rules — see

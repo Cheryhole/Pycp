@@ -1,53 +1,111 @@
 # Variables & Assignment
 
-## Assignment
+## Declaring a variable: `let`
 
-Bind a value to a name with `=`. The target may be a plain identifier or an
-attribute/index access.
+A name must be **declared** before it is bound or read. `let` is the declaration
+keyword and accepts four forms:
+
+| Form | Meaning |
+| --- | --- |
+| `let x` | declare `x`, bound to the shared default `Object` instance |
+| `let x: T` | declare `x` bound to the default `Object`; `T` is an annotation only |
+| `let x = value` | declare `x` and initialise it with `value` |
+| `let x: T = value` | declare `x = value`; `T` is an annotation only |
 
 ```pycp
-x = 10
-name = "pycp"
+let counter = 0
+let name: String = "pycp"
+let pending                  // bound to the default Object instance
+let ratio: Float             // annotation only, same default Object value
+```
+
+- `let` creates the binding; re-declaring an existing writable name simply rebinds
+  it. A `@readonly` binding still rejects reassignment
+  (`AttributeError: cannot reassign read-only binding ...`).
+- The type annotation is stored in the AST and **never** checked or evaluated at
+  runtime — see [type-hints.md](type-hints.md).
+- `let x` (and `let x: T`) binds the process-wide **default `Object` instance**.
+  It is a single shared singleton, so `let a` and `let b` refer to the *same*
+  object: mutating `a.field` is visible through `b.field`. Use `let a = {}` /
+  `let a = pycp.Object()` when you need an independent value.
+
+## Assigning to a declared variable
+
+Plain `=` only **rebinds an already declared name**. Assigning to a name that was
+never declared raises `NameError: name 'x' is not defined`:
+
+```pycp
+let x = 10
+x = x + 1          // OK: x was declared
+
+y = 1              // NameError: name 'y' is not defined
+```
+
+The error is raised while the assignment executes, so it points at the offending
+line:
+
+```
+File "demo.pycp", line 5
+    y = 1
+    ^
+NameError: name 'y' is not defined
+```
+
+`delete` does **not** remove a `let` binding: `delete name` compiles to
+`name.__delete__()`, so it only works on objects that implement that method.
+
+## Assigning to attributes and elements
+
+Attribute and index assignment do **not** declare anything and need no `let`;
+they mutate the object on the left:
+
+```pycp
+let obj = Box()
 obj.field = 5
+let items = [1, 2, 3]
 items[0] = "first"
 ```
 
-- There is **no** `var` / `let` keyword. Assignment both declares and (re)binds.
-- Assignment is a statement, separated from other statements by a newline.
-- Multiple assignment / tuple unpacking is **not** supported in the core language.
+Both route through the `__set_attribute__` / `__set_item__` magic methods when
+defined — see [magic-methods.md](magic-methods.md).
+
+The target of `=` may only be an identifier, an attribute access or an index
+access. Literals, calls and function definitions are rejected at compile time.
 
 ## Augmented assignment
 
 Augmented assignment operators (`+=`, `-=`, `*=`, `++`, etc.) are **not** supported.
-Rewrite as a normal assignment:
+Rewrite as a normal assignment — after the variable is declared:
 
 ```pycp
+let i = 0
 // instead of: i += 1
 i = i + 1
 ```
 
-## Deleting a binding
+## Deleting members and elements
 
-`delete` removes a name, attribute, or element:
+`delete` removes an attribute or an element, or calls the target's `__delete__`:
 
 ```pycp
-delete x
 delete obj.field
 delete items[0]
+delete obj
 ```
 
-Deleting a name that does not exist, or an attribute/element that cannot be removed,
-is an error.
+Deleting an attribute/element that cannot be removed is an error.
 
 ## Scope
 
-Scope follows Python: **an assignment anywhere inside a function body creates a
-variable local to that function call**, including assignments nested inside `for`,
-`loop`, `loop if`, `match` and `if` blocks. Only assignments at the **module top
-level** create module-global variables.
+Declarations are **function-scoped**, like Python locals: a `let` anywhere inside a
+function body — including inside `for`, `loop`, `loop if`, `match` and `if` blocks —
+creates a variable local to that function call. Only declarations at the **module
+top level** create module-global variables. A `let` inside a block is *not* limited
+to that block; it is visible for the rest of the call.
 
 ```pycp
 func walk(path) {
+    let fpath = path
     for f in os.listdir(path) {
         fpath = os.join(path, f)   // local to this call of walk
         io.print(f)
@@ -67,23 +125,23 @@ There is no `global` / `nonlocal` declaration. A name that is **only read** insi
 function resolves to the module global:
 
 ```pycp
-limit = 10
+let limit = 10
 
 func below(n) {
     return n < limit       // reads the module global `limit`
 }
 ```
 
-But **any assignment to a name inside a function makes it local for that whole
-function**, so a function cannot both read and assign a module global of the same
-name — like Python's `UnboundLocalError`, the read resolves to the (not yet
+But **any declaration or assignment to a name inside a function makes it local for
+that whole function**, so a function cannot both read and assign a module global of
+the same name — like Python's `UnboundLocalError`, the read resolves to the (not yet
 initialised) local slot:
 
 ```pycp
-total = 0
+let total = 0
 
 func bad() {
-    total = total + 1      // NameError: name 'total' is not defined
+    let total = total + 1      // NameError: name 'total' is not defined
 }
 ```
 
@@ -91,7 +149,7 @@ To mutate shared module state from a function, put it in a mutable container
 (`List` / `Map`) or an object attribute and mutate that instead of rebinding the name:
 
 ```pycp
-count = [0]
+let count = [0]
 
 func bump() {
     count[0] = count[0] + 1    // OK: mutates the list, no rebinding
@@ -100,9 +158,13 @@ func bump() {
 
 ## Quirks
 
-- A name is visible from the point of its first assignment onward within its scope.
-- Read-before-assign raises a "not defined" error.
+- A name is readable from the point of its `let` onward within its scope;
+  reading it earlier raises a "not defined" error.
+- The keyword `let` may not be used as an identifier — see
+  [identifiers-and-keywords.md](identifiers-and-keywords.md).
 - Assignment to an attribute or index routes through the `__set_attribute__` /
   `__set_item__` magic methods when defined — see [magic-methods.md](magic-methods.md).
 - A binding marked `@readonly` (or created via `pycp.readonly`) cannot be reassigned
   — see [decorators.md](decorators.md).
+- `@decorator name = value` and the `func name() {}` / `class Name {}` sugar are
+  declarations: they bind `name` without a preceding `let`.

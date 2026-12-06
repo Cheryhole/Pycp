@@ -18,7 +18,7 @@ class PYCP_API None : public Object{
 		static void Finalize();
 
 		None();
-		~None();
+		~None() override;
 
 		Object* __integer__() override;
 		Object* __string__() override;

@@ -22,7 +22,7 @@ class ArgumentParser {
 	add_help: Boolean = True
 
 	func _cat(self: ArgumentParser, *parts: List) -> String {
-		out = sstream.StringStream()
+		let out = sstream.StringStream()
 		for p in parts {
 			out << p
 		}
@@ -53,31 +53,31 @@ class ArgumentParser {
 	}
 
 	func add_argument(self: ArgumentParser, *names: List, **kwargs: Map) -> Map {
-		name_list = []
-		first = ""
+		let name_list = []
+		let first = ""
 		for n in names {
 			name_list.append(pycp.String(n))
 			if first == "" {
 				first = pycp.String(n)
 			}
 		}
-		kind = "positional"
+		let kind = "positional"
 		if first.startswith("-") {
 			kind = "optional"
 		}
-		dest = self._derive_dest(first)
+		let dest = self._derive_dest(first)
 		if "dest" in kwargs.keys() {
 			dest = pycp.String(kwargs["dest"])
 		}
-		action = "store"
+		let action = "store"
 		if "action" in kwargs.keys() {
 			action = pycp.String(kwargs["action"])
 		}
-		nargs = None
+		let nargs = None
 		if "nargs" in kwargs.keys() {
 			nargs = kwargs["nargs"]
 		}
-		arg_spec = pycp.Map()
+		let arg_spec = pycp.Map()
 		arg_spec["names"] = name_list
 		arg_spec["dest"] = dest
 		arg_spec["kind"] = kind
@@ -133,7 +133,7 @@ class ArgumentParser {
 	}
 
 	func _usage(self: ArgumentParser) -> String {
-		out = sstream.StringStream()
+		let out = sstream.StringStream()
 		out << self.prog
 		for arg_spec in self.positionals {
 			if arg_spec["nargs"] == "?" {
@@ -177,8 +177,8 @@ class ArgumentParser {
 	}
 
 	func _init_result(self: ArgumentParser, result: Map, arg_spec: Map) -> None {
-		d = arg_spec["dest"]
-		a = arg_spec["action"]
+		let d = arg_spec["dest"]
+		let a = arg_spec["action"]
 		if arg_spec["default"] != None {
 			if a == "append" {
 				result[d] = arg_spec["default"].copy()
@@ -203,10 +203,10 @@ class ArgumentParser {
 	}
 
 	func _coerce(self: ArgumentParser, arg_spec: Map, raw: String) -> Map {
-		out = pycp.Map()
+		let out = pycp.Map()
 		out["ok"] = True
 		out["value"] = raw
-		choices = arg_spec["choices"]
+		let choices = arg_spec["choices"]
 		if choices != None {
 			if (raw in choices) == False {
 				out["ok"] = False
@@ -214,7 +214,7 @@ class ArgumentParser {
 				return out
 			}
 		}
-		t = arg_spec["type"]
+		let t = arg_spec["type"]
 		if t == "int" {
 			if raw.is_int() == False {
 				out["ok"] = False
@@ -235,8 +235,8 @@ class ArgumentParser {
 
 	func parse_known_args(self: ArgumentParser, argv: List) -> Map | None {
 		self.exit_status = 0
-		result = pycp.Map()
-		seen = pycp.Map()
+		let result = pycp.Map()
+		let seen = pycp.Map()
 		for arg_spec in self.positionals {
 			self._init_result(result, arg_spec)
 		}
@@ -246,15 +246,15 @@ class ArgumentParser {
 			}
 		}
 
-		unknown = []
-		pos_index = 0
-		i = 0
-		after_dashdash = False
+		let unknown = []
+		let pos_index = 0
+		let i = 0
+		let after_dashdash = False
 		loop if i < argv.length() {
-			a = pycp.String(argv[i])
+			let a = pycp.String(argv[i])
 			if after_dashdash == True {
 				if pos_index < self.positionals.length() {
-					arg_spec = self.positionals[pos_index]
+					let arg_spec = self.positionals[pos_index]
 					result[arg_spec["dest"]] = a
 					seen[arg_spec["dest"]] = True
 					pos_index = pos_index + 1
@@ -266,9 +266,9 @@ class ArgumentParser {
 				after_dashdash = True
 				i = i + 1
 			} elif a.startswith("-") {
-				eq = a.find("=")
-				name = a
-				inline_val = None
+				let eq = a.find("=")
+				let name = a
+				let inline_val = None
 				if eq != None and eq >= 0 {
 					name = a.substr(0, eq)
 					inline_val = a.substr(eq + 1, a.length())
@@ -277,9 +277,9 @@ class ArgumentParser {
 					unknown.append(a)
 					i = i + 1
 				} else {
-					arg_spec = self.by_name[name]
-					act = arg_spec["action"]
-					d = arg_spec["dest"]
+					let arg_spec = self.by_name[name]
+					let act = arg_spec["action"]
+					let d = arg_spec["dest"]
 					if act == "help" {
 						self.print_help()
 						self.exit_status = 0
@@ -300,7 +300,7 @@ class ArgumentParser {
 						seen[d] = True
 						i = i + 1
 					} else {
-						raw = inline_val
+						let raw = inline_val
 						if raw == None {
 							if i + 1 >= argv.length() {
 								self._error(self._cat("argument ", self._display(arg_spec), ": expected one argument"))
@@ -311,7 +311,7 @@ class ArgumentParser {
 						} else {
 							i = i + 1
 						}
-						conv = self._coerce(arg_spec, raw)
+						let conv = self._coerce(arg_spec, raw)
 						if conv["ok"] == False {
 							self._error(conv["error"])
 							return None
@@ -329,8 +329,8 @@ class ArgumentParser {
 				}
 			} else {
 				if pos_index < self.positionals.length() {
-					arg_spec = self.positionals[pos_index]
-					conv = self._coerce(arg_spec, a)
+					let arg_spec = self.positionals[pos_index]
+					let conv = self._coerce(arg_spec, a)
 					if conv["ok"] == False {
 						self._error(conv["error"])
 						return None
@@ -345,7 +345,7 @@ class ArgumentParser {
 			}
 		}
 
-		missing = []
+		let missing = []
 		for arg_spec in self.positionals {
 			if arg_spec["required"] == True and (arg_spec["dest"] in seen.keys()) == False {
 				missing.append(arg_spec["dest"])
@@ -361,18 +361,18 @@ class ArgumentParser {
 			return None
 		}
 
-		out = pycp.Map()
+		let out = pycp.Map()
 		out["args"] = result
 		out["unknown"] = unknown
 		return out
 	}
 
 	func parse_args(self: ArgumentParser, argv: List) -> Map | None {
-		parsed = self.parse_known_args(argv)
+		let parsed = self.parse_known_args(argv)
 		if parsed == None {
 			return None
 		}
-		unknown = parsed["unknown"]
+		let unknown = parsed["unknown"]
 		if unknown.length() > 0 {
 			self._error(self._cat("unrecognized arguments: ", pycp.String(", ").join(unknown)))
 			return None

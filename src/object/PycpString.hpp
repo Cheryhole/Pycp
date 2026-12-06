@@ -16,15 +16,15 @@ class PYCP_API String : public Object{
 		String(const std::string&);
 		String(String*);
 		String(Object*);
-		virtual ~String();
+		~String() override;
 
 		std::string get_value() const;
 
 		// 静态工厂：从 C 字符串构造 String（返回 Owned，refcount=1）。
 		static Object* FromCString(const char* value);
 
-		Object* __integer__();
-		Object* __string__();
+		Object* __integer__() override;
+		Object* __string__() override;
 		// 原始字符串形式（repr）：返回带双引号并完整转义的新 String（Owned）。
 		Object* __raw_string__() override;
 		Object* __equal__(Object* other) override;
@@ -35,8 +35,8 @@ class PYCP_API String : public Object{
 		Object* __greater_than__(Object* other) override;
 		Object* __greater_equal__(Object* other) override;
 		Object* __boolean__() override;
-		Object* __addition__(Object*);
-		Object* __multiplication__(Object*);
+		Object* __addition__(Object*) override;
+		Object* __multiplication__(Object*) override;
 		Object* __get_item__(Object* key) override;
 	Object* __list__() override;
 	Object* __iterator__() override;

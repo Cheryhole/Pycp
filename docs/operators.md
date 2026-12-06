@@ -18,8 +18,8 @@ Behavior is defined by the operands' magic methods; see
 [magic-methods.md](magic-methods.md). For built-in numbers, `/` is true division.
 
 ```pycp
-area = 3.14 * r ** 2
-neg = -x
+let area = 3.14 * r ** 2
+let neg = -x
 ```
 
 ## Comparison
@@ -203,6 +203,10 @@ the corresponding magic methods. The unary bitwise complement `~` is not support
 13. Member access / call / index (highest): `.` `of` `()` `[]`
 
 Because power binds tighter than unary minus, `-2 ** 2` evaluates as `-(2 ** 2)`.
+
+Member access and indexing bind tighter than every binary operator, including
+bitwise OR, so `a | b.c` parses as `a | (b.c)` and `a | b[c]` parses as
+`a | (b[c])`. Parenthesize to apply the operator first: `(a | b).c`.
 
 Comparison binds looser than arithmetic, so `a + 1 > b * 2` parses as
 `(a + 1) > (b * 2)`.

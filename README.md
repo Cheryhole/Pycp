@@ -16,7 +16,7 @@ Pycp 是一个 **Python-like 语言** 的编译器与解释器，使用 C++17 �
 | 模块系统 | 源码优先的动态 `import`、模块文件夹（package）、原生扩展加载 |
 | AOT | `pycp -m aot` 从 AST 结构化生成依赖 Pycp 运行时的 C++ 项目 |
 
-完整语言与工具链文档见 [docs/README.md](docs/README.md)。
+完整语言与工具链文档见 [docs/README.md](docs/README.md)；语言与运行时的用户可见变更见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 依赖与构建
 
@@ -55,7 +55,7 @@ cmake --build build -j
 import io
 import pycp
 
-a = 23 - 5 * 7
+let a = 23 - 5 * 7
 io.print(a)                 # -12
 io.print(2 ** 3)            # 8
 ```
@@ -97,6 +97,7 @@ AOT 经 `-m aot` 进入：`pycp -m aot <entry.pycp | 模块文件夹> [out_dir] 
 
 ### 字面量与语法
 
+- 变量声明：`let x` / `let x: T` / `let x = v` / `let x: T = v`；裸赋值 `x = v` 只作用于已声明变量（未声明抛 `NameError`）
 - 注释：`//` 与 `/* */`；`#` 是**预处理指令**而非注释。
 - 字符串：仅双引号 `"..."`；转义 `\n \t \r \0 \\ \" \xHH \uXXXX`。
 - 数值：整数 `[0-9]+`、十六进制 `0x..`、浮点 `[0-9]+\.[0-9]+`；后缀 `f/F`→Float、`d/D`→Decimal。

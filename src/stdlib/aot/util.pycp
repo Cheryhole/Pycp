@@ -7,7 +7,7 @@ import bytecode
 import sstream
 
 func str_len(s: String) -> Integer {
-	n = 0
+	let n = 0
 	for ch in s {
 		n = n + 1
 	}
@@ -15,7 +15,7 @@ func str_len(s: String) -> Integer {
 }
 
 func substr(s: String, start: Integer, stop: Integer) -> String {
-	out = sstream.StringStream()
+	let out = sstream.StringStream()
 	for idx in range(str_len(s)) {
 		if (idx >= start) {
 			if (idx < stop) {
@@ -28,8 +28,8 @@ func substr(s: String, start: Integer, stop: Integer) -> String {
 
 // 首次出现下标；未找到返回 None。
 func find(s: String, sub: String) -> Integer | None {
-	n = str_len(s)
-	m = str_len(sub)
+	let n = str_len(s)
+	let m = str_len(sub)
 	if (m == 0) {
 		return 0
 	}
@@ -42,7 +42,7 @@ func find(s: String, sub: String) -> Integer | None {
 }
 
 func starts_with(s: String, pre: String) -> Boolean {
-	n = str_len(pre)
+	let n = str_len(pre)
 	if (str_len(s) < n) {
 		return False
 	}
@@ -50,9 +50,9 @@ func starts_with(s: String, pre: String) -> Boolean {
 }
 
 func hex2(n: Integer) -> String {
-	digits = "0123456789abcdef"
-	hi = n / 16
-	lo = n - hi * 16
+	let digits = "0123456789abcdef"
+	let hi = n / 16
+	let lo = n - hi * 16
 	return digits[hi] + digits[lo]
 }
 
@@ -68,7 +68,7 @@ func is_ident_byte(c: Object) -> Boolean {
 
 // C++ 字符串字面量（含引号）：转义控制字符与引号、反斜杠。
 func cpp_string_literal(s: String) -> String {
-	out = sstream.StringStream()
+	let out = sstream.StringStream()
 	out << "\""
 	for ch in s {
 		match ch {
@@ -78,7 +78,7 @@ func cpp_string_literal(s: String) -> String {
 			"\r" => { out << "\\r" }
 			"\t" => { out << "\\t" }
 			_ => {
-				c = bytecode.char_code(ch)
+				let c = bytecode.char_code(ch)
 				if (c < 32) {
 					out << "\\x" << hex2(c)
 				} else {
@@ -93,9 +93,9 @@ func cpp_string_literal(s: String) -> String {
 
 // 任意字符串 -> 合法 C++ 标识符片段。
 func sanitize_identifier(s: String) -> String {
-	out = sstream.StringStream()
+	let out = sstream.StringStream()
 	for ch in s {
-		c = bytecode.char_code(ch)
+		let c = bytecode.char_code(ch)
 		if (is_ident_byte(c)) {
 			out << ch
 		} else {
@@ -107,7 +107,7 @@ func sanitize_identifier(s: String) -> String {
 
 // 模块名清洗：'.' -> '__'（导出符号 / CMake target 用；模块名本身不变）。
 func sanitize_module_name(name: String) -> String {
-	out = sstream.StringStream()
+	let out = sstream.StringStream()
 	for ch in name {
 		match ch {
 			"." => { out << "__" }
@@ -118,13 +118,13 @@ func sanitize_module_name(name: String) -> String {
 }
 
 func str_less(a: Object, b: Boolean) -> Boolean {
-	n = str_len(a)
-	m = str_len(b)
-	lim = n
+	let n = str_len(a)
+	let m = str_len(b)
+	let lim = n
 	if (m < lim) { lim = m }
 	for i in range(lim) {
-		ca = bytecode.char_code(a[i])
-		cb = bytecode.char_code(b[i])
+		let ca = bytecode.char_code(a[i])
+		let cb = bytecode.char_code(b[i])
 		if (ca < cb) { return True }
 		if (ca > cb) { return False }
 	}
@@ -132,10 +132,10 @@ func str_less(a: Object, b: Boolean) -> Boolean {
 }
 
 func sort_strings(lst: List) -> List {
-	out = []
+	let out = []
 	for item in lst {
-		res = []
-		inserted = False
+		let res = []
+		let inserted = False
 		for cur in out {
 			if (inserted == False) {
 				if (str_less(item, cur)) {
@@ -152,8 +152,8 @@ func sort_strings(lst: List) -> List {
 }
 
 func join_sep(lst: List, sep: String) -> String {
-	out = sstream.StringStream()
-	first = True
+	let out = sstream.StringStream()
+	let first = True
 	for x in lst {
 		if (first == True) {
 			first = False
@@ -182,7 +182,7 @@ func map_has(m: Object, key: String) -> Boolean {
 }
 
 func sorted_map_keys(m: Object) -> List {
-	keys = []
+	let keys = []
 	if (m == None) { return keys }
 	for k in m.keys() {
 		keys.append(pycp.String(k))
@@ -192,8 +192,8 @@ func sorted_map_keys(m: Object) -> List {
 
 // 数值转 0 填充的十进制串（用于生成稳定临时名）。
 func pad_num(n: Integer, width: Integer) -> String {
-	s = pycp.String(n)
-	out = sstream.StringStream()
+	let s = pycp.String(n)
+	let out = sstream.StringStream()
 	for i in range(width - str_len(s)) {
 		out << "0"
 	}

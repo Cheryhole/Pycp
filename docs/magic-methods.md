@@ -89,7 +89,7 @@ class Vector {
     }
 }
 
-v = Vector(1, 2) + Vector(3, 4)
+let v = Vector(1, 2) + Vector(3, 4)
 io.print(v)   // (4, 6)
 ```
 

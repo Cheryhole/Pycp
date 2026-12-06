@@ -35,7 +35,7 @@ loop if running {
     step()
 }
 
-i = 0
+let i = 0
 loop {
     i = i + 1
     if i >= 3 { break }
@@ -70,14 +70,14 @@ for n in pycp.range(0, 11, 2) {
 `loop { }` is an **expression**. Its value is the value given to `break` (Rust-style):
 
 ```pycp
-n = 0
-result = loop {
+let n = 0
+let result = loop {
     n = n + 1
     if n >= 5 { break n }
 }
 io.print(result)          // 5
 
-v = loop { break }        // bare break -> the value is None
+let v = loop { break }        // bare break -> the value is None
 io.print(v == None)       // True
 ```
 
@@ -117,7 +117,7 @@ for i in pycp.range(10, 0, -2) {   // 10, 8, 6, 4, 2
     io.print(i)
 }
 
-r = pycp.range(0, 10, 2)
+let r = pycp.range(0, 10, 2)
 r.length()                         // 5
 r[0]                               // 0   (indexing; negative indices allowed)
 r[-1]                              // 8
@@ -138,7 +138,7 @@ evaluates to that value — so it can be assigned, passed as an argument, or use
 larger expression.
 
 ```pycp
-label = match n {
+let label = match n {
     0              => "zero"
     1 or 2 or 3    => "small"
     v if v > 100   => "big"

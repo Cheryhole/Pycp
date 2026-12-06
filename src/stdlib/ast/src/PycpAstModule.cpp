@@ -83,7 +83,7 @@ bool is_ast_node(Object* o) {
 	    "IndexExpression", "ListLiteral", "MapLiteral", "ClassExpression",
 	    "IntegerLiteral", "FloatLiteral", "DecimalLiteral", "StringLiteral",
 	    "BooleanLiteral", "NoneLiteral", "EllipsisLiteral",
-	    "TypeHint", "TypeHintStatement",
+	    "TypeHint", "LetStatement",
 	    "Param", "Keyword", "Pair",
 	};
 	return kNodeTypes.count(o->type_name()) > 0;

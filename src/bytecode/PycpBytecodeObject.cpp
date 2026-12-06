@@ -141,6 +141,8 @@ const char* OpName(Op op) {
 		case Op::BUILD_MAP: return "BUILD_MAP";
 		case Op::MARK_BINDING: return "MARK_BINDING";
 		case Op::CALL_KW: return "CALL_KW";
+		case Op::LOAD_DEFAULT_OBJECT: return "LOAD_DEFAULT_OBJECT";
+		case Op::STORE_VAR_ASSIGN: return "STORE_VAR_ASSIGN";
 	}
 	return "UNKNOWN";
 }

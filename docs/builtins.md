@@ -62,7 +62,7 @@ pycp.typeof(obj)    // type name
 object (see [control-flow.md](control-flow.md)):
 
 ```pycp
-r = pycp.range(0, 10, 2)
+let r = pycp.range(0, 10, 2)
 for i in r { /* 0, 2, 4, 6, 8 */ }
 r.length()          // 5
 r[-1]               // 8
@@ -74,8 +74,8 @@ Numeric math is intentionally **not** on the core numeric types; use `maths`:
 
 ```pycp
 import maths
-n = maths.floor(3.9)   // 3
-r = maths.sqrt(2)
+let n = maths.floor(3.9)   // 3
+let r = maths.sqrt(2)
 ```
 
 ### `os`
@@ -87,8 +87,8 @@ Filesystem, process environment and command execution (aligns with Python's `os`
 import os
 
 os.mkdir("out", True)               // mkdir(path, parents=True)
-p = os.join("out", "a.txt")
-f = os.File(p, "w")                 // same type as io.File
+let p = os.join("out", "a.txt")
+let f = os.File(p, "w")                 // same type as io.File
 f.write("hi")
 f.close()
 
@@ -121,7 +121,7 @@ character buffer that you append to with `<<`:
 import io
 import sstream
 
-ss = sstream.StringStream()          // or sstream.StringStream("init")
+let ss = sstream.StringStream()          // or sstream.StringStream("init")
 ss << "123"                          // append (any object, via its __string__)
 ss << "a" << 1 << 2.5                // << returns the stream, so it chains
 io.print(ss)                         // 123a12.5

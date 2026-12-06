@@ -177,7 +177,7 @@ public:
 	// 命名空间中非 private 的公开名称）的 List。
 	Object* __inspect__() override;
 
-	Object* __string__();
+	Object* __string__() override;
 	// repr：与 __string__ 同形（<module "name">）。
 	Object* __raw_string__() override;
 	// 身份语义：模块对象按指针相等；可哈希、恒为真值。

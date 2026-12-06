@@ -5,8 +5,8 @@ io.print(1 + 2, 7 - 3, 3 * 4, 8 / 2, 2 ** 3)
 io.print(1 < 2, 1 <= 1, 2 > 1, 2 >= 2, 1 == 1, 1 != 2)
 io.print(True and False, True or False, not False, !True)
 
-l = [1, 2, 3]
-m = {"a": 1}
+let l = [1, 2, 3]
+let m = {"a": 1}
 io.print(2 in l, "a" in m.keys(), "a" in m)
 
 class Inner {
@@ -17,9 +17,11 @@ class Inner {
 class Outer {
     inner = Inner()
 }
-o = Outer()
+let o = Outer()
 io.print(val of o.inner)
 
 io.print(1 << 3, 8 >> 2, 6 | 3, 6 ^ 3, 6 & 3)
 io.print(1 | 2 & 3 ^ 4)
+// `.` 与 `[]` 的绑定强于 `|`：以下须解析为 1 | (o.inner.val) / 1 | (m["a"])。
+io.print(1 | o.inner.val, 1 | m["a"])
 io.print("OPERATORS PASS")

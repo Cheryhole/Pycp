@@ -59,6 +59,8 @@ const char* op_name(Op op) {
 		case Op::BINARY_BIT_XOR: return "BINARY_BIT_XOR";
 		case Op::BINARY_BIT_AND: return "BINARY_BIT_AND";
 		case Op::CONTINUE:       return "CONTINUE";
+		case Op::LOAD_DEFAULT_OBJECT: return "LOAD_DEFAULT_OBJECT";
+		case Op::STORE_VAR_ASSIGN:    return "STORE_VAR_ASSIGN";
 		default:                return "UNKNOWN";
 	}
 }

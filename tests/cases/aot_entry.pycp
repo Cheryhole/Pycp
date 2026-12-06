@@ -21,7 +21,7 @@ func clamp(x: Integer, lo: Integer, hi: Integer) -> Integer {
     return x
 }
 
-x = 6
+let x = 6
 match x {
     6 => io.print("six")
     _ => io.print("other")

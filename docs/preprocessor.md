@@ -17,7 +17,7 @@ start of a line. (A lone `#` is **not** a comment — see
 # replace MAX with 100
 # define DEBUG
 
-x = MAX          // becomes x = 100
+let x = MAX          // becomes x = 100
 ```
 
 ## File inclusion

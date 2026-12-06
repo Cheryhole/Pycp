@@ -244,6 +244,9 @@ static void collect_assignment_targets(Program* p, std::unordered_set<std::strin
 				IdentifierExpression* id = static_cast<IdentifierExpression*>(as->target);
 				out.insert(*id->name);
 			}
+		} else if (s->get_type() == NodeType::LET_STATEMENT) {
+			LetStatement* ls = static_cast<LetStatement*>(s);
+			if (ls->name != nullptr) out.insert(*ls->name);
 		} else if (s->get_type() == NodeType::IF_STATEMENT) {
 			IfStatement* is = static_cast<IfStatement*>(s);
 			collect_assignment_targets(is->if_branch->body, out);
@@ -705,8 +708,19 @@ static void compile_match(Emitter& em, MatchExpression* m, Scope& scope,
 static void compile_stmt(Emitter& em, Statement* s, Scope& scope, bool top_level) {
 	if (s->lineno >= 0) em.set_lineno(s->lineno);
 	switch (s->get_type()) {
-		case NodeType::TYPE_HINT_STATEMENT: {
-			// `x: T` 是纯注释声明：不创建绑定、不发射任何指令。
+		case NodeType::LET_STATEMENT: {
+			// `let x [: T] [= v]`：声明变量。
+			// 省略初值时绑定全局默认 Object 单例；type_hint 仅作元数据，
+			// 不参与运行期校验（与函数形参 / 返回值的标注语义一致）。
+			LetStatement* ls = static_cast<LetStatement*>(s);
+			if (ls->value != nullptr) {
+				compile_expr(em, ls->value, scope);
+			} else {
+				em.emit(Op::LOAD_DEFAULT_OBJECT);
+			}
+			em.emit(Op::STORE_VAR, static_cast<int32_t>(em.intern_name(*ls->name)));
+			// 函数体内的声明属于本帧局部；顶层 has_locals == false → 模块全局。
+			if (scope.has_locals) scope.add(*ls->name);
 			break;
 		}
 		case NodeType::ASSIGNMENT_STATEMENT: {
@@ -731,7 +745,11 @@ static void compile_stmt(Emitter& em, Statement* s, Scope& scope, bool top_level
 				for (std::size_t i = 0; i < as_deco_n; ++i) {
 					em.emit(Op::CALL, 1);
 				}
-				em.emit(Op::STORE_VAR, static_cast<int32_t>(em.intern_name(*id->name)));
+				// 声明语义（语法糖 `func f(){}`、装饰器声明 `@deco x = v`）：
+				// 无条件绑定；普通裸赋值要求名字已声明（STORE_VAR_ASSIGN）。
+				const bool decl_semantics = as->declaration || as_deco_n > 0;
+				em.emit(decl_semantics ? Op::STORE_VAR : Op::STORE_VAR_ASSIGN,
+				        static_cast<int32_t>(em.intern_name(*id->name)));
 				// 函数体内任何位置的赋值目标都属于本帧局部（Python 语义）。
 				// 顶层 has_locals == false，赋值仍是模块全局，语义不变。
 				if (scope.has_locals) scope.add(*id->name);

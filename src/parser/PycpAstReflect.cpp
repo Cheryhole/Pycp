@@ -180,10 +180,11 @@ public:
 			o->SetField("type_hint", TypeHintObj(a->type_hint));
 			return o;
 		}
-		if (auto* ths = dynamic_cast<TypeHintStatement*>(n)) {
-			ApiNode* o = Make("TypeHintStatement", ths);
-			o->SetField("name", OptStr(ths->name));
-			o->SetField("type_hint", TypeHintObj(ths->type_hint));
+		if (auto* ls = dynamic_cast<LetStatement*>(n)) {
+			ApiNode* o = Make("LetStatement", ls);
+			o->SetField("name", OptStr(ls->name));
+			o->SetField("type_hint", TypeHintObj(ls->type_hint));
+			o->SetField("value", Maybe(ls->value));
 			return o;
 		}
 		if (auto* r = dynamic_cast<ReturnStatement*>(n)) {

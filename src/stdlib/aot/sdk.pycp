@@ -5,13 +5,13 @@ from pycp import range
 import os
 from util import str_len, substr, find, str_less
 
-PYCP_VERSION: String = "1.0.0"
+let PYCP_VERSION: String = "1.0.0"
 
 func _static_ext_module_name(fname: String) -> String {
-	pos = find(fname, "PycpExt_")
+	let pos = find(fname, "PycpExt_")
 	if (pos != None) {
-		name = substr(fname, pos + 8, str_len(fname))
-		dot = find(name, ".")
+		let name = substr(fname, pos + 8, str_len(fname))
+		let dot = find(name, ".")
 		if (dot != None) {
 			name = substr(name, 0, dot)
 		}
@@ -21,15 +21,15 @@ func _static_ext_module_name(fname: String) -> String {
 }
 
 func _sort_strings(lst: List) -> List {
-	n = lst.length()
-	out = []
+	let n = lst.length()
+	let out = []
 	for si in range(n) {
 		out.append(lst[si])
 	}
 	for sj in range(n) {
 		if (sj >= 1) {
-			i = sj
-			v = out[i]
+			let i = sj
+			let v = out[i]
 			for w in range(n) {
 				if (i <= 0) { break }
 				if (str_less(v, out[i - 1])) {
@@ -47,7 +47,7 @@ func _sort_strings(lst: List) -> List {
 }
 
 func validate_sdk_root(root: String) -> Map {
-	res = {}
+	let res = {}
 	res["valid"] = False
 	res["root"] = root
 	res["include_dir"] = os.join(root, "include")
@@ -79,21 +79,21 @@ func validate_sdk_root(root: String) -> Map {
 	}
 
 	for dc in ["PycpRuntime.dll", "libPycpRuntime.dll"] {
-		d = os.join(root, dc)
+		let d = os.join(root, dc)
 		if (os.is_file(d)) {
 			res["root_dll"] = d
 			break
 		}
 	}
 	for rc in ["libPycpRuntime.a", "PycpRuntime.lib", "libPycpRuntime.lib"] {
-		a = os.join(res["lib_dir"], rc)
+		let a = os.join(res["lib_dir"], rc)
 		if (os.is_file(a)) {
 			res["static_runtime"] = a
 			break
 		}
 	}
 	for mc in ["libmpdec.a", "mpdec.lib"] {
-		a = os.join(res["lib_dir"], mc)
+		let a = os.join(res["lib_dir"], mc)
 		if (os.is_file(a)) {
 			res["static_mpdec"] = a
 			break
@@ -101,7 +101,7 @@ func validate_sdk_root(root: String) -> Map {
 	}
 
 	for e in os.listdir(res["lib_dir"]) {
-		mod = _static_ext_module_name(e)
+		let mod = _static_ext_module_name(e)
 		if (mod == "") {
 			// 非内置静态扩展，跳过
 		} else {
@@ -117,17 +117,17 @@ func validate_sdk_root(root: String) -> Map {
 }
 
 func locate() -> Map {
-	exe_dir = os.exe_dir()
-	cands = []
+	let exe_dir = os.exe_dir()
+	let cands = []
 	cands.append(exe_dir)
 	cands.append(os.join(exe_dir, "dist"))
-	parent = os.dirname(exe_dir)
+	let parent = os.dirname(exe_dir)
 	if (parent == ".") {
 		// 已是根目录
 	} else {
 		cands.append(os.join(parent, "dist"))
 	}
-	env = os.getenv("PYCP_DIST")
+	let env = os.getenv("PYCP_DIST")
 	if (env != None) {
 		if (env == "") {
 			// 跳过空值
@@ -136,14 +136,14 @@ func locate() -> Map {
 		}
 	}
 
-	result = {}
+	let result = {}
 	result["valid"] = False
 	result["tried"] = []
 	for c in cands {
 		if (c == "") {
 			// 跳过
 		} else {
-			info = validate_sdk_root(c)
+			let info = validate_sdk_root(c)
 			if (info["valid"] == True) {
 				return info
 			}

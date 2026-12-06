@@ -22,7 +22,7 @@ class PYCP_API Float : public Object{
 		Float(const std::string&);
 		Float(Float*);
 		Float(Object*);
-		virtual ~Float();
+		~Float() override;
 
 		double get_value() const;
 

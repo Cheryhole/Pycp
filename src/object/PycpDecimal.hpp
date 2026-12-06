@@ -34,7 +34,7 @@ class PYCP_API Decimal : public Object{
 		// 内部构造：直接接管 mpd_t 所有权（不复制）。仅运算辅助使用，
 		// 外部代码请走字符串/数值构造。
 		Decimal(mpd_t*);
-		virtual ~Decimal();
+		~Decimal() override;
 
 		// 值访问（只读；运算请走魔术方法，内部管理 mpd 生命周期）。
 		const mpd_t* get_value() const;

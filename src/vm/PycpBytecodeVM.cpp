@@ -4,6 +4,7 @@
 #include "object/PycpExtension.hpp"
 #include "object/PycpFixedList.hpp"
 #include "object/PycpMap.hpp"
+#include "object/PycpManager.hpp"
 
 namespace Pycp::BC {
 
@@ -576,6 +577,17 @@ Object* VM::execute(CodeObject* co,
 				push(None::instance);
 				break;
 
+			case Op::LOAD_DEFAULT_OBJECT: {
+				// `let x`（省略初值）：绑定全局默认 Object 单例。
+				Object* obj = Pycp::DefaultObject();
+				if (obj == nullptr) {
+					throw VMError(cur_file(), cur_line(),
+					              "default Object singleton is not initialized.");
+				}
+				push(obj);
+				break;
+			}
+
 			case Op::LOAD_TRUE:
 				push(Boolean::True());
 				break;
@@ -613,6 +625,21 @@ Object* VM::execute(CodeObject* co,
 				Object* value = pop(); // 所有权
 
 				// 统一经 ABI 环境接口存储（局部 -> captured 链 -> 全局）
+				Env::Store(env.get(), name, value);
+				break;
+			}
+
+			case Op::STORE_VAR_ASSIGN: {
+				// 裸赋值 `x = v`：仅对已声明变量赋值，未声明即 NameError。
+				std::size_t idx = static_cast<std::size_t>(ins.operand);
+				if (idx >= module_->symtab.size())
+					throw VMError(cur_file(), cur_line(), "symbol index out of range.");
+				const std::string& name = module_->symtab[idx];
+				if (Env::Lookup(env.get(), name) == nullptr) {
+					throw NameError(cur_file(), cur_line(),
+					                "name '" + name + "' is not defined");
+				}
+				Object* value = pop(); // 所有权
 				Env::Store(env.get(), name, value);
 				break;
 			}

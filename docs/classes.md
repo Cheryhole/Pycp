@@ -33,7 +33,7 @@ class Dog inherits Animal {
 special method that receives `self` and any extra arguments:
 
 ```pycp
-d = Dog("Rex")   // calls Dog.__initialize__(d, "Rex")
+let d = Dog("Rex")   // calls Dog.__initialize__(d, "Rex")
 ```
 
 `__initialize__` is dispatched specially by the VM (it is not in the generic magic
@@ -61,7 +61,7 @@ An instance is created by calling the class like a function. Instance attributes
 stored per-object; methods are resolved through the class and its ancestors.
 
 ```pycp
-a = Animal("generic")
+let a = Animal("generic")
 a.speak()
 ```
 

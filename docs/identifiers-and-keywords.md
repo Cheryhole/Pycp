@@ -6,17 +6,17 @@ An identifier is `[a-zA-Z_][a-zA-Z0-9_]*`. Identifiers name variables, functions
 classes, modules, and parameters.
 
 ```pycp
-count = 0
-my_value_2 = "x"
-_func = func() {}
+let count = 0
+let my_value_2 = "x"
+let _func = func() {}
 ```
 
 ## Keywords (reserved words)
 
-The following 24 tokens are reserved and cannot be used as identifiers:
+The following 25 tokens are reserved and cannot be used as identifiers:
 
 ```
-func  return  if  elif  else  None  True  False
+func  return  if  elif  else  None  True  False  let
 import  from  as  class  inherits  loop  match  break  continue
 delete  for  in  or  and  not  of
 ```

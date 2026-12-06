@@ -29,13 +29,13 @@ visibility on the name.
 
 ```pycp
 @readonly
-const_pi = 3.14159
+let const_pi = 3.14159
 
 @private
-secret = "hidden"
+let secret = "hidden"
 
 @public
-api = make_api()
+let api = make_api()
 ```
 
 | Marker | Effect |

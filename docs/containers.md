@@ -7,13 +7,13 @@ Pycp has three built-in container types: `List`, `FixedList`, and `Map`.
 A `List` is a mutable, growable sequence. Literal syntax uses square brackets.
 
 ```pycp
-nums = [1, 2, 3]
-empty = []
+let nums = [1, 2, 3]
+let empty = []
 nums.append(4)
 nums[0] = 10
-first = nums[0]        // positive index
-last = nums[-1]        // negative index counts from the end
-size = nums.length()
+let first = nums[0]        // positive index
+let last = nums[-1]        // negative index counts from the end
+let size = nums.length()
 ```
 
 - Indexing supports negative indices.
@@ -24,10 +24,10 @@ size = nums.length()
 - Membership uses `in` / `contains`:
 
 ```pycp
-nums = [1, 2, 3]
+let nums = [1, 2, 3]
 io.print(2 in nums)          // True
 io.print(nums.contains(2))   // True
-copy = nums.copy()
+let copy = nums.copy()
 copy.append(4)               // nums is unchanged
 ```
 
@@ -40,9 +40,9 @@ A `FixedList` is an **immutable, fixed-length** sequence (the analog of Python's
 - explicit construction `FixedList(items...)`.
 
 ```pycp
-pair = FixedList(1, 2)
-a = pair[0]
-combined = pair + FixedList(3)   // returns a new FixedList
+let pair = FixedList(1, 2)
+let a = pair[0]
+let combined = pair + FixedList(3)   // returns a new FixedList
 ```
 
 - It does **not** support `append` or element assignment.
@@ -56,14 +56,14 @@ A `Map` is a mutable key/value mapping (the analog of Python's `dict`). Literal 
 uses braces.
 
 ```pycp
-m = {"a": 1, "b": 2}
-empty = {}
+let m = {"a": 1, "b": 2}
+let empty = {}
 m["c"] = 3
-val = m["a"]
-has = m.has("a")             // or: "a" in m.keys()
-keys = m.keys()              // FixedList of keys
-vals = m.values()            // List of values
-copy = m.copy()
+let val = m["a"]
+let has = m.has("a")             // or: "a" in m.keys()
+let keys = m.keys()              // FixedList of keys
+let vals = m.values()            // List of values
+let copy = m.copy()
 ```
 
 - Common methods: `length`, `keys`, `values`, `items`, `get`, `has`, `remove`,
@@ -85,7 +85,7 @@ import pycp
 io.print(1 in [1, 2, 3])                  // True   (List)
 io.print(1 in pycp.FixedList([1, 2, 3]))  // True   (FixedList)
 io.print("ell" in "hello")                // True   (String substring)
-m = {"a": 1, "b": 2}
+let m = {"a": 1, "b": 2}
 io.print("a" in m.keys())                 // True   (Map key)
 io.print(1 in m.values())                 // True   (Map value)
 ```
@@ -107,7 +107,7 @@ See [operators.md](operators.md) and [magic-methods.md](magic-methods.md).
 Inside `[]` and `{}`, newlines are ignored, so multi-line literals are allowed:
 
 ```pycp
-matrix = [
+let matrix = [
     1, 2, 3,
     4, 5, 6,
 ]

@@ -24,7 +24,7 @@ class PYCP_API Integer : public Object{
 		Integer(const std::string&);
 		Integer(Integer*);
 		Integer(Object*);
-		virtual ~Integer();
+		~Integer() override;
 
 		int64_t get_value() const;
 

@@ -7,13 +7,13 @@ import pycp
 from util import map_has, list_has, join_sep
 
 func build_plan(modules_list: List, deps_map: Map, entry: Object, default_kind: String, overrides: Map, strict_names: List, cli_static_names: List) -> Map {
-	out_kinds = {}
-	out_reasons = {}
-	conflicts = []
+	let out_kinds = {}
+	let out_reasons = {}
+	let conflicts = []
 
 	for m in modules_list {
-		kind = default_kind
-		reason = "--compile-modules=" + default_kind
+		let kind = default_kind
+		let reason = "--compile-modules=" + default_kind
 		if (overrides != None) {
 			if (map_has(overrides, m)) {
 				kind = overrides[m]
@@ -30,12 +30,12 @@ func build_plan(modules_list: List, deps_map: Map, entry: Object, default_kind: 
 
 	// 静态模块被 >=2 个链接目标引用 -> 提升 shared（固定点迭代）。
 	for iter in range(modules_list.length() + 2) {
-		changed = False
+		let changed = False
 		for m in modules_list {
 			if (m == entry) {
 				// 入口恒静态
 			} elif (out_kinds[m] == "static") {
-				targets = []
+				let targets = []
 				if (map_has(deps_map, entry)) {
 					for ed in deps_map[entry] {
 						if (ed == m) { targets.append("the program") }
@@ -47,7 +47,7 @@ func build_plan(modules_list: List, deps_map: Map, entry: Object, default_kind: 
 					} elif (a == entry) {
 						// 主程序已单独计
 					} elif (out_kinds[a] == "shared") {
-						host_deps = deps_map[a]
+						let host_deps = deps_map[a]
 						if (host_deps != None) {
 							for hd in host_deps {
 								if (hd == m) { targets.append(a) }
@@ -57,7 +57,7 @@ func build_plan(modules_list: List, deps_map: Map, entry: Object, default_kind: 
 				}
 				if (targets.length() >= 2) {
 					out_kinds[m] = "shared"
-					mark = ""
+					let mark = ""
 					if (list_has(strict_names, m)) {
 						mark = " [__codegen__ static]"
 					} elif (list_has(cli_static_names, m)) {
@@ -74,7 +74,7 @@ func build_plan(modules_list: List, deps_map: Map, entry: Object, default_kind: 
 		if (changed == False) { break }
 	}
 
-	result = {}
+	let result = {}
 	result["kinds"] = out_kinds
 	result["reasons"] = out_reasons
 	result["conflicts"] = conflicts

@@ -54,6 +54,13 @@ int brk_expr_ctx = 0;
 
 %option yylineno
 %option noyywrap
+/* 关闭 flex 生成的 input() / yyinput()：
+ * - lexer 只从 yyin 读入，规则中从未调用 input()，不需要该接口；
+ * - 未关闭时 flex 2.6.4 会生成 static int yyinput()，而它唯一的引用是
+ *   自身 C++ 分支里的 `return yyinput();`（自引用），clang 因此报
+ *   -Wunneeded-internal-declaration。
+ * 注意：不可同时声明 nounput —— EXPECT_ELIF 规则仍用 unput() 回退一个字符。 */
+%option noinput
 
 %option prefix="Pycp"
 
@@ -103,6 +110,7 @@ or       { brk_expr_ctx = 1; return KW_OR; }
 and      { brk_expr_ctx = 1; return KW_AND; }
 not      { brk_expr_ctx = 1; return KW_NOT; }
 of       { brk_expr_ctx = 1; return KW_OF; }
+let      { return KW_LET; }
 
 [a-zA-Z_][a-zA-Z0-9_]* { // identifier
 	Pycplval.text = new std::string(Pycptext);

@@ -18,7 +18,7 @@ class Hint {
 	}
 
 	func __get_item__(self, item) {
-		items = []
+		let items = []
 		if self.args != None {
 			items = self.args.copy()
 		}
@@ -27,7 +27,7 @@ class Hint {
 	}
 
 	func __string__(self) {
-		out = sstream.StringStream()
+		let out = sstream.StringStream()
 		out << self.name
 		if self.args != None {
 			out << "["
@@ -49,24 +49,24 @@ func TypeVar(name) {
 	return Hint("TypeVar", [pycp.String(name)])
 }
 
-Any = Hint("Any")
-NoReturn = Hint("NoReturn")
-NoneType = Hint("NoneType")
-Ellipsis = pycp.Ellipsis
+let Any = Hint("Any")
+let NoReturn = Hint("NoReturn")
+let NoneType = Hint("NoneType")
+let Ellipsis = pycp.Ellipsis
 
-List = Hint("List")
-Dict = Hint("Dict")
-Set = Hint("Set")
-Tuple = Hint("Tuple")
+let List = Hint("List")
+let Dict = Hint("Dict")
+let Set = Hint("Set")
+let Tuple = Hint("Tuple")
 
-Optional = Hint("Optional")
-Union = Hint("Union")
-Literal = Hint("Literal")
+let Optional = Hint("Optional")
+let Union = Hint("Union")
+let Literal = Hint("Literal")
 
-Callable = Hint("Callable")
-Iterable = Hint("Iterable")
-Iterator = Hint("Iterator")
-Mapping = Hint("Mapping")
-Sequence = Hint("Sequence")
-Protocol = Hint("Protocol")
-Generic = Hint("Generic")
+let Callable = Hint("Callable")
+let Iterable = Hint("Iterable")
+let Iterator = Hint("Iterator")
+let Mapping = Hint("Mapping")
+let Sequence = Hint("Sequence")
+let Protocol = Hint("Protocol")
+let Generic = Hint("Generic")

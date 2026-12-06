@@ -19,7 +19,7 @@ func _add(set: Object, name: String) -> None {
 // ---- 赋值目标收集 ----
 
 func collect_target(target: Object, out: Map) -> None {
-	t = node_type(target)
+	let t = node_type(target)
 	if (t == "IdentifierExpression") {
 		_out_add(out, pycp.String(target.name))
 	} elif (t == "AttributeExpression") {
@@ -37,10 +37,10 @@ func _out_add(out: Map, name: String) -> None {
 // 从表达式中递归收集 match 绑定名（作为局部名）。
 func collect_expr_match_binds(e: Object, out: Map) -> None {
 	if (e == None) { return None }
-	t = node_type(e)
+	let t = node_type(e)
 	if (t == "MatchExpression") {
 		for br in e.branches {
-			bn = pycp.String(br.bind_name)
+			let bn = pycp.String(br.bind_name)
 			if (bn == None) {
 				// 无绑定名
 			} else {
@@ -61,9 +61,12 @@ func collect_expr_match_binds(e: Object, out: Map) -> None {
 }
 
 func collect_stmt_targets(st: Object, out: Map) -> None {
-	t = node_type(st)
+	let t = node_type(st)
 	if (t == "AssignmentStatement") {
 		collect_target(st.target, out)
+		collect_expr_match_binds(st.value, out)
+	} elif (t == "LetStatement") {
+		_add(out, pycp.String(st.name))
 		collect_expr_match_binds(st.value, out)
 	} elif (t == "ReturnStatement") {
 		collect_expr_match_binds(st.expression, out)
@@ -82,7 +85,7 @@ func collect_stmt_targets(st: Object, out: Map) -> None {
 		collect_block_targets(st.body, out)
 	} elif (t == "MatchExpression") {
 		for br in st.branches {
-			bn = pycp.String(br.bind_name)
+			let bn = pycp.String(br.bind_name)
 			if (bn == None) {
 				// 无绑定名
 			} else {
@@ -103,7 +106,7 @@ func collect_block_targets(block: Object, out: Map) -> None {
 
 func collect_expr_uses(e: Object, out: Map) -> None {
 	if (e == None) { return None }
-	t = node_type(e)
+	let t = node_type(e)
 	if (t == "IdentifierExpression") {
 		_add(out, pycp.String(e.name))
 	} elif (t == "BinaryExpression") {
@@ -139,8 +142,10 @@ func collect_expr_uses(e: Object, out: Map) -> None {
 }
 
 func collect_stmt_uses(st: Object, out: Map) -> None {
-	t = node_type(st)
+	let t = node_type(st)
 	if (t == "AssignmentStatement") {
+		collect_expr_uses(st.value, out)
+	} elif (t == "LetStatement") {
 		collect_expr_uses(st.value, out)
 	} elif (t == "ReturnStatement") {
 		collect_expr_uses(st.expression, out)
@@ -186,8 +191,8 @@ func collect_block_uses(block: Object, out: Map) -> None {
 // ---- 单函数分析 ----
 
 func analyze_function(fn: Object, globals: Map, parent_locals: Object) -> Map {
-	locals_ = _name_set()
-	uses = _name_set()
+	let locals_ = _name_set()
+	let uses = _name_set()
 
 	for p in fn.params {
 		_add(locals_, pycp.String(p.name))
@@ -197,7 +202,7 @@ func analyze_function(fn: Object, globals: Map, parent_locals: Object) -> Map {
 	_walk_stmt_binds(fn.body, locals_)
 	collect_block_uses(fn.body, uses)
 
-	free = []
+	let free = []
 	for name in uses.keys() {
 		if (map_has(locals_, name) == False) {
 			if (map_has(globals, name) == False) {
@@ -210,7 +215,7 @@ func analyze_function(fn: Object, globals: Map, parent_locals: Object) -> Map {
 		}
 	}
 
-	res = {}
+	let res = {}
 	res["locals"] = locals_
 	res["uses"] = uses
 	res["free"] = free
@@ -220,10 +225,11 @@ func analyze_function(fn: Object, globals: Map, parent_locals: Object) -> Map {
 // 兜底绑定名扫描：递归遍历语句/表达式，收集所有 MatchExpression 的 bind_name。
 func _walk_stmt_binds(block: Object, out: Map) -> None {
 	for st in stmts(block) {
-		t = node_type(st)
+		let t = node_type(st)
 		if (t == "ReturnStatement") { _walk_expr_binds(st.expression, out) }
 		elif (t == "ExpressionStatement") { _walk_expr_binds(st.expression, out) }
 		elif (t == "AssignmentStatement") { _walk_expr_binds(st.value, out) }
+		elif (t == "LetStatement") { _walk_expr_binds(st.value, out) }
 		elif (t == "IfStatement") {
 			_walk_stmt_binds(st.if_branch.body, out)
 			for b in st.elif_branches { _walk_stmt_binds(b.body, out) }
@@ -236,10 +242,10 @@ func _walk_stmt_binds(block: Object, out: Map) -> None {
 
 func _walk_expr_binds(e: Object, out: Map) -> None {
 	if (e == None) { return None }
-	t = node_type(e)
+	let t = node_type(e)
 	if (t == "MatchExpression") {
 		for br in e.branches {
-			bn = pycp.String(br.bind_name)
+			let bn = pycp.String(br.bind_name)
 			if (bn == None) {
 				// 无绑定名
 			} else {
@@ -262,7 +268,7 @@ func _walk_expr_binds(e: Object, out: Map) -> None {
 
 // 顶层全局名集合：import 绑定名 + 顶层赋值目标 + 顶层函数名 + 类名。
 func _import_bind_name(nm: String) -> String {
-	out = sstream.StringStream()
+	let out = sstream.StringStream()
 	for ch in nm {
 		if (ch == ".") { break }
 		out << ch
@@ -271,11 +277,11 @@ func _import_bind_name(nm: String) -> String {
 }
 
 func collect_globals(program: Object) -> Map {
-	g = _name_set()
+	let g = _name_set()
 	for st in stmts(program) {
-		t = node_type(st)
+		let t = node_type(st)
 		if (t == "ImportStatement") {
-			alias = pycp.String(st.alias)
+			let alias = pycp.String(st.alias)
 			if (st.alias == None) {
 				alias = _import_bind_name(pycp.String(st.module_name))
 			}
@@ -288,6 +294,8 @@ func collect_globals(program: Object) -> Map {
 			if (node_type(st.target) == "IdentifierExpression") {
 				_add(g, pycp.String(st.target.name))
 			}
+		} elif (t == "LetStatement") {
+			_add(g, pycp.String(st.name))
 		} elif (t == "ClassDefinition") {
 			_add(g, pycp.String(st.name))
 		}

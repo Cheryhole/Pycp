@@ -34,7 +34,7 @@ func stmts(block: Object) -> List {
 // 返回 "Required" / "Optional" / "Rest" / "KeywordOnly" / "VarKeyword"
 
 func param_kind(p: Object) -> String {
-	k = pycp.String(p.kind)
+	let k = pycp.String(p.kind)
 	if (k == "VarPositional") { return "Rest" }
 	if (k == "VarKeyword") { return "VarKeyword" }
 	if (k == "KeywordOnly") {
@@ -47,7 +47,7 @@ func param_kind(p: Object) -> String {
 
 // 生成 CompileArgs 用的一行源码（spec 项由 emit 拼接，这里只给种类与默认值节点）。
 func param_spec(p: Object) -> Map {
-	res = {}
+	let res = {}
 	res["name"] = pycp.String(p.name)
 	res["kind"] = param_kind(p)
 	res["default"] = p.default
@@ -57,7 +57,7 @@ func param_spec(p: Object) -> Map {
 
 // 函数形参列表 -> spec 描述 List。
 func function_specs(fn: Object) -> List {
-	out = []
+	let out = []
 	for p in fn.params {
 		out.append(param_spec(p))
 	}
@@ -65,7 +65,7 @@ func function_specs(fn: Object) -> List {
 }
 
 func function_name(fn: Object) -> String {
-	n = pycp.String(fn.name)
+	let n = pycp.String(fn.name)
 	if (n == "") { return "@anonymous" }
 	return n
 }
@@ -79,8 +79,8 @@ func has_self_param(fn: Object) -> Boolean {
 // ---- 装饰器 ----
 
 func decorator_names(node: Object) -> List {
-	out = []
-	ds = node.decorators
+	let out = []
+	let ds = node.decorators
 	if (ds == None) { return out }
 	for d in ds {
 		out.append(expr_name(d))
@@ -91,10 +91,10 @@ func decorator_names(node: Object) -> List {
 // 取表达式的点号全名（仅标识符 / 属性链可解析；其余返回空串）。
 func expr_name(e: Object) -> String {
 	if (e == None) { return "" }
-	t = node_type(e)
+	let t = node_type(e)
 	if (t == "IdentifierExpression") { return pycp.String(e.name) }
 	if (t == "AttributeExpression") {
-		base = expr_name(e.target)
+		let base = expr_name(e.target)
 		if (base == "") { return "" }
 		return base + "." + pycp.String(e.attr)
 	}
@@ -104,14 +104,14 @@ func expr_name(e: Object) -> String {
 // ---- 表达式分类 ----
 
 func is_literal(e: Object) -> Boolean {
-	t = node_type(e)
+	let t = node_type(e)
 	return list_has(["IntegerLiteral", "FloatLiteral", "DecimalLiteral",
 	                 "StringLiteral", "BooleanLiteral", "NoneLiteral"], t)
 }
 
 // 常量折叠用：仅整数 / 字符串 / 布尔 / None 直接进常量池。
 func literal_key(e: Object) -> String {
-	t = node_type(e)
+	let t = node_type(e)
 	if (t == "IntegerLiteral") { return "i:" + pycp.String(e.value) }
 	if (t == "StringLiteral") { return "s:" + pycp.String(e.value) }
 	if (t == "BooleanLiteral") { return "b:" + pycp.String(e.value) }
@@ -122,7 +122,7 @@ func literal_key(e: Object) -> String {
 }
 
 func literal_cpp(e: Object) -> String {
-	t = node_type(e)
+	let t = node_type(e)
 	if (t == "IntegerLiteral") { return "Pycp::Integer::FromLong(" + pycp.String(e.value) + "LL)" }
 	if (t == "StringLiteral") { return "Pycp::String::FromCString(" + cpp_string_literal(pycp.String(e.value)) + ")" }
 	if (t == "BooleanLiteral") {

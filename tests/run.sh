@@ -54,6 +54,14 @@ else
 	bad "诊断格式" "rc=$diag_rc" "$diag_out"
 fi
 
+# `let` 是唯一声明形式：未声明即赋值必须抛 NameError。
+und_out="$("$PYCP" "$CASES/undeclared_assign.pycp" 2>&1)"; und_rc=$?
+if [[ $und_rc -ne 0 && "$und_out" == *"NameError"* && "$und_out" == *"'y' is not defined"* ]]; then
+	ok "未声明赋值抛 NameError"
+else
+	bad "未声明赋值抛 NameError" "rc=$und_rc" "$und_out"
+fi
+
 echo "== 4) REPL =="
 repl_out="$("$PYCP" <"$CASES/repl_input.txt" 2>&1)"; repl_rc=$?
 if [[ $repl_rc -eq 0 && "$repl_out" == *"REPL PASS"* ]]; then ok "REPL"
