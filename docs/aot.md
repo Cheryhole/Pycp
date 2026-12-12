@@ -4,6 +4,9 @@
 current generator is AST-structured: it lowers each module directly from its AST
 rather than translating bytecode instructions.
 
+> **Supported configuration:** the default shared AOT build is the supported
+> path. Explicit `--compile-runtime=static` builds are best-effort.
+
 ```sh
 pycp -m aot main.pycp build/main
 pycp -m aot main.pycp build/main --compile-modules=static --compile-runtime=static

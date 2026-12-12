@@ -54,6 +54,11 @@ submodule source files (`.pycp`). The manifest is itself a normal Pycp source fi
   `pkg/util.pycp`, even if an unrelated `util.pycp` exists in the current directory.
   Only modules that actually exist next to the importer are rewritten to `pkg.util`;
   builtin modules such as `io` and `pycp` keep their normal lookup.
+- **AOT re-exports:** for compiled programs, an external `from pkg.sub import x`
+  is rewritten to `from pkg import x`; the package root re-exports public names
+  from its submodules (explicit `from sub import x` in the manifest takes
+  precedence). Interpreted programs keep using dotted submodule imports
+  unchanged.
 
 ## Role conflicts
 

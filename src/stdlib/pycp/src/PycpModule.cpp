@@ -402,6 +402,7 @@ PYCP_DEFINE_EXCEPTION_CTOR(_exc_IndexError, "IndexError")
 PYCP_DEFINE_EXCEPTION_CTOR(_exc_KeyError, "KeyError")
 PYCP_DEFINE_EXCEPTION_CTOR(_exc_AttributeError, "AttributeError")
 PYCP_DEFINE_EXCEPTION_CTOR(_exc_RuntimeError, "RuntimeError")
+PYCP_DEFINE_EXCEPTION_CTOR(_exc_TimeoutError, "TimeoutError")
 PYCP_DEFINE_EXCEPTION_CTOR(_exc_ImportError, "ImportError")
 PYCP_DEFINE_EXCEPTION_CTOR(_exc_IOError, "IOError")
 PYCP_DEFINE_EXCEPTION_CTOR(_exc_FileNotFoundError, "FileNotFoundError")
@@ -428,6 +429,7 @@ const ExceptionCtorEntry kExceptionCtors[] = {
     {"KeyError", _exc_KeyError},
     {"AttributeError", _exc_AttributeError},
     {"RuntimeError", _exc_RuntimeError},
+    {"TimeoutError", _exc_TimeoutError},
     {"ImportError", _exc_ImportError},
     {"IOError", _exc_IOError},
     {"FileNotFoundError", _exc_FileNotFoundError},

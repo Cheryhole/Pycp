@@ -1459,7 +1459,14 @@ return_statement: KW_RETURN expression {
 			static_cast<Expression*>($2),
 			@$.first_line
 		);
-};
+	}
+	| KW_RETURN {
+		// 裸 `return` 等价于 `return None`；下游 Codegen / AOT 已按
+		// NoneLiteral 特判，无需新增字节码或 AST 类型。
+		$$ = new ReturnStatement(new NoneLiteral(@$.first_line),
+		                         @$.first_line);
+	}
+;
 
 // 赋值与声明：
 //   `x = v`           仅用于对【已声明】变量赋值（Codegen 发 STORE_VAR_ASSIGN，

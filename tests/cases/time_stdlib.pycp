@@ -1,0 +1,16 @@
+// time 原生标准库：time() / monotonic() 返回 Float 秒，sleep(sec) 阻塞指定秒数。
+import io
+import time
+
+let t = time.time()
+let m = time.monotonic()
+io.print("time floats", t > 0.0, m >= 0.0)
+time.sleep(0.01)
+io.print("sleep advanced", time.monotonic() >= m)
+time.sleep(1)              // 整数秒同样合法
+try {
+    time.sleep(-1)
+} catch ValueError as e {
+    io.print("negative rejected", e.type)
+}
+io.print("TIME PASS")

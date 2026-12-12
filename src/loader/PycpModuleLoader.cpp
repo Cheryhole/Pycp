@@ -308,6 +308,23 @@ std::map<std::string, BC::Module> ModuleLoader::load_all(
 				found = resolve_in_dir(std::string(), dep, &r) ||
 				        resolve_in_dir(entry_dir, dep, &r);
 			}
+			// ②·外 外部入口的点号导入 `pkg.sub`：AOT 采用「包根重导出」
+			// 策略——这里只解析根包（必须是目录包），导入名收敛为 `pkg`，
+			// 具体名字由 AOT 编译器在 AST 上改写为 `from pkg import x`。
+			// VM 运行期仍保留点号子模块解析，不受此编译期处理影响。
+			if (!found) {
+				const std::size_t dot = dep.find(Pycp::MODULE_NAME_SEPARATOR);
+				if (dot != std::string::npos && dot > 0) {
+					const std::string root = dep.substr(0, dot);
+					ModuleRef root_ref;
+					if ((resolve_in_dir(std::string(), root, &root_ref) ||
+					     resolve_in_dir(entry_dir, root, &root_ref)) &&
+					    !root_ref.pkg.empty()) {
+						r = root_ref;
+						found = true;
+					}
+				}
+			}
 			// ③ 纯 Pycp 标准库包（如 argparse）：最后才查 <exe>/stdlib，
 			//    不改变 cwd / 入口目录优先的既有语义。
 			if (!found) {

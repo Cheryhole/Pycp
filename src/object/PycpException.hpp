@@ -158,6 +158,15 @@ class RuntimeError : public Exception {
 				: Exception(file_, lineno_, "RuntimeError: " + msg) {}
 };
 
+// 超时错误：os.run(timeout=...) 等限时操作到期
+class TimeoutError : public Exception {
+	public:
+		explicit TimeoutError(const std::string& msg)
+				: Exception("TimeoutError: " + msg) {}
+		TimeoutError(const std::string& file_, int lineno_, const std::string& msg)
+				: Exception(file_, lineno_, "TimeoutError: " + msg) {}
+};
+
 // 导入错误：import 目标模块不存在或加载失败
 class ImportError : public Exception {
 	public:

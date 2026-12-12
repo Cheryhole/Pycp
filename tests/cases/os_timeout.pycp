@@ -1,0 +1,24 @@
+// os.run：默认阻塞等待；显式 timeout（秒）到期时终止子进程并抛 TimeoutError。
+import io
+import os
+
+let normal = os.run("echo ping")
+io.print("normal", normal["code"], normal["stdout"].strip())
+
+try {
+    os.run("/bin/sh -c 'sleep 5'", timeout = 0.2)
+    io.print("MUST NOT PRINT")
+} catch TimeoutError as e {
+    io.print("timeout", e.type, e.message)
+}
+
+// argv 形式 + timeout（正常结束）
+let argv = os.run(["/bin/sh", "-c", "echo argv"], timeout = 2)
+io.print("argv", argv["code"], argv["stdout"].strip())
+
+try {
+    os.run("echo x", timeout = -1)
+} catch ValueError as e {
+    io.print("negative rejected", e.type)
+}
+io.print("OS TIMEOUT PASS")

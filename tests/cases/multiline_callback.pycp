@@ -1,0 +1,26 @@
+// 多行匿名回调作为实参：BRACKET_BODY 必须保留语句块内的 NEWLINE。
+// 同时覆盖回调内 map 字面量跨行、嵌套回调与普通跨行 map/list。
+import io
+
+func apply(fn: Object, v: Integer) -> Integer {
+    return fn(v)
+}
+
+let r = apply(func(x: Integer) {
+    let m = {"a": x,
+             "b": x * 2}
+    let inner = apply(func(y: Integer) {
+        let z = y + 1
+        return z
+    }, m["a"])
+    return inner
+}, 4)
+io.print("callback", r)
+
+let plain = {"u": 1,
+             "v": 2}
+let items = [1,
+             2,
+             {"w": 3}]
+io.print("plain", plain["u"], plain["v"], items[2]["w"])
+io.print("CALLBACK PASS")

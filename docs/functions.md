@@ -39,6 +39,11 @@ func square(x) {
 func noop() {
     // returns None
 }
+
+func early(x) {
+    if x > 0 { return }   // bare return == return None
+    return x
+}
 ```
 
 ## Anonymous functions & closures
@@ -56,6 +61,11 @@ io.print(add5(10))   // 15
 
 Anonymous functions are first-class values and can be stored in variables, put in
 containers, returned, and called.
+
+The binding name is only the variable / module attribute name — the function keeps
+its own name: an anonymous function literal is still named `@anonymous`
+(`io.print(f)` shows `<function "@anonymous" at ...>`), while `func named() {}`
+keeps `named`. The VM and AOT agree on this.
 
 ## Calling
 

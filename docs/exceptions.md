@@ -92,7 +92,7 @@ All built-in exception constructors live in the **`pycp.exceptions`** submodule
 `Exception`, `TypeError`, `ValueError`, `NameError`, `IndexError`, `KeyError`,
 `AttributeError`, `RuntimeError`, `ImportError`, `IOError`, `FileNotFoundError`,
 `MatchError`, `VMError`, `StopIteration`, `BytecodeError`,
-`NativeExtensionError`.
+`NativeExtensionError`, `TimeoutError`.
 
 Each takes an optional `message` (`pycp.exceptions.ValueError()` is valid). `catch`
 accepts any of these names, plus any name you throw yourself — matching never

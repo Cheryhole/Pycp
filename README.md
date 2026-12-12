@@ -91,6 +91,8 @@ pycp [options] <input_file>
 
 AOT 经 `-m aot` 进入：`pycp -m aot <entry.pycp | 模块文件夹> [out_dir] [--compile-* ...]`（用法见 `pycp -m aot --help`）。
 
+默认 shared AOT 为受支持路径；显式 `--compile-runtime=static` 为尽力而为（best-effort）。
+
 ## 语言概述
 
 块定界符为花括号 `{}`，与 Python 类似但不用缩进区分作用域。
@@ -155,6 +157,7 @@ from foo import a, b
 | `argparse` | 命令行参数解析（位置/选项、默认值、choices、help；纯 Pycp 包） |
 | `typehints` | 注释性类型标注的常用名字与类型表达式（纯 Pycp 包，不做校验） |
 | `maths` | 数值数学（`sqrt` / `gcd` 等） |
+| `time` | `time` / `monotonic`（Float 秒）、`sleep(sec)`；原生扩展，VM 与 AOT 共用 |
 | `json` | `load(s)`（字符串 → 对象）与 `dump(obj, indent, sort_keys, separators)`（对象 → 字符串） |
 | `os` | 文件系统、进程环境与命令执行（`run` 支持 shell 字符串与 argv 列表） |
 | `ast` | 源码字符串编译（AST 级） |

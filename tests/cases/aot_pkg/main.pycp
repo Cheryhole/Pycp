@@ -1,0 +1,4 @@
+// AOT 外部入口：from pkg.sub import name 自动改写为包根重导出。
+import io
+from lib_pkg.sub import y
+io.print("AOT PKG PASS", y)

@@ -34,7 +34,8 @@ func new_ctx(module_name: String, source_path: String, globals: Map) -> Map {
 	ctx["forward"] = sstream.StringStream()
 	ctx["pending"] = []      // 待提升的嵌套函数
 	ctx["classes"] = []      // 类定义节点
-	ctx["fn_index"] = {}      // 函数名 -> 生成序号（prescan 建立）
+	ctx["fn_index"] = {}      // 函数键 -> 生成序号（prescan 建立）
+	ctx["fn_keys"] = []       // 与 func_names 下标一一对应的生成键（区分同名类方法）
 	ctx["fn_kw"] = {}         // 函数名 -> 是否需要关键字签名（前向声明用）
 	ctx["kw_calls"] = {}      // 函数名 -> 是否存在关键字实参调用点
 	ctx["fn_counter"] = 0        // 全局函数序号计数器（含嵌套函数）
@@ -45,6 +46,12 @@ func next_temp(ctx: Map) -> String {
 	let i = ctx["temp"]
 	ctx["temp"] = i + 1
 	return "t" + pycp.String(i)
+}
+
+// 导入模块对应的 C++ 静态指针名：统一加前缀，避免与 C 库符号冲突
+// （例如模块 `time` 会与 <ctime> 的 time() 函数重名）。
+func mod_cpp_id(name: String) -> String {
+	return "pycp_mod_" + cpp_id(name)
 }
 
 func emit(ctx: Map, text: String) -> None {
@@ -228,13 +235,15 @@ func emit_call(ctx: Map, e: Object, indent: String, locals_: Map) -> String {
 	// 模块方法：os.listdir(path) → Pycp::Call(os, "listdir", path)。
 	if (ct == "AttributeExpression") {
 		let base_name = expr_name(callee.target)
-		if (map_has(ctx["imports"], base_name)) {
+		// 带关键字实参时必须走下面的通用 CallKw 路径（模块直连的
+		// Pycp::Call 不传 kwargs，会静默丢掉 timeout= 等关键字参数）。
+		if (map_has(ctx["imports"], base_name) and e.keyword_arguments.length() == 0) {
 			let argparts = []
 			for ai in range(e.arguments.length()) {
 				argparts.append(emit_expr(ctx, e.arguments[ai], indent, locals_))
 			}
 			let joined = join_parts(argparts, ", ")
-			let prefix = "Pycp::Call(" + cpp_id(pycp.String(base_name)) + ", " + cpp_string_literal(pycp.String(callee.attr))
+			let prefix = "Pycp::Call(" + mod_cpp_id(pycp.String(base_name)) + ", " + cpp_string_literal(pycp.String(callee.attr))
 			if (str_len(joined) == 0) {
 				return "__scope.own(" + prefix + "))"
 			}
@@ -719,7 +728,8 @@ func emit_class(ctx: Map, cdef: Object, idx: Integer) -> None {
 	for md in cdef.methods {
 		let fn = md.function
 		let mname = function_name(fn)
-		let idx2 = ctx["fn_index"][mname]
+		let mkey = pycp.String(cdef.name) + "." + mname
+		let idx2 = ctx["fn_index"][mkey]
 		let kwm = needs_kw(ctx, fn, mname)
 		let flags = "Pycp::FnFlags::HasSelf"
 		if (kwm == True) { flags = flags + " | Pycp::FnFlags::HasKeywords" }
@@ -756,12 +766,16 @@ func emit_top_stmt(ctx: Map, st: Object, indent: String) -> None {
 		let name = pycp.String(st.name)
 		let v = st.value
 		if (v != None and node_type(v) == "FunctionExpression") {
-			let fname = function_name(v)
-			let idx = ctx["fn_index"][fname]
-			let kwv = needs_kw(ctx, v, fname)
+			// 模块属性名用绑定名（调用点按它解析），但函数自身的名字必须保持
+			// 函数表达式的名字：匿名函数为 @anonymous（与 VM 一致），具名函数
+			// 为其名字。绑定名只是「变量/模块属性名」，不等于函数名。
+			let prop = name
+			let disp = function_name(v)
+			let idx = ctx["fn_index"][prop]
+			let kwv = needs_kw(ctx, v, prop)
 			let flags = "Pycp::FnFlags::None"
 			if (kwv == True) { flags = "Pycp::FnFlags::HasKeywords" }
-			emitln(ctx, indent + "mod->set_function(" + cpp_string_literal(fname) + ", Pycp::NewFunction(" + cpp_string_literal(fname) + ", &" + fn_symbol(idx) + ", " + flags + "));")
+			emitln(ctx, indent + "mod->set_function(" + cpp_string_literal(prop) + ", Pycp::NewFunction(" + cpp_string_literal(disp) + ", &" + fn_symbol(idx) + ", " + flags + "));")
 		} else {
 			let locals_ = {}
 			let val = "__scope.result(__scope.retain(Pycp::DefaultObject()))"
@@ -775,12 +789,14 @@ func emit_top_stmt(ctx: Map, st: Object, indent: String) -> None {
 		if (node_type(target) == "IdentifierExpression") {
 			let v = st.value
 			if (node_type(v) == "FunctionExpression") {
-				let fname = function_name(v)
-				let idx = ctx["fn_index"][fname]
-				let kwv = needs_kw(ctx, v, fname)
+				// 同 LetStatement 分支：属性名取绑定名，显示名取函数自身名字。
+				let prop = pycp.String(target.name)
+				let disp = function_name(v)
+				let idx = ctx["fn_index"][prop]
+				let kwv = needs_kw(ctx, v, prop)
 				let flags = "Pycp::FnFlags::None"
 				if (kwv == True) { flags = "Pycp::FnFlags::HasKeywords" }
-				emitln(ctx, indent + "mod->set_function(" + cpp_string_literal(fname) + ", Pycp::NewFunction(" + cpp_string_literal(fname) + ", &" + fn_symbol(idx) + ", " + flags + "));")
+				emitln(ctx, indent + "mod->set_function(" + cpp_string_literal(prop) + ", Pycp::NewFunction(" + cpp_string_literal(disp) + ", &" + fn_symbol(idx) + ", " + flags + "));")
 			} else {
 				let locals_ = {}
 				let val = emit_expr(ctx, v, indent, locals_)
@@ -812,7 +828,7 @@ func emit_top_stmt(ctx: Map, st: Object, indent: String) -> None {
 // 完整模块发射
 // ---------------------------------------------------------------------
 
-func emit_module(ctx: Map, module_name: String, program: Object, is_entry: Boolean, is_program: Boolean, known_modules: Object, is_package: Boolean) -> None {
+func emit_module(ctx: Map, module_name: String, program: Object, is_entry: Boolean, is_program: Boolean, known_modules: Object, is_package: Boolean, reexports: Map = {}) -> None {
 	// 两阶段：先把全部代码生成到临时流（此过程会填充常量池），
 	// 再把「头部 + 完整常量池 + 临时流」拼成最终文件。
 	let real_out = ctx["out"]
@@ -824,7 +840,7 @@ func emit_module(ctx: Map, module_name: String, program: Object, is_entry: Boole
 	emitln(ctx, "static std::unordered_map<std::string, Pycp::Object*>* g_mod_ns = nullptr;")
 	emitln(ctx, "")
 	for name in sorted_map_keys(ctx["imports"]) {
-		emitln(ctx, "static Pycp::Module* " + cpp_id(pycp.String(name)) + " = nullptr;")
+		emitln(ctx, "static Pycp::Module* " + mod_cpp_id(pycp.String(name)) + " = nullptr;")
 	}
 	emitln(ctx, "")
 
@@ -855,17 +871,17 @@ func emit_module(ctx: Map, module_name: String, program: Object, is_entry: Boole
 			emitln(ctx, "        { Pycp::Module* __pycp_sub = Pycp::ImportModule(" + cpp_string_literal(modname_str) + ");")
 			emit_import_err(ctx, "__pycp_sub", modname_str, "          ")
 			emitln(ctx, "        }")
-			emitln(ctx, "        " + cpp_id(bind) + " = Pycp::ImportModule(" + cpp_string_literal(root) + ");")
-			emit_import_err(ctx, cpp_id(bind), root, "        ")
+			emitln(ctx, "        " + mod_cpp_id(bind) + " = Pycp::ImportModule(" + cpp_string_literal(root) + ");")
+			emit_import_err(ctx, mod_cpp_id(bind), root, "        ")
 		} else {
-			emitln(ctx, "        " + cpp_id(bind) + " = Pycp::ImportModule(" + cpp_string_literal(modname_str) + ");")
+			emitln(ctx, "        " + mod_cpp_id(bind) + " = Pycp::ImportModule(" + cpp_string_literal(modname_str) + ");")
 			// import 失败对齐解释器：抛 ImportError，而非后续 set_variable(null) 的 TypeError。
 			// 用 sstream 拼接模块名（`+` 拼接对中间变量不求值，见 emit_import_err）。
-			emit_import_err(ctx, cpp_id(bind), modname_str, "        ")
+			emit_import_err(ctx, mod_cpp_id(bind), modname_str, "        ")
 		}
 		// import 绑定同时写入模块命名空间：顶层/闭包的 self["别名"] 才能解析
 		// （静态指针继续用于模块方法直连）。
-		emitln(ctx, "        mod->set_variable(" + cpp_string_literal(bind) + ", " + cpp_id(bind) + ");")
+		emitln(ctx, "        mod->set_variable(" + cpp_string_literal(bind) + ", " + mod_cpp_id(bind) + ");")
 	}
 	// from M import A, B：导入模块后把指定成员绑定到当前命名空间。
 	for st in stmts(program) {
@@ -888,6 +904,17 @@ func emit_module(ctx: Map, module_name: String, program: Object, is_entry: Boole
 				emitln(ctx, "          mod->set_variable(" + cpp_string_literal(pycp.String(n)) + ", Pycp::GetAttr(__fm, " + cpp_string_literal(pycp.String(n)) + "));")
 			}
 			emitln(ctx, "        }")
+		}
+	}
+	// 包根自动重导出：外部入口的 `from pkg.sub import x` 会被编译器改写为
+	// `from pkg import x`，因此这里把子模块公开名从子模块搬到包根命名空间。
+	if (is_package == True) {
+		for name in sorted_map_keys(reexports) {
+			let leaf = pycp.String(reexports[pycp.String(name)])
+			let subname = module_name + "." + leaf
+			emitln(ctx, "        { Pycp::Module* __sub = Pycp::ImportModule(" + cpp_string_literal(subname) + ");")
+			emit_import_err(ctx, "__sub", subname, "          ")
+			emitln(ctx, "          mod->set_variable(" + cpp_string_literal(pycp.String(name)) + ", Pycp::GetAttr(__sub, " + cpp_string_literal(pycp.String(name)) + ")); }")
 		}
 	}
 	emitln(ctx, "        g_pycp = Pycp::ImportModule(\"pycp\");")
@@ -927,8 +954,7 @@ func emit_module(ctx: Map, module_name: String, program: Object, is_entry: Boole
 	ctx["out"] << pool_emit(ctx["pool"])
 	// 全部函数（含嵌套）的前向声明
 	for idx in range(ctx["func_names"].length()) {
-		let fn = ctx["func_names"][idx]
-		let fname = function_name(fn)
+		let fname = pycp.String(ctx["fn_keys"][idx])
 		let kwf = False
 		if (map_has(ctx["fn_kw"], fname)) { kwf = ctx["fn_kw"][fname] }
 		let decl = "static Pycp::Object* " + fn_symbol(idx) + "(Pycp::Object*, Pycp::FixedList*"
@@ -1005,18 +1031,28 @@ func prescan_program(ctx: Map, program: Object) -> None {
 			if (v != None and node_type(v) == "FunctionExpression") {
 				let idx = ctx["func_names"].length()
 				ctx["func_names"].append(v)
-				let fname = function_name(v)
-				ctx["fn_index"][fname] = idx
-				ctx["fn_kw"][fname] = needs_kw(ctx, v, fname)
+				// 生成键取脚本绑定名（let f = func(){} 时 RHS 名为 @anonymous），
+				// 与 emit_top_stmt 的模块属性名保持同一口径。
+				let bind = function_name(v)
+				if (t == "LetStatement") { bind = pycp.String(st.name) }
+				elif (node_type(st.target) == "IdentifierExpression") {
+					bind = pycp.String(st.target.name)
+				}
+				ctx["fn_keys"].append(bind)
+				ctx["fn_index"][bind] = idx
+				ctx["fn_kw"][bind] = needs_kw(ctx, v, function_name(v))
 			}
 		} elif (t == "ClassDefinition") {
 			ctx["classes"].append(st)
 			for md in st.methods {
 				let idx = ctx["func_names"].length()
 				ctx["func_names"].append(md.function)
-				let fname2 = function_name(md.function)
-				ctx["fn_index"][fname2] = idx
-				ctx["fn_kw"][fname2] = needs_kw(ctx, md.function, fname2)
+				// 不同类的 __initialize__ 不能共用同一生成符号。
+				let mname2 = function_name(md.function)
+				let key2 = pycp.String(st.name) + "." + mname2
+				ctx["fn_keys"].append(key2)
+				ctx["fn_index"][key2] = idx
+				ctx["fn_kw"][key2] = needs_kw(ctx, md.function, mname2)
 			}
 		} elif (t == "TryStatement") {
 			// try / catch / else 体里的函数与类定义同样需要前向声明，
@@ -1032,7 +1068,7 @@ func prescan_program(ctx: Map, program: Object) -> None {
 	}
 }
 
-func emit_one_module(name: String, source_path: String, program: Object, is_entry: Boolean, is_program: Boolean, known_modules: Object, is_package: Boolean) -> String {
+func emit_one_module(name: String, source_path: String, program: Object, is_entry: Boolean, is_program: Boolean, known_modules: Object, is_package: Boolean, reexports: Map = {}) -> String {
 	let globals_ = collect_globals(program)
 	let ctx = new_ctx(pycp.String(name), pycp.String(source_path), globals_)
 	for st in stmts(program) {
@@ -1057,7 +1093,7 @@ func emit_one_module(name: String, source_path: String, program: Object, is_entr
 	}
 	prescan_program(ctx, program)
 	ctx["func_counter"] = ctx["func_names"].length()
-	emit_module(ctx, pycp.String(name), program, is_entry, is_program, known_modules, is_package)
+	emit_module(ctx, pycp.String(name), program, is_entry, is_program, known_modules, is_package, reexports)
 	return ctx["out"].str()
 }
 

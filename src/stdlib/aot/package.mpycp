@@ -19,6 +19,7 @@ from util import sorted_map_keys, map_has, list_has, starts_with, str_len, subst
 from sdk import locate
 from plan import build_plan
 from emit import emit_one_module
+from model import stmts, node_type
 from project import emit_cmake
 
 moduletools.as_program()
@@ -182,6 +183,18 @@ func main(argv: List) -> Integer {
 	if (out_dir == "") { out_dir = entry_basename(entry_path) }
 
 	let runtime_link = pycp.String(args["compile_runtime"])
+	// 仅默认 shared AOT 为受支持路径。macOS 下若显式选择 static，给一条
+	// 非致命提示（不阻断构建，也不影响其它平台）。
+	if (runtime_link == "static") {
+		let sysname = ""
+		try {
+			let u = os.run(["uname", "-s"], timeout = 2)
+			if (u["code"] == 0) { sysname = pycp.String(u["stdout"]).strip() }
+		} catch { }
+		if (sysname == "Darwin") {
+			io.print("note: prefer the default shared AOT build; static runtime on this platform is not a supported configuration.")
+		}
+	}
 	let default_kind = pycp.String(args["compile_modules"])
 	let show_imports = args["show_imports"]
 	let static_import = (pycp.String(args["aot_static_import"]) == "on")
@@ -292,18 +305,103 @@ func main(argv: List) -> Integer {
 		}
 	}
 
-	// 6) 读取源码 -> AST -> 发射 C++。
+	// 6) 读取源码 -> AST。
 	let parsed = {}
-	let sources = {}
 	for nm in names {
 		let rmod = modules_map[nm]
 		let src_path = pycp.String(rmod.source_path)
 		let src = read_source(src_path)
-		let program = ast.parse(src, src_path)
-		parsed[nm] = program
+		parsed[nm] = ast.parse(src, src_path)
+	}
+
+	// 6.1) 收集包根重导出表：显式 `from sub import name` 优先，
+	// 再自动补充子模块的公开名（过滤下划线开头）。
+	let reexports = {}
+	for pkg in pkgs {
+		reexports[pycp.String(pkg)] = {}
+	}
+	for pkg in pkgs {
+		let pn = pycp.String(pkg)
+		if (map_has(parsed, pn) == False) { continue }
+		for st in stmts(parsed[pn]) {
+			if (node_type(st) == "FromImportStatement") {
+				let sub = pycp.String(st.module_name)
+				for x in st.names {
+					let xn = pycp.String(x)
+					if (str_len(xn) > 0 and substr(xn, 0, 1) != "_") {
+						reexports[pn][xn] = sub
+					}
+				}
+			}
+		}
+	}
+	for nm in names {
+		let dot = find(nm, ".")
+		if (dot == None or dot == 0) { continue }
+		let pkg = substr(nm, 0, dot)
+		if (map_has(reexports, pkg) == False) { continue }
+		let leaf = substr(nm, dot + 1, str_len(nm))
+		for st in stmts(parsed[nm]) {
+			let x = ""
+			let t = node_type(st)
+			if (t == "LetStatement") {
+				x = pycp.String(st.name)
+			} elif (t == "AssignmentStatement") {
+				if (node_type(st.target) == "IdentifierExpression") {
+					x = pycp.String(st.target.name)
+				}
+			} elif (t == "ClassDefinition") {
+				x = pycp.String(st.name)
+			}
+			if (str_len(x) > 0 and substr(x, 0, 1) != "_" and map_has(reexports[pkg], x) == False) {
+				reexports[pkg][x] = leaf
+			}
+		}
+	}
+
+	// 6.2) 外部入口的 `from pkg.sub import x`：若包根已重导出全部名字，
+	// 就地把 AST 的模块名改写为 `pkg`（反射字段即发射器读取的数据），
+	// 并把依赖表里的点号名字一并收敛到包根。
+	for nm in names {
+		for st in stmts(parsed[nm]) {
+			if (node_type(st) == "FromImportStatement") {
+				let modname = pycp.String(st.module_name)
+				let dot2 = find(modname, ".")
+				if (dot2 == None or dot2 == 0) { continue }
+				let root = substr(modname, 0, dot2)
+				if (map_has(reexports, root) == False) { continue }
+				let all = True
+				for x in st.names {
+					if (map_has(reexports[root], pycp.String(x)) == False) { all = False }
+				}
+				if (all == True) { st.module_name = root }
+			}
+		}
+	}
+	for nm in names {
+		let dl = []
+		for imp in deps_map[nm] {
+			let target = pycp.String(imp)
+			let d3 = find(target, ".")
+			if (d3 != None and d3 > 0 and map_has(modules_map, target) == False) {
+				let r3 = substr(target, 0, d3)
+				if (map_has(modules_map, r3)) { target = r3 }
+			}
+			dl.append(target)
+		}
+		deps_map[nm] = dl
+	}
+
+	// 6.3) 发射 C++。
+	let sources = {}
+	for nm in names {
+		let rmod = modules_map[nm]
+		let src_path = pycp.String(rmod.source_path)
 		let is_entry = (nm == entry_name)
 		let is_program = (program_entry == nm)
-		sources[nm] = emit_one_module(nm, src_path, program, is_entry, is_program, names, list_has(pkgs, nm))
+		let rex = {}
+		if (map_has(reexports, nm)) { rex = reexports[nm] }
+		sources[nm] = emit_one_module(nm, src_path, parsed[nm], is_entry, is_program, names, list_has(pkgs, nm), rex)
 	}
 
 	// 7) 静态内置扩展注册桩。

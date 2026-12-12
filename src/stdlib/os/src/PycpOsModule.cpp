@@ -7,6 +7,7 @@
 #include "object/PycpBoolean.hpp"
 #include "object/PycpNone.hpp"
 #include "object/PycpInteger.hpp"
+#include "object/PycpFloat.hpp"       // run(timeout=) 接受 Float 秒
 #include "object/PycpList.hpp"
 #include "object/PycpFixedList.hpp"
 #include "object/PycpMap.hpp"
@@ -21,6 +22,10 @@
 
 #include <atomic>
 #include <chrono>
+#include <algorithm>
+#include <cerrno>
+#include <csignal>
+#include <thread>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -38,6 +43,7 @@
 #else
 #  include <fcntl.h>
 #  include <sys/wait.h>
+#  include <csignal>
 #  include <unistd.h>
 #endif
 
@@ -467,6 +473,37 @@ std::string read_all(const std::string& path) {
 	return ss.str();
 }
 
+// 把 timeout 实参转成秒；未指定 / None 表示无限等待（-1）。
+double as_timeout_seconds(Object* v) {
+	if (v == nullptr || v == None::instance) return -1.0;
+	double value = 0.0;
+	bool ok = false;
+	if (IsExact<Integer>(v)) {
+		value = static_cast<double>(static_cast<Integer*>(v)->get_value());
+		ok = true;
+	} else {
+		Object* f = v->__float__();
+		if (f != nullptr && IsExact<Float>(f)) {
+			value = static_cast<Float*>(f)->get_value();
+			ok = true;
+		}
+		if (f != nullptr && f != v) Decref(f);
+	}
+	if (!ok) {
+		throw TypeError("run: 'timeout' must be a non-negative number of seconds.");
+	}
+	if (value < 0.0) {
+		throw ValueError("run: 'timeout' must be non-negative.");
+	}
+	return value;
+}
+
+[[noreturn]] void raise_run_timeout(double timeout_sec) {
+	std::ostringstream oss;
+	oss << "run: command did not finish within " << timeout_sec << " seconds.";
+	throw TimeoutError(oss.str());
+}
+
 // 把 std::system 的返回值规整为“退出码”。
 int exit_code_from_system(int rc) {
 #ifdef _WIN32
@@ -479,19 +516,21 @@ int exit_code_from_system(int rc) {
 #endif
 }
 
-// shell 形式：命令经系统 shell 执行，stdout/stderr 重定向到临时文件后读回。
-int run_shell_capture(const std::string& command, std::string& out, std::string& err) {
-	const std::string op = make_temp_path("out");
-	const std::string ep = make_temp_path("err");
-	const std::string full =
-		command + " > \"" + op + "\" 2> \"" + ep + "\"";
-	const int rc = std::system(full.c_str());
-	out = read_all(op);
-	err = read_all(ep);
-	std::error_code ec;
-	fs::remove(op, ec);
-	fs::remove(ep, ec);
-	return exit_code_from_system(rc);
+// 前置声明：shell 路径现将命令交给 shell 可执行文件，复用 argv 捕获/超时逻辑。
+int run_argv_capture(const std::vector<std::string>& argv, std::string& out,
+                     std::string& err, double timeout_sec);
+
+// shell 形式：命令经系统 shell 执行，stdout/stderr 由统一捕获路径重定向读回。
+int run_shell_capture(const std::string& command, std::string& out,
+                      std::string& err, double timeout_sec) {
+#ifdef _WIN32
+	const char* comspec = std::getenv("COMSPEC");
+	const std::vector<std::string> argv = {
+	    comspec != nullptr ? comspec : "cmd.exe", "/C", command};
+#else
+	const std::vector<std::string> argv = {"/bin/sh", "-c", command};
+#endif
+	return run_argv_capture(argv, out, err, timeout_sec);
 }
 
 #ifdef _WIN32
@@ -526,7 +565,7 @@ std::string windows_join_args(const std::vector<std::string>& argv) {
 }
 
 int run_argv_capture(const std::vector<std::string>& argv,
-                     std::string& out, std::string& err) {
+                     std::string& out, std::string& err, double timeout_sec) {
 	const std::string op = make_temp_path("out");
 	const std::string ep = make_temp_path("err");
 
@@ -570,7 +609,21 @@ int run_argv_capture(const std::vector<std::string>& argv,
 		throw RuntimeError("run: cannot start process '" + argv[0] +
 		                   "' (not found or not executable).");
 	}
-	::WaitForSingleObject(pi.hProcess, INFINITE);
+	DWORD wait_ms = INFINITE;
+	if (timeout_sec >= 0.0) {
+		wait_ms = static_cast<DWORD>(std::min(timeout_sec * 1000.0,
+		                                      static_cast<double>(INFINITE - 1)));
+	}
+	if (::WaitForSingleObject(pi.hProcess, wait_ms) == WAIT_TIMEOUT) {
+		::TerminateProcess(pi.hProcess, 1);
+		::WaitForSingleObject(pi.hProcess, INFINITE);
+		::CloseHandle(pi.hProcess);
+		::CloseHandle(pi.hThread);
+		std::error_code ec;
+		fs::remove(op, ec);
+		fs::remove(ep, ec);
+		raise_run_timeout(timeout_sec);
+	}
 	DWORD code = 0;
 	::GetExitCodeProcess(pi.hProcess, &code);
 	::CloseHandle(pi.hProcess);
@@ -586,7 +639,7 @@ int run_argv_capture(const std::vector<std::string>& argv,
 #else
 // POSIX：fork + dup2 到临时文件 + execvp（不经 shell）。
 int run_argv_capture(const std::vector<std::string>& argv,
-                     std::string& out, std::string& err) {
+                     std::string& out, std::string& err, double timeout_sec) {
 	const std::string op = make_temp_path("out");
 	const std::string ep = make_temp_path("err");
 
@@ -628,7 +681,39 @@ int run_argv_capture(const std::vector<std::string>& argv,
 	::close(ofd);
 	::close(efd);
 	int status = 0;
-	while (::waitpid(pid, &status, 0) < 0) { /* 被信号打断则重试 */ }
+	bool timed_out = false;
+	if (timeout_sec < 0.0) {
+		while (::waitpid(pid, &status, 0) < 0) { /* 被信号打断则重试 */ }
+	} else {
+		// 限时等待：WNOHANG 轮询 + 5ms 休眠；到期先 SIGTERM，宽限期后 SIGKILL，
+		// 最终一定 waitpid 回收，避免僵尸进程。
+		const auto deadline = std::chrono::steady_clock::now() +
+		                      std::chrono::duration<double>(timeout_sec);
+		for (;;) {
+			const pid_t r = ::waitpid(pid, &status, WNOHANG);
+			if (r == pid) break;
+			if (r < 0 && errno != EINTR) break;
+			if (std::chrono::steady_clock::now() >= deadline) {
+				timed_out = true;
+				::kill(pid, SIGTERM);
+				const auto grace = std::chrono::steady_clock::now() +
+				                   std::chrono::milliseconds(100);
+				for (;;) {
+					const pid_t r2 = ::waitpid(pid, &status, WNOHANG);
+					if (r2 == pid) break;
+					if (r2 < 0 && errno != EINTR) break;
+					if (std::chrono::steady_clock::now() >= grace) {
+						::kill(pid, SIGKILL);
+						break;
+					}
+					std::this_thread::sleep_for(std::chrono::milliseconds(5));
+				}
+				while (::waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+				break;
+			}
+			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		}
+	}
 
 	out = read_all(op);
 	err = read_all(ep);
@@ -636,6 +721,7 @@ int run_argv_capture(const std::vector<std::string>& argv,
 	fs::remove(op, ec);
 	fs::remove(ep, ec);
 
+	if (timed_out) raise_run_timeout(timeout_sec);
 	if (WIFEXITED(status)) return WEXITSTATUS(status);
 	if (WIFSIGNALED(status)) return 128 + WTERMSIG(status);
 	return -1;
@@ -669,16 +755,19 @@ Object* _builtin_system(Object*, FixedList* args, Map* kwargs) {
 Object* _builtin_run(Object*, FixedList* args, Map* kwargs) {
 	static const Extension::ArgTable spec = Extension::CompileArgs("run", {
 		Extension::Arg::Required("command"),
+		Extension::Arg::Optional("timeout"),
 	});
 	Extension::ArgResult r = spec.Bind(args, kwargs);
 	Object* a = r["command"];
+	// 不传 timeout 时为 -1（无限等待），保持原有的阻塞语义。
+	const double timeout_sec = as_timeout_seconds(r["timeout"]);
 
 	std::string out;
 	std::string err;
 	int code = 0;
 
 	if (IsString(a)) {
-		code = run_shell_capture(AsString(a), out, err);
+		code = run_shell_capture(AsString(a), out, err, timeout_sec);
 	} else if (IsType(a, PycpTypeId::List) || IsType(a, PycpTypeId::FixedList)) {
 		std::vector<std::string> argv;
 		if (IsType(a, PycpTypeId::List)) {
@@ -705,7 +794,7 @@ Object* _builtin_run(Object*, FixedList* args, Map* kwargs) {
 		if (argv.empty()) {
 			throw ValueError("run: argv list must not be empty.");
 		}
-		code = run_argv_capture(argv, out, err);
+		code = run_argv_capture(argv, out, err, timeout_sec);
 	} else {
 		throw TypeError("run: argument must be a String or a List of Strings.");
 	}

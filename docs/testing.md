@@ -21,7 +21,11 @@ scripts.
 
 1. VM: `language.pycp`, `operators.pycp`, `objects.pycp`, `modules_stdlib.pycp`
    cover the language, operators, object model, TypeHints, modules, argparse,
-   and stdlib imports. `exceptions.pycp` covers `try` / `catch` / `else`,
+   and stdlib imports. `time_stdlib.pycp` and `os_timeout.pycp` cover the `time`
+   module and `os.run(timeout=)`; `bare_return.pycp` and
+   `multiline_callback.pycp` cover the bare `return` and multi-line callback
+   lexer fixes. `aot_pkg/main.pycp` covers dotted submodule imports.
+   `exceptions.pycp` covers `try` / `catch` / `else`,
    `throw` (including bare re-throw), type unions and the `try?` / `try!` / `try`
    call-site forms.
 2. Preprocessor: `preprocessor.pycp` is run with `pycp -p`; the script checks
@@ -38,9 +42,12 @@ scripts.
    `build/dist/lib` and run as a small C program.
 6. Package roles: `cases/packages/` verifies library import, program import
    rejection, and `-m` rejection for library packages.
-7. AOT: `aot_entry.pycp` and `project/main.pycp` are generated with `pycp -m aot`,
-   built with CMake, and executed. AOT tests only require generation, build, and
-   run to succeed; they do **not** compare VM/AOT output.
+7. AOT: `aot_entry.pycp`, `project/main.pycp`, `aot_exceptions.pycp`,
+   `aot_issue_fixes.pycp` and `aot_pkg/main.pycp` are generated with
+   `pycp -m aot`, built with CMake, and executed. The latter two cover the
+   function-key/closure fixes and package-root re-export rewriting. AOT tests
+   only require generation, build, and run to succeed; they do **not** compare
+   VM/AOT output.
 
 ## Coverage map
 

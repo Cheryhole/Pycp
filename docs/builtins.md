@@ -31,6 +31,7 @@ global `len`, `type`, `range`, etc. — use the corresponding module functions.
 | `maths` | `abs`, `floor`, `ceil`, `round`, `pow`, `divmod`, `sqrt`, `exp`, `log`, `sin`, `cos`, `gcd`, `lcm`, `isqrt`, `factorial`, ... |
 | `os` | `mkdir`, `listdir`, `remove`, `rmdir`, `rename`, `copy`, `move`, `join`, `basename`, `dirname`, `exists`, `is_file`, `is_dir`, `stat`, `size`, `mtime`, `chmod`, `getenv`, `getcwd`, `chdir`, `exe_dir`, `stdlib_dir`, `system`, `run`, `File` |
 | `json` | `load`, `dump` |
+| `time` | `time`, `monotonic`, `sleep` (see below) |
 | `bytecode` | `compile`, `dump`, `eval_manifest`, `load_set`, `aot_config`, `char_code`, `code_char`, `sanitize_module_name` |
 | `ast` | `parse`, `dump`, `type_of` |
 | `argparse` | `ArgumentParser` — pure-Pycp command-line parsing (see [argparse.md](argparse.md)) |
@@ -104,11 +105,17 @@ os.chdir("out")                     // NOTE: also affects module lookup (cwd lay
 os.system("echo hi")                // via shell, inherits stdio -> Integer exit code
 os.run("echo hi")                   // via shell, captured   -> Map{"code","stdout","stderr"}
 os.run(["echo", "hi"])              // argv, NO shell        -> same Map
+os.run("sleep 5", timeout = 0.5)    // kills child, throws pycp.exceptions.TimeoutError
 ```
 
 - `remove` deletes a file (use `rmdir` for an empty directory).
 - `run` accepts a `String` (shell) or a `List` of strings (argv, executed directly
   without a shell); other types raise `TypeError`.
+- `run(..., timeout=seconds)` waits at most the given number of seconds; the child
+  is terminated on expiry and `pycp.exceptions.TimeoutError` is raised. Without
+  `timeout` the call waits indefinitely (the original blocking behaviour).
+- `time.time()` and `time.monotonic()` return `Float` seconds; `time.sleep(sec)`
+  blocks for a non-negative number of seconds.
 - `copy` / `move` / `rename` are non-recursive; `move` uses same-volume rename.
 - Command failures throw `RuntimeError`; `mtime` is epoch seconds.
 

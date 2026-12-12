@@ -1,6 +1,7 @@
 %{
 #include <iostream>
 #include <string>
+#include <vector>
 #include "parser/PycpAstNode.hpp"
 #include "PycpParser.hpp"
 #include "parser/escape_handler.hpp"
@@ -52,6 +53,13 @@ int _line_ret_state = 0;
 //                 `throw` / `try?` / `try!` 之后跟表达式（置 1）。
 int brk_depth = 0;
 int brk_expr_ctx = 0;
+// 花括号种类栈：0 = map 字面量 / 纯表达式括号内的 {，1 = 语句块 {。
+// BRACKET_BODY 默认吞掉所有换行以支撑跨行 list/map；但回调函数体是语句块，
+// 其中的换行必须作为 NEWLINE 返回，否则多行回调的语句分隔符会丢失。
+std::vector<int> brace_kinds;
+/* BRACKET_BODY 里的 `{` 可能是 map 字面量（跟在 =/,/(/[ 之后，brk_expr_ctx=1），
+ * 也可能是语句块（跟在 func(...) / if / try / catch / => 之后，brk_expr_ctx=0）。
+ * 只有语句块内的换行需要作为 NEWLINE 返回，否则多行回调的语句分隔符会丢失。 */
 %}
 
 %option yylineno
@@ -74,21 +82,31 @@ int brk_expr_ctx = 0;
 
 %%
 
-<BRACKET_BODY>"{"	{ brk_depth++; return OP_LBRACE; }
-<BRACKET_BODY>"}"	{ brk_depth--; if (brk_depth == 0) { BEGIN(INITIAL); brk_expr_ctx = 0; } return OP_RBRACE; }
-<BRACKET_BODY>"["	{ brk_depth++; return OP_LBRACKET; }
-<BRACKET_BODY>"]"	{ brk_depth--; if (brk_depth == 0) { BEGIN(INITIAL); brk_expr_ctx = 0; } return OP_RBRACKET; }
-<BRACKET_BODY>"("	{ brk_depth++; return OP_LPARENTHESES; }
-<BRACKET_BODY>")"	{ brk_depth--; if (brk_depth == 0) { BEGIN(INITIAL); brk_expr_ctx = 0; } return OP_RPARENTHESES; }
-<BRACKET_BODY>\n	{ /* 括号内换行被忽略：实现 list/map 跨行定义（Python 风格隐式行续接） */ }
-<BRACKET_BODY>\r\n	{ /* 忽略换行 */ }
-<BRACKET_BODY>\r	{ /* 忽略换行 */ }
+<BRACKET_BODY>"{"	{
+		int kind = (brk_expr_ctx == 0) ? 1 : 0;
+		brace_kinds.push_back(kind);
+		brk_depth++;
+		return OP_LBRACE;
+	}
+<BRACKET_BODY>"}"	{
+		if (!brace_kinds.empty()) { brace_kinds.pop_back(); }
+		brk_depth--;
+		if (brk_depth == 0) { BEGIN(INITIAL); brk_expr_ctx = 0; }
+		return OP_RBRACE;
+	}
+<BRACKET_BODY>"["	{ brk_depth++; brace_kinds.push_back(0); return OP_LBRACKET; }
+<BRACKET_BODY>"]"	{ brk_depth--; if (!brace_kinds.empty()) brace_kinds.pop_back(); if (brk_depth == 0) { BEGIN(INITIAL); brk_expr_ctx = 0; } return OP_RBRACKET; }
+<BRACKET_BODY>"("	{ brk_depth++; brace_kinds.push_back(0); return OP_LPARENTHESES; }
+<BRACKET_BODY>")"	{ brk_depth--; if (!brace_kinds.empty()) brace_kinds.pop_back(); if (brk_depth == 0) { BEGIN(INITIAL); brk_expr_ctx = 0; } return OP_RPARENTHESES; }
+<BRACKET_BODY>\n	{ if (!brace_kinds.empty() && brace_kinds.back() == 1) return NEWLINE; }
+<BRACKET_BODY>\r\n	{ if (!brace_kinds.empty() && brace_kinds.back() == 1) return NEWLINE; }
+<BRACKET_BODY>\r	{ if (!brace_kinds.empty() && brace_kinds.back() == 1) return NEWLINE; }
 <BRACKET_BODY>"//"[^\n]*	{ /* 忽略单行注释 */ }
 <BRACKET_BODY>"/*"	{ _comment_return_state = BRACKET_BODY; BEGIN(COMMENT); }
 <BRACKET_BODY>[ \t]+	{ /* 忽略空白 */ }
 <BRACKET_BODY>":"	{ return OP_COLON; }
 
-func     { return KW_FUNC; }
+func     { brk_expr_ctx = 0; return KW_FUNC; }
 return   { brk_expr_ctx = 1; return KW_RETURN; }
 if       { brk_expr_ctx = 1; return KW_IF; }
 elif     { brk_expr_ctx = 1; return KW_ELIF; }
@@ -211,12 +229,27 @@ throw    { brk_expr_ctx = 1; return KW_THROW; }
 "**"   { brk_expr_ctx = 1; return OP_POWER; }
 "*"    { brk_expr_ctx = 1; return OP_MULTIPLY; }
 "/"    { brk_expr_ctx = 1; return OP_DIVIDE; }
-"("    { brk_depth = 1; brk_expr_ctx = 1; BEGIN(BRACKET_BODY); return OP_LPARENTHESES; }
+"("    { brk_depth = 1; brk_expr_ctx = 1; brace_kinds.push_back(0); BEGIN(BRACKET_BODY); return OP_LPARENTHESES; }
 ")"    { return OP_RPARENTHESES; }
-"["    { brk_depth = 1; brk_expr_ctx = 0; BEGIN(BRACKET_BODY); return OP_LBRACKET; }
+"["    { brk_depth = 1; brk_expr_ctx = 1; brace_kinds.push_back(0); BEGIN(BRACKET_BODY); return OP_LBRACKET; }
 "]"    { return OP_RBRACKET; }
-"{"    { if (brk_expr_ctx != 0) { brk_depth = 1; brk_expr_ctx = 0; BEGIN(BRACKET_BODY); } return OP_LBRACE; }
-"}"    { BEGIN(EXPECT_ELIF); return OP_RBRACE; }
+"{"    {
+	// brk_expr_ctx != 0 → map 字面量：进入 BRACKET_BODY 抑制跨行换行；
+	// 否则是语句块：压入代码括号种类，供其中（含嵌套回调）的换行恢复为 NEWLINE。
+	if (brk_expr_ctx != 0) {
+		brace_kinds.push_back(0);
+		brk_depth = 1; brk_expr_ctx = 0; BEGIN(BRACKET_BODY);
+	} else {
+		brace_kinds.push_back(1);
+	}
+	return OP_LBRACE;
+}
+"}"    {
+	if (!brace_kinds.empty()) { brace_kinds.pop_back(); }
+	brk_expr_ctx = 0;
+	BEGIN(EXPECT_ELIF);
+	return OP_RBRACE;
+}
 
 <EXPECT_ELIF>"elif"/[^a-zA-Z0-9_]	{ BEGIN(INITIAL); return KW_ELIF; }
 <EXPECT_ELIF>"else"/[^a-zA-Z0-9_]	{ BEGIN(INITIAL); return KW_ELSE; }

@@ -1,0 +1,12 @@
+// 裸 return 等价于 return None。
+import io
+
+func early(x: Integer) {
+    if x > 0 { return }
+    return x
+}
+
+let a = early(1)
+let b = early(0)
+io.print("bare return", a == None, b)
+io.print("BARE RETURN PASS")

@@ -3,6 +3,38 @@
 本文件记录 Pycp 语言、运行时与工具链的用户可见变更，最新条目在最前。
 结构参考 [Keep a Changelog](https://keepachangelog.com/)，日期为提交日期（UTC+8）。
 
+## 2026-12-12 — 标准库与 AOT 修复
+
+### 新增
+
+- **`time` 原生标准库**：`time.time()` / `time.monotonic()`（Float 秒）与
+  `time.sleep(sec)`，VM 与 AOT 共用。
+- **`os.run(timeout=秒)`**：不传时保持原有阻塞等待；指定时终止超时子进程并抛
+  `pycp.exceptions.TimeoutError`，返回结构 `{"code","stdout","stderr"}` 不变。
+- **裸 `return`**：等价于 `return None`。
+- `pycp.exceptions.TimeoutError` 构造器与 C++ `TimeoutError` 异常类型。
+
+### 修复
+
+- AOT 外部入口 `from pkg.sub import x` 改为包根重导出：编译期自动改写为
+  `from pkg import x`，包根收集并重导出子模块公开名；VM 侧点号语法不变。
+- AOT 同名 `__initialize__`：函数生成键改为「类.方法」，不再合并到同一实现。
+- AOT 顶层 `let f = func(){}` 按绑定名注册模块属性（此前注册成 `@anonymous` 导致
+  `f()` 不可调用）；函数自身的名字仍为 `@anonymous`，与 VM 一致。
+- 多行匿名回调作为实参：词法器在 `BRACKET_BODY` 中保留语句块内换行，
+  map/普通括号内仍抑制换行。
+- AOT 带关键字实参的调用不再走模块直连快路径（原先会静默丢失 `timeout=` 等参数）；
+  导入模块指针统一加前缀，避免与 C 库符号（如 `time()`）重名。
+- AOT 不再把匿名函数改名成绑定名：`NewFunction` 的显示名取函数表达式自身名字
+  （匿名函数为 `@anonymous`，具名函数保持原名），模块属性名仍为绑定名。
+
+### 文档与边界
+
+- 文档明确仅默认 shared AOT 为受支持路径；macOS 下显式 static 会给非致命提示。
+- 更新 `docs/builtins.md`、`docs/exceptions.md`、`docs/functions.md`、
+  `docs/modules.md`、`docs/aot.md`、`docs/testing.md`、`README.md`。
+- 新增 6 个 VM/AOT 用例，`tests/run.sh` 28 项全通过。
+
 ## 2026-12-06 — `pycp.exceptions` 子模块与点号模块名
 
 ### 新增

@@ -1,0 +1,68 @@
+// AOT 修复回归：顶层 let f = func(){} 注册为模块属性；多个类的同名
+// __initialize__ 各自独立；多行匿名回调可作为实参。
+import io
+import os
+import time
+import pycp
+
+func apply(fn: Object, v: Integer) -> Integer {
+    return fn(v)
+}
+
+let add1 = func(x: Integer) -> Integer {
+    return x + 1
+}
+
+func named(x: Integer) -> Integer {
+    return x * 2
+}
+
+class A {
+    func __initialize__(self) {
+        self.value = 10
+    }
+    func get(self) -> Integer {
+        return self.value
+    }
+}
+
+class B {
+    func __initialize__(self) {
+        self.value = 20
+    }
+    func get(self) -> Integer {
+        return self.value + 1
+    }
+}
+
+let a = A()
+let b = B()
+io.print("classes", a.get(), b.get())
+io.print("closure", add1(5))
+let r = apply(func(x: Integer) {
+    let y = x * 2
+    return y
+}, 3)
+io.print("callback", r)
+// time 模块与 os.run(timeout=) 的关键字实参在 AOT 下同样生效。
+io.print("aot time", time.time() > 0.0)
+let ar = os.run("echo ok", timeout = 2)
+io.print("aot run", ar["code"], ar["stdout"].strip())
+try {
+    os.run("/bin/sh -c 'sleep 5'", timeout = 0.1)
+    io.print("NO TIMEOUT")
+} catch TimeoutError as e {
+    io.print("aot timeout", e.type)
+}
+
+// 绑定名 != 函数名：匿名函数自身名字保持 @anonymous（与 VM 一致），
+// 具名函数保持自身名字；两者都仍可通过绑定名调用。
+let anon_ok = pycp.String(add1).contains("@anonymous")
+let named_ok = pycp.String(named).contains("named") and pycp.String(named).contains("@anonymous") == False
+let call_ok = add1(5) == 6 and named(2) == 4
+if not anon_ok or not named_ok or not call_ok {
+    throw pycp.RuntimeError("function naming mismatch")
+}
+io.print("names", anon_ok, named_ok, call_ok)
+
+io.print("AOT ISSUES PASS")
