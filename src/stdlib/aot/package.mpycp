@@ -306,6 +306,9 @@ func main(argv: List) -> Integer {
 	}
 
 	// 6) 读取源码 -> AST。
+	// 注：上一步的 bytecode.load_set 已经把每个模块完整编译过一遍（取依赖表），
+	// 因此 codegen 的编译期校验（如 `break <value>` 只能出现在 `loop { }` 内、
+	// break/continue 只能在循环内）在 AOT 路径上同样生效，无需在此重复校验。
 	let parsed = {}
 	for nm in names {
 		let rmod = modules_map[nm]

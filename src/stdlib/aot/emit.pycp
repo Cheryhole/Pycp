@@ -39,6 +39,11 @@ func new_ctx(module_name: String, source_path: String, globals: Map) -> Map {
 	ctx["fn_kw"] = {}         // 函数名 -> 是否需要关键字签名（前向声明用）
 	ctx["kw_calls"] = {}      // 函数名 -> 是否存在关键字实参调用点
 	ctx["fn_counter"] = 0        // 全局函数序号计数器（含嵌套函数）
+	// 循环上下文（对齐 codegen 的 LoopCtx）：按层索引记录各层循环的值槽临时名。
+	//   loop_stack : 下标 = 层号；值为值槽名，"" 表示非值循环（loop if / for）
+	//   loop_depth : 当前有效层数（出栈只减深度，按层号覆盖写入）
+	ctx["loop_stack"] = []
+	ctx["loop_depth"] = 0
 	return ctx
 }
 
@@ -46,6 +51,33 @@ func next_temp(ctx: Map) -> String {
 	let i = ctx["temp"]
 	ctx["temp"] = i + 1
 	return "t" + pycp.String(i)
+}
+
+// ---- 循环上下文栈 ----
+// 只在 AOT 发射期使用：决定 `break <value>` 把值写到哪个循环的值槽，
+// 以及该层是否允许带值 break（对齐 codegen 的 LoopCtx::value_loop）。
+// 入栈按 depth 下标写入（列表按需增长），出栈只减深度：List 没有 pop 语义，
+// 且并列的循环会在同一 depth 反复覆盖，故不能用 append 记录层级。
+func loop_push(ctx: Map, value_var: String) -> None {
+	let d = ctx["loop_depth"]
+	if (ctx["loop_stack"].length() > d) {
+		ctx["loop_stack"][d] = value_var
+	} else {
+		ctx["loop_stack"].append(value_var)
+	}
+	ctx["loop_depth"] = d + 1
+}
+
+func loop_pop(ctx: Map) -> None {
+	let d = ctx["loop_depth"]
+	if (d > 0) { ctx["loop_depth"] = d - 1 }
+}
+
+// 栈顶值槽名；不在任何循环内返回 None（"" 表示非值循环）。
+func loop_top(ctx: Map) -> Object {
+	let d = ctx["loop_depth"]
+	if (d == 0) { return None }
+	return ctx["loop_stack"][d - 1]
 }
 
 // 导入模块对应的 C++ 静态指针名：统一加前缀，避免与 C 库符号冲突
@@ -191,6 +223,21 @@ func emit_expr(ctx: Map, e: Object, indent: String, locals_: Map) -> String {
 		}
 		emitln(ctx, indent + "}")
 		return tmp
+	}
+	if (t == "LoopExpression") {
+		// 无限循环表达式 `loop { ... }`：值槽 + `while (true)`。
+		// 与解释器一致：表达式的值即本层 break 给出的值（裸 break 为 None）。
+		//   值槽初值直接借用 None 单例（不入池）；
+		//   带值 break 统一写成 `tN = __scope.retain(<expr>); break;`（见 emit_stmt）；
+		//   循环结束后 __scope.retain(tN) 即表达式结果。
+		let val = next_temp(ctx)
+		emitln(ctx, indent + "Pycp::Object* " + val + " = Pycp::None::instance;")
+		loop_push(ctx, val)
+		emitln(ctx, indent + "while (true) {")
+		emit_block(ctx, e.body, indent + "    ", locals_)
+		emitln(ctx, indent + "}")
+		loop_pop(ctx)
+		return "__scope.retain(" + val + ")"
 	}
 	// 不支持的表达式：编译期明确报错。
 	emitln(ctx, indent + "// aot: unsupported expression " + t)
@@ -352,6 +399,11 @@ func block_terminates(block: Object) -> Boolean {
 }
 
 func emit_function(ctx: Map, fn: Object, idx: Integer, fn_name: String, indent: String) -> None {
+	// 函数体是独立的控制流边界：其中的 break/continue 属于本函数自己的循环，
+	// 不得穿到外层循环（对齐 codegen 的 LoopStackGuard）。故进入前清空循环
+	// 上下文，退出时恢复——否则闭包内的 break 会错写成外层循环的值槽赋值。
+	let saved_loop_depth = ctx["loop_depth"]
+	ctx["loop_depth"] = 0
 	let specs = function_specs(fn)
 	let analysis = analyze_function(fn, ctx["globals"], None)
 	let locals_ = analysis["locals"]
@@ -423,6 +475,7 @@ func emit_function(ctx: Map, fn: Object, idx: Integer, fn_name: String, indent: 
 		emitln(ctx, indent + "return Pycp::None::instance;")
 	}
 	emitln(ctx, "}")
+	ctx["loop_depth"] = saved_loop_depth
 }
 
 // 语句块发射。
@@ -479,10 +532,13 @@ func emit_stmt(ctx: Map, st: Object, indent: String, locals_: Map) -> None {
 	} elif (t == "ForeachStatement") {
 		emit_foreach(ctx, st, indent, locals_)
 	} elif (t == "LoopStatement") {
+		// `loop if <cond> { }`（while 语义）：非值循环，break 不带值。
 		emitln(ctx, indent + "while (true) {")
 		let cond = emit_expr(ctx, st.cond_expr, indent + "    ", locals_)
 		emitln(ctx, indent + "    if (Pycp::is_true(" + cond + ") == false) { break; }")
+		loop_push(ctx, "")
 		emit_block(ctx, st.body, indent + "    ", locals_)
+		loop_pop(ctx)
 		emitln(ctx, indent + "}")
 	} elif (t == "TryStatement") {
 		emit_try(ctx, st, indent, locals_)
@@ -495,8 +551,26 @@ func emit_stmt(ctx: Map, st: Object, indent: String, locals_: Map) -> None {
 			emitln(ctx, indent + "throw Pycp::AotSupport::RaiseInstance(" + v + ", " + src_lit(ctx) + ", " + pycp.String(st.lineno) + ");")
 		}
 	} elif (t == "BreakStatement") {
+		// 值语义：带值 break 先把值写入本层循环的值槽，再由 C++ break 退出。
+		// 带值 break 仅 `loop { }`（值循环）允许；非法写法已由生成前的
+		// bytecode.load_set（内部走 codegen）报错，这里再断言一次仅作防御，
+		// 避免将来绕过该编译步骤时静默产出错误代码。
+		let lp = loop_top(ctx)
+		if (lp == None) {
+			throw pycp.exceptions.ValueError("break is only allowed inside a loop.")
+		}
+		if (st.value != None) {
+			if (pycp.String(lp) == "") {
+				throw pycp.exceptions.ValueError("break with a value is only allowed inside a 'loop { }' loop.")
+			}
+			let v = emit_expr(ctx, st.value, indent, locals_)
+			emitln(ctx, indent + pycp.String(lp) + " = __scope.retain(" + v + ");")
+		}
 		emitln(ctx, indent + "break;")
 	} elif (t == "ContinueStatement") {
+		if (loop_top(ctx) == None) {
+			throw pycp.exceptions.ValueError("continue is only allowed inside a loop.")
+		}
 		emitln(ctx, indent + "continue;")
 	} else {
 		emitln(ctx, indent + "// aot: unsupported statement " + t)
@@ -603,7 +677,9 @@ func emit_foreach(ctx: Map, st: Object, indent: String, locals_: Map) -> None {
 	} else {
 		emitln(ctx, indent + "    self[" + cpp_string_literal(pycp.String(st.var_name)) + "] = __scope.retain(" + loopvar + ");")
 	}
+	loop_push(ctx, "")
 	emit_block(ctx, st.body, indent + "    ", locals_)
+	loop_pop(ctx)
 	emitln(ctx, indent + "}")
 }
 
@@ -691,10 +767,14 @@ func emit_class(ctx: Map, cdef: Object, idx: Integer) -> None {
 		emitln(ctx, "    Pycp::OwnedScope __scope;")
 		emitln(ctx, "    Pycp::AotSupport::FrameGuard __pycp_frame(" + src_lit(ctx) + ", \"__init_defaults__\");")
 		let locals_ = {}
+		// 成员默认值同样是独立控制流边界：清空循环上下文（防御性，通常已为 0）。
+		let saved_loop_depth2 = ctx["loop_depth"]
+		ctx["loop_depth"] = 0
 		for mv in inits {
 			let v = emit_expr(ctx, mv.value, "    ", locals_)
 			emitln(ctx, "    Pycp::SetAttr(__scope.retain(self), " + cpp_string_literal(pycp.String(mv.name)) + ", " + v + ");")
 		}
+		ctx["loop_depth"] = saved_loop_depth2
 		emitln(ctx, "    return Pycp::None::instance;")
 		emitln(ctx, "}")
 		emitln(ctx, "")

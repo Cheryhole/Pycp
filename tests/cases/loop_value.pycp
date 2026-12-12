@@ -1,0 +1,75 @@
+// loop 表达式值语义（VM 与 AOT 必须逐字节一致）：
+//   `loop { }` 是表达式，其值即本层 break 给出的值；裸 break 得 None。
+import io
+import pycp
+
+// 1) 基本：break 带值即 loop 表达式的值
+let n = 0
+let result = loop {
+    n = n + 1
+    if n >= 5 { break n }
+}
+io.print("result", result)
+
+// 2) 裸 break -> None
+let v = loop { break }
+io.print("bare", v == None)
+
+// 3) break 在 try 内：值不受 try/catch 影响
+let a = loop {
+    try {
+        break 7
+    } catch {
+        io.print("never")
+    }
+}
+io.print("in-try", a)
+
+// 4) continue 跳到下一轮，不改变最终 break 的值
+let i = 0
+let total = 0
+let r2 = loop {
+    i = i + 1
+    if i < 3 { continue }
+    total = total + i
+    break i * 10
+}
+io.print("continue", r2, total)
+
+// 5) 语句位置：loop 的值被丢弃，循环本身照常执行
+let cnt = 0
+loop {
+    cnt = cnt + 1
+    if cnt == 2 { break cnt }
+}
+io.print("stmt", cnt)
+
+// 6) loop 表达式在 for 体内反复求值：每轮都是独立的值槽
+let acc = []
+for k in pycp.range(0, 3) {
+    let m = loop { break k + 100 }
+    acc.append(m)
+}
+io.print("repeated", acc)
+
+// 7) break 值表达式的求值语句必须被发射：io.print 恰好执行一次
+let s = loop {
+    break io.print("eval")
+}
+io.print("side", s == None)
+
+// 8) break 值可以是函数调用
+func double(x: Integer) -> Integer {
+    return x * 2
+}
+let d = loop { break double(21) }
+io.print("call", d)
+
+// 9) 嵌套 loop：内层的值参与外层 break 值
+let outer = loop {
+    let inner = loop { break 3 }
+    break inner + 1
+}
+io.print("nested", outer)
+
+io.print("LOOP VALUE PASS")

@@ -59,12 +59,6 @@ for n in pycp.range(0, 11, 2) {
 }
 ```
 
-- **Renamed (2026-10-11)**: the earlier keyword `repeat` was renamed to `loop`
-  (`repeat if` → `loop if`). `repeat`, `to` and `by` are now ordinary identifiers.
-- **Removed counting forms**: `repeat <N> { }`, `repeat <N> as <i> { }` and the range
-  forms `repeat from <a> to <b> [by <s>] [as <i>]` no longer parse — write
-  `for i in pycp.range(N)` instead.
-
 ## loop as an expression: `break <value>`
 
 `loop { }` is an **expression**. Its value is the value given to `break` (Rust-style):
@@ -86,9 +80,9 @@ io.print(v == None)       // True
   inside a 'loop { }' loop.`), matching Rust's restriction on `while` / `for`.
 - `break` without a value inside `loop { }` yields `None`.
 - Used as a statement (not assigned), the `loop { }` value is discarded.
-- AOT limitation: the current generator does not lower `break <value>` results
-  correctly; interpreted code follows the semantics above, but generated C++
-  currently yields `None`. See [aot.md](aot.md).
+- AOT lowers this the same way (a per-loop value slot plus a native loop), and the
+  invalid forms above abort AOT generation with the same diagnostic. See
+  [aot.md](aot.md).
 
 ## for ... in
 

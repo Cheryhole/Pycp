@@ -32,6 +32,7 @@ run_vm() {
 
 echo "== 1) VM: language / operators / objects / stdlib =="
 run_vm "语言基础" language.pycp "LANGUAGE PASS"
+run_vm "loop 表达式值语义" loop_value.pycp "LOOP VALUE PASS"
 run_vm "运算符与优先级" operators.pycp "OPERATORS PASS"
 run_vm "函数/类/装饰器/TypeHint" objects.pycp "OBJECTS PASS"
 run_vm "模块与标准库" modules_stdlib.pycp "MODULES PASS"
@@ -93,6 +94,30 @@ if [[ $bt_rc -ne 0 && "$bt_out" == *"bare 'throw'"* ]]; then
 	ok "裸 throw 仅限 catch 内"
 else
 	bad "裸 throw 仅限 catch 内" "rc=$bt_rc" "$bt_out"
+fi
+
+# `break <value>` 仅 loop { } 允许：解释器在编译期报错，AOT 在生成期报同样的错。
+# 负例写入 $WORK（不放进 tests/，避免被 pycp-aot-equiv 的 glob 收集成 SKIP）。
+bad_lv="$WORK/bad_break_value.pycp"
+cat >"$bad_lv" <<'EOF'
+let c = True
+loop if c {
+    break 1
+}
+EOF
+lv_out="$("$PYCP" "$bad_lv" 2>&1)"; lv_rc=$?
+if [[ $lv_rc -ne 0 && "$lv_out" == *"break with a value is only allowed"* ]]; then
+	ok "break 带值仅限 loop { }（解释器）"
+else
+	bad "break 带值仅限 loop { }（解释器）" "rc=$lv_rc" "$lv_out"
+fi
+
+lv_aot_out="$("$PYCP" -m aot "$bad_lv" "$WORK/bad_break_value_aot" 2>&1)"; lv_aot_rc=$?
+# AOT 生成前会经 bytecode.load_set 完整编译一遍，故 codegen 的编译期校验同样生效。
+if [[ $lv_aot_rc -ne 0 && "$lv_aot_out" == *"break with a value is only allowed"* ]]; then
+	ok "break 带值仅限 loop { }（AOT）"
+else
+	bad "break 带值仅限 loop { }（AOT）" "rc=$lv_aot_rc" "$lv_aot_out"
 fi
 
 echo "== 4) REPL =="

@@ -49,10 +49,35 @@ constant pool, module access uses `GetAttr` + `Pycp::Call`, closures use
 (`as_library()`) are the opposite: they can be imported but cannot be run with
 `-m`.
 
-## Known limitation
+## Loops and `break <value>`
 
-`loop { break value }` expression values are not lowered correctly by the
-current generator. This is documented here rather than hidden.
+`loop { }` is an expression, so the generator lowers it to a value slot plus a
+native `while (true)` loop:
+
+```cpp
+Pycp::Object* t3 = Pycp::None::instance;   // 值槽：借用 None 单例
+while (true) {
+    /* body：带值 break 先写槽再 break */
+    // break <expr>  ->  t3 = __scope.retain(<expr>); break;
+    // break         ->  break;
+}
+// 表达式值
+__scope.retain(t3)
+```
+
+A per-function loop stack records which enclosing loop a `break` belongs to, so
+nested `loop { }` / `loop if` / `for` each write (or do not write) their own slot
+and C++ `break` keeps targeting the innermost loop, matching the interpreter.
+Function bodies (including closures and methods) reset that stack, so a `break`
+inside a nested function never binds to an outer loop — same rule as the VM.
+
+The codegen-side `break` / `continue` rules still apply to AOT: generation first
+runs `bytecode.load_set` (which compiles every module to read its imports), so
+`break`/`continue` outside a loop or `break <value>` inside `loop if` / `for`
+abort generation with the same diagnostic as the interpreter instead of
+producing wrong code. The emitter additionally asserts the same invariant, so a
+future change that skips that compile step cannot silently emit a stray
+`break`.
 
 ## Validation
 
