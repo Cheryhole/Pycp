@@ -153,12 +153,8 @@ In practice the AOT compiler itself (`src/stdlib/aot`) accumulates generated C++
 through `StringStream`: `out = out + …` becomes `out << …`, turning repeated
 immutable-string concatenation into amortised linear appends.
 
-`StringStream` is also the lowering target of **f-string literals**
-(see [literals.md](literals.md#f-strings-interpolated-strings)): the compiler
-turns `f"a{x}b"` into `stream << "a" << x << "b"` plus `str()`, so `<<`'s
-`__string__()` conversion is what defines f-string value formatting. Nothing in
-this module's API is special-cased for f-strings; the interpreter and the AOT
-backend emit the same calls you would write by hand.
+`StringStream` is also the lowering target of f-string literals; see
+[literals.md](literals.md#f-strings-interpolated-strings).
 
 ## Quirks
 

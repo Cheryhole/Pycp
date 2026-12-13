@@ -16,7 +16,7 @@ Pycp 是一个 **Python-like 语言** 的编译器与解释器，使用 C++17 �
 | 模块系统 | 源码优先的动态 `import`、模块文件夹（package）、原生扩展加载 |
 | AOT | `pycp -m aot` 从 AST 结构化生成依赖 Pycp 运行时的 C++ 项目 |
 
-完整语言与工具链文档见 [docs/README.md](docs/README.md)；语言与运行时的用户可见变更见 [CHANGELOG.md](CHANGELOG.md)。
+完整语言与工具链文档见 [docs/README.md](docs/README.md)。
 
 ## 依赖与构建
 
@@ -103,7 +103,7 @@ AOT 经 `-m aot` 进入：`pycp -m aot <entry.pycp | 模块文件夹> [out_dir] 
 - 注释：`//` 与 `/* */`；`#` 是**预处理指令**而非注释。
 - 字符串：仅双引号 `"..."`；转义 `\n \t \r \0 \\ \" \xHH \uXXXX`。
 - 数值：整数 `[0-9]+`、十六进制 `0x..`、浮点 `[0-9]+\.[0-9]+`；后缀 `f/F`→Float、`d/D`→Decimal。
-- 运算符：算术 `+ - * /`、幂 `**`、一元负 `-`；位移 `<<` `>>`（优先级低于加减、高于比较；仅 `Integer` 实现，语义对齐 Python：负移位报 `ValueError`、移位 ≥64 饱和为 `0`/`-1`、负数右移为算术移位）；比较 `< <= > >= == !=`。
+- 运算符：算术 `+ - * /`、幂 `**`、一元负 `-`；位移 `<<` `>>`（优先级低于加减、高于比较；`Integer` 实现位移语义，`sstream.StringStream` 以 `<<` 表示追加并返回流自身）；比较 `< <= > >= == !=`。
 - 逻辑运算符为关键字 `and` / `or`（短路、Python 语义：返回操作数本身；无 `&&`/`||`），另有前缀 `not` / `!`；优先级 `or` < `and` < `not` < 比较。无 `//` 整除（用 `maths.floor(a/b)`）。
 
 ### 控制流与函数
@@ -244,8 +244,8 @@ src/
 ## 测试
 
 ```bash
-# 解释器回归
-bash tests/modules/import_tests/run.sh
-# AOT / 解释器一致性对比（shared 与 static 各跑一遍，逐字节比对）
+# 主套件：解释器功能与 AOT 生成/构建/运行
+bash tests/run.sh
+# 可选一致性检查：解释器与 AOT 输出逐字节对比（shared 与 static）
 cmake --build build --target pycp-aot-equiv
 ```

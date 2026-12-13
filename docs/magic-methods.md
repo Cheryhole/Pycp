@@ -95,8 +95,8 @@ io.print(v)   // (4, 6)
 
 ## Quirks
 
-- Equality (`==` / `!=`) should return a `Boolean`; ordering comparisons return an
-  `Integer` `1` / `0` — see [operators.md](operators.md).
+- All comparison operators (`==`, `!=`, `<`, `<=`, `>`, `>=`) return a `Boolean`
+  — see [operators.md](operators.md).
 - `__raw_string__` is used when a value appears inside a container's rendered form,
   while `__string__` is used for `print` of the value directly.
 - Numeric types do **not** define arithmetic magic methods of their own; math lives in

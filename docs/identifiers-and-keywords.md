@@ -22,13 +22,9 @@ delete  for  in  or  and  not  of
 try  catch  throw
 ```
 
-> **Released (2026-10-11)**: `repeat`, `to` and `by` are no longer reserved — they are
-> ordinary identifiers now. `repeat if` was renamed to `loop if`, and the
-> `repeat ... from a to b [by s] [as i]` counting/range forms were removed (use
-> `for i in pycp.range(...)` — see [control-flow.md](control-flow.md)).
->
-> `as` is used **only** by import aliases (`import a as b`,
-> `from a import b as c`).
+`repeat`, `to` and `by` are ordinary identifiers. Use `loop if` and
+`for i in pycp.range(...)` (see [control-flow.md](control-flow.md)).
+`as` is used only by import aliases.
 
 ## Not keywords (common pitfalls)
 

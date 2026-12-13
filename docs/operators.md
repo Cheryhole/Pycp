@@ -216,10 +216,13 @@ Because `not` is looser than comparison, `not 2 == 1` parses as `not (2 == 1)`.
 Because `and` binds tighter than `or`, `True or False and False` parses as
 `True or (False and False)` and evaluates to `True`.
 
+Comparison chaining is supported, but it is ordinary left-associative parsing:
+`a < b < c` evaluates as `(a < b) < c`, not Python's short-circuit chain.
+
 ## Not supported
 
 - Modulo: `%`.
 - Unary bitwise complement: `~`.
 - Augmented assignment: `+=` `-=` etc. (see [variables-and-assignment.md](variables-and-assignment.md)).
-- The ternary `a if c else b`. Comparison chaining (`a < b < c`) is supported.
+- The ternary `a if c else b`.
 - `not in` — write `not (a in b)` instead.

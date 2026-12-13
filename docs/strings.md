@@ -12,9 +12,8 @@ s.substr(1, 4)      // "bcd"
 s.substr(-3)        // "def"
 ```
 
-Interpolated string literals (`f"..."`) are covered in
-[literals.md](literals.md#f-strings-interpolated-strings); they are lowered to
-`sstream.StringStream` appends, so any object's `__string__()` participates.
+Interpolated string literals (`f"..."`) use the ordinary String protocol; see
+[literals.md](literals.md#f-strings-interpolated-strings).
 
 ## Methods
 

@@ -119,7 +119,7 @@ r[-1]                              // 8
 ```
 
 - Three forms: `range(stop)` / `range(start, stop)` / `range(start, stop, step)`.
-- `stop` is **exclusive** (the removed `repeat from ... to ...` was inclusive).
+- `stop` is **exclusive**.
 - `step` may be negative; `step == 0` raises `ValueError`; an out-of-range index
   raises `IndexError`; non-integer arguments raise `TypeError`.
 - The same object can be iterated repeatedly (each `for` gets a fresh iterator).
