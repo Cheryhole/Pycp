@@ -1,0 +1,84 @@
+// f-string 语义（VM 与 AOT 必须逐字节一致）：
+//   f"..." 是表达式，插值按源码顺序求值一次并追加，结果类型为 String。
+//   插值内如需字符串字面量，用 \" 作为定界符（插值本身在 f-string 之内）。
+import io
+import pycp
+
+// 1) 基础插值与顺序
+let name = "world"
+let age = 42
+io.print(f"hi {name}, age {age}")
+
+// 2) 花括号转义
+io.print(f"open {{ brace and close }} brace")
+
+// 3) 空 f-string 与纯字面量 f-string（编译期折叠为普通字符串）
+io.print("[" + f"" + "]")
+io.print(f"no interp at all")
+
+// 4) 表达式：算术优先级 / 比较 / 位移 / 逻辑非
+let flag = False
+io.print(f"{1 + 2 * 3} {1 < 2} {1 << 3} {!flag}")
+
+// 5) 容器、下标、方法链（插值内的字符串用 \" 定界）
+let items = [10, 20, 30]
+let table = {"k": 7}
+io.print(f"{items[1]} {table[\"k\"]} {items.length()}")
+
+// 6) 插值内直接写字符串字面量
+io.print(f"{\"quoted\" + \"!\"}")
+
+// 7) 插值内的调用按源码顺序求值（副作用顺序可见）
+func step(tag: String, v: Integer) -> Integer {
+    io.print("step", tag)
+    return v
+}
+io.print(f"{step(\"a\", 1)}-{step(\"b\", 2)}")
+
+// 8) 闭包捕获：插值内的自由变量必须被捕获（AOT 经 FrameContext 取值）
+func make(prefix: String, suffix: String) -> Function {
+    return func() {
+        return f"{prefix}#{suffix}"
+    }
+}
+let tag = make("job", "!")
+io.print(tag())
+io.print(tag())
+
+// 9) 循环内反复求值：每轮独立
+let out = []
+for i in pycp.range(0, 3) {
+    out.append(f"i={i}")
+}
+io.print(out)
+
+// 10) 嵌套在括号 / 列表 / 调用实参里
+io.print((f"[{1 + 1}]"))
+io.print([f"a{1}", f"b{2}"])
+io.print(f"x{1}", f"y{2}")
+
+// 11) 插值内出现 map 字面量（冒号在更深层，不触发格式说明符报错）
+io.print(f"{ {\"k\": 1}[\"k\"] }")
+
+// 12) 类方法内使用（AOT 走 self 代理与模块命名空间两种取值）
+class Box {
+    func __initialize__(self) {
+        self.value = 3
+    }
+    func describe(self) -> String {
+        return f"box({self.value})"
+    }
+}
+let bx = Box()
+io.print(bx.describe())
+
+// 13) try 语句内使用
+let t = ""
+try {
+    t = f"ok {1}"
+} catch {
+    t = "bad"
+}
+io.print(t)
+
+io.print("FSTRING PASS")

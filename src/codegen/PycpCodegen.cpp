@@ -367,6 +367,57 @@ static void compile_expr(Emitter& em, Expression* e, Scope& scope) {
 			em.emit(Op::LOAD_CONST, static_cast<int32_t>(em.intern_string(*lit->value)));
 			break;
 		}
+		case NodeType::FSTRING_LITERAL: {
+			// f-string 降级：纯字面量折叠为单条常量；含插值时发射
+			//   ss = sstream.StringStream()
+			//   ss << <片段> ...          （每片段：LOAD_VAR ss; 值; LSHIFT; POP_TOP）
+			//   ss.str()                  （表达式结果）
+			// `<<` 返回流自身且持有新引用，故每步 POP_TOP 配对释放。
+			// 流对象用帧内临时量（$ 前缀，源码不可见），与 for 循环临时量同策略。
+			FStringLiteral* fs = static_cast<FStringLiteral*>(e);
+			std::string folded;
+			bool only_text = true;
+			if (fs->parts != nullptr) {
+				for (const FStringPart& part : *fs->parts) {
+					if (!part.is_text) { only_text = false; break; }
+					if (part.text != nullptr) folded += *part.text;
+				}
+			}
+			if (only_text) {
+				em.emit(Op::LOAD_CONST,
+				        static_cast<int32_t>(em.intern_string(folded)));
+				break;
+			}
+			const std::string ss = em.new_temp("fstr");
+			scope.add(ss);
+			const std::size_t ss_idx = em.intern_name(ss);
+			em.emit(Op::LOAD_MODULE,
+			        static_cast<int32_t>(em.intern_import("sstream")));
+			em.emit(Op::LOAD_ATTR,
+			        static_cast<int32_t>(em.intern_name("StringStream")));
+			em.emit(Op::CALL, 0);
+			em.emit(Op::STORE_VAR, static_cast<int32_t>(ss_idx));
+			if (fs->parts != nullptr) {
+				for (const FStringPart& part : *fs->parts) {
+					em.emit(Op::LOAD_VAR, static_cast<int32_t>(ss_idx));
+					if (part.is_text) {
+						em.emit(Op::LOAD_CONST, static_cast<int32_t>(
+							em.intern_string(part.text != nullptr ? *part.text
+							                                      : std::string())));
+					} else if (part.expr != nullptr) {
+						compile_expr(em, part.expr, scope);
+					} else {
+						em.emit(Op::LOAD_NONE);
+					}
+					em.emit(Op::BINARY_LSHIFT);
+					em.emit(Op::POP_TOP);
+				}
+			}
+			em.emit(Op::LOAD_VAR, static_cast<int32_t>(ss_idx));
+			em.emit(Op::LOAD_ATTR, static_cast<int32_t>(em.intern_name("str")));
+			em.emit(Op::CALL, 0);
+			break;
+		}
 		case NodeType::NONE_LITERAL: {
 			em.emit(Op::LOAD_CONST, static_cast<int32_t>(em.intern_none()));
 			break;

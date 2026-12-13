@@ -57,7 +57,8 @@ enum class NodeType : uint16_t {
 	TRY_STATEMENT = 41,        // `try { } catch ... [else { }]`
 	THROW_STATEMENT = 42,      // `throw <expr>` / 裸 `throw`（重抛）
 	TRY_EXPRESSION = 43,       // `try <postfix>` / `try? <postfix>` / `try! <postfix>`
-	TRY_CLAUSE = 44            // try 的单个 catch 子句
+	TRY_CLAUSE = 44,           // try 的单个 catch 子句
+	FSTRING_LITERAL = 45       // `f"..."` / `F"..."` 字面量（片段列表）
 };
 
 enum class UnaryOp : uint16_t {
@@ -500,6 +501,30 @@ struct StringLiteral : Literal {
 	~StringLiteral() override;
 
 	NodeType get_type() const override { return NodeType::STRING_LITERAL; }
+	std::string to_string() const override;
+};
+
+// ============================================================
+// f-string 字面量节点（f"..." / F"..."）
+// ============================================================
+// 片段语义：按源码顺序交替出现「字面量文本」与「插值表达式」，例如
+//   f"用户 {name} 年龄 {age}"
+//   -> [text:"用户 ", expr:name, text:" 年龄 ", expr:age]
+// 注意：{{ / }} 已在词法层解码为单个花括号，故文本片段中出现的 `{`/`}`
+// 就是字面量花括号，无需二次处理。
+struct FStringPart {
+	bool is_text;          // true: text 有效；false: expr 有效
+	std::string* text;     // owning（is_text 时）
+	Expression* expr;      // owning（!is_text 时）
+};
+
+struct FStringLiteral : Expression {
+	std::vector<FStringPart>* parts;   // owning
+
+	explicit FStringLiteral(std::vector<FStringPart>* p, int line = -1);
+	~FStringLiteral() override;
+
+	NodeType get_type() const override { return NodeType::FSTRING_LITERAL; }
 	std::string to_string() const override;
 };
 

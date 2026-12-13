@@ -33,6 +33,7 @@ run_vm() {
 echo "== 1) VM: language / operators / objects / stdlib =="
 run_vm "语言基础" language.pycp "LANGUAGE PASS"
 run_vm "loop 表达式值语义" loop_value.pycp "LOOP VALUE PASS"
+run_vm "f-string 插值" fstring.pycp "FSTRING PASS"
 run_vm "运算符与优先级" operators.pycp "OPERATORS PASS"
 run_vm "函数/类/装饰器/TypeHint" objects.pycp "OBJECTS PASS"
 run_vm "模块与标准库" modules_stdlib.pycp "MODULES PASS"
@@ -42,6 +43,7 @@ run_vm "os.run 超时" os_timeout.pycp "OS TIMEOUT PASS"
 run_vm "裸 return" bare_return.pycp "BARE RETURN PASS"
 run_vm "多行回调实参" multiline_callback.pycp "CALLBACK PASS"
 run_vm "AOT 函数名与闭包" aot_issue_fixes.pycp "AOT ISSUES PASS"
+run_vm "AOT 模块状态（顶层赋值/类）" aot_module_state.pycp "MODULE STATE PASS"
 run_vm "包子模块导入" aot_pkg/main.pycp "AOT PKG PASS"
 
 echo "== 2) Preprocessor =="
@@ -120,6 +122,28 @@ else
 	bad "break 带值仅限 loop { }（AOT）" "rc=$lv_aot_rc" "$lv_aot_out"
 fi
 
+# f-string 诊断：首版限制都在编译期报 SyntaxError（词法/语法层），逐条断言文案。
+# 负例写入 $WORK，不放进 tests/（避免被 pycp-aot-equiv 的 glob 收集成 SKIP）。
+fstr_case() {
+	local name="$1" src="$2" expect="$3"
+	printf '%s\n' "$src" >"$WORK/fstr_bad.pycp"
+	local out rc
+	out="$("$PYCP" "$WORK/fstr_bad.pycp" 2>&1)"; rc=$?
+	if [[ $rc -ne 0 && "$out" == *"$expect"* ]]; then ok "f-string 诊断：$name"
+	else bad "f-string 诊断：$name" "rc=$rc" "$out"; fi
+}
+fstr_case "未闭合插值" 'io.print(f"{1")' "unterminated f-string interpolation."
+fstr_case "空插值" 'io.print(f"{}")' "empty expression in f-string interpolation."
+fstr_case "转换后缀" 'let a = 1
+io.print(f"{a!s}")' "conversion specifiers (!s / !r) are not supported"
+fstr_case "格式说明符" 'let a = 1
+io.print(f"{a:d}")' "format specifiers are not supported"
+fstr_case "单右花括号" 'io.print(f"}")' "single '}' in f-string"
+fstr_case "嵌套 f-string" 'io.print(f"{f"x"}")' "nested f-strings are not supported."
+fstr_case "跨行" 'io.print(f"a
+b")' "f-string literals must be single-line."
+fstr_case "块表达式插值" 'io.print(f"{loop { break 1 }}")' "block expressions"
+
 echo "== 4) REPL =="
 repl_out="$("$PYCP" <"$CASES/repl_input.txt" 2>&1)"; repl_rc=$?
 if [[ $repl_rc -eq 0 && "$repl_out" == *"REPL PASS"* ]]; then ok "REPL"
@@ -182,6 +206,7 @@ build_aot "aot_entry.pycp" "$WORK/aot_entry" "aot_entry" "AOT PASS" "--show-impo
 build_aot "project/main.pycp" "$WORK/aot_project" "main" "AOT PROJECT PASS" "--compile-modules=static"
 build_aot "aot_exceptions.pycp" "$WORK/aot_exceptions" "aot_exceptions" "AOT EXCEPTIONS PASS"
 build_aot "aot_issue_fixes.pycp" "$WORK/aot_issue_fixes" "aot_issue_fixes" "AOT ISSUES PASS"
+build_aot "aot_module_state.pycp" "$WORK/aot_module_state" "aot_module_state" "MODULE STATE PASS"
 build_aot "aot_pkg/main.pycp" "$WORK/aot_pkg" "main" "AOT PKG PASS"
 
 echo ""

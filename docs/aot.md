@@ -49,6 +49,48 @@ constant pool, module access uses `GetAttr` + `Pycp::Call`, closures use
 (`as_library()`) are the opposite: they can be imported but cannot be run with
 `-m`.
 
+## f-strings
+
+`f"..."` literals are lowered exactly like the interpreter lowers them: to a
+`StringStream` construction, one `__left_shift__` (`<<`) per fragment, and a
+final `str()`.
+
+```cpp
+Pycp::Object* t0 = __scope.own(Pycp::Call(pycp_mod__24fstr_sstream, "StringStream"));
+(void)__scope.own(Pycp::LShift(t0, __scope.retain(g_c[2])));   // 文本片段（常量池）
+(void)__scope.own(Pycp::LShift(t0, <expr>));                   // 插值表达式
+__scope.own(Pycp::Call(t0, "str"))                             // 表达式结果
+```
+
+- Fragments with no interpolation (`f""`, `f"plain"`) fold into one ordinary
+  string constant, so no stream is created at run time.
+- The generator detects `FStringLiteral` during its module prescan and registers
+  `sstream` as a hidden import binding (`"$fstr_sstream"`), which is emitted like
+  any other module import (`static Pycp::Module*` + `ImportModule` + null check).
+  The `$` prefix cannot appear in Pycp identifiers, so the binding is invisible to
+  user code and source files need no `import sstream`.
+- Fragment expressions are part of the AST exposed by the `ast` module
+  (`FStringLiteral` / `FStringPart`), so `symbols.pycp`'s use/free-variable
+  walkers see names inside `{...}`; closures therefore capture them correctly.
+
+## Statements, classes and function symbols
+
+- Module-level `obj.attr = v` / `obj[i] = v` lower to `Pycp::SetAttr` /
+  `Pycp::SetItem` inside the module initialiser, exactly like the same statement
+  inside a function. Operands are evaluated in interpreter order — attribute:
+  base → value, index: base → index → value — so side effects observed by a
+  generated binary match the interpreter.
+- Every class is registered once during the module prescan (`ctx["class_index"]`),
+  so each class yields one `make_class_N` and at most one `__init_defaults__`.
+  Member defaults (`x = expr`) are emitted as that implicit method and are
+  evaluated per instantiation, before `__initialize__`, matching the runtime's
+  `Class::instantiate`.
+- `pycp_fn_N` numbers come from a single monotonic allocator
+  (`alloc_fn_idx`) shared by module functions, class methods, closures and the
+  implicit `__init_defaults__`. Mixing independent "count of what has been
+  emitted" formulas used to hand the same number to a closure and a class
+  default method, producing `redefinition of 'pycp_fn_N'`.
+
 ## Loops and `break <value>`
 
 `loop { }` is an expression, so the generator lowers it to a value slot plus a

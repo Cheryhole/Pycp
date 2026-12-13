@@ -31,6 +31,55 @@ let path = "C:/temp/out.txt"
 
 Unknown escape sequences are kept verbatim (backslash + character) without error.
 
+### f-strings (interpolated strings)
+
+An `f` (or `F`) immediately before the opening quote makes the literal an
+**f-string**: an expression of type `String` whose `{...}` placeholders are
+evaluated at run time.
+
+```pycp
+let name = "world"
+let age = 42
+io.print(f"hi {name}, age {age}")     # hi world, age 42
+io.print(f"{1 + 2 * 3}")             # 7
+io.print(f"open {{ brace")           # open { brace
+```
+
+Semantics:
+
+- Placeholders are evaluated **once each, left to right**; every value is
+  converted with `__string__()` (via `sstream.StringStream`, which is what the
+  literal is lowered to), so a `__string__()` that returns a non-`String` raises
+  `TypeError`.
+- `{{` and `}}` produce literal braces; a lone `}` is an error.
+- `f""` and f-strings without placeholders are folded into ordinary string
+  constants at compile time.
+- The literal is an expression, so it can be passed, indexed, compared, etc.
+
+Within a placeholder the **full expression grammar** is available (calls,
+attribute/index chains, operators, single-line list/map literals, `try?` /
+`try!`, prefix `!`). Two escaping rules apply because the placeholder lives
+inside the f-string:
+
+```pycp
+let table = {"k": 7}
+io.print(f"{table[\"k\"]}")        # strings inside a placeholder use \" quotes
+io.print(f"{\"quoted\" + \"!\"}")   # quoted!
+```
+
+Not supported in this version (all are compile-time `SyntaxError`s):
+
+| Feature | Diagnostic |
+| --- | --- |
+| `{expr!s}` / `{expr!r}` | `conversion specifiers (!s / !r) are not supported in f-strings.` |
+| `{expr:spec}` | `format specifiers are not supported in f-strings yet.` |
+| `loop` / `match` inside `{...}` | `block expressions (loop/match) are not allowed in f-string interpolation; ...` |
+| nested `f"..."` | `nested f-strings are not supported.` |
+| spanning lines | `f-string literals must be single-line.` |
+| `{` without `}` | `unterminated f-string interpolation.` |
+| `{}` | `empty expression in f-string interpolation.` |
+| lone `}` | `single '}' in f-string; use '}}' for a literal brace.` |
+
 ## Numbers
 
 | Form | Example | Type |

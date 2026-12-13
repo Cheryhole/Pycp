@@ -59,6 +59,13 @@ func collect_expr_match_binds(e: Object, out: Map) -> None {
 		collect_expr_match_binds(e.expression, out)
 	} elif (t == "TryExpression") {
 		collect_expr_match_binds(e.operand, out)
+	} elif (t == "FStringLiteral") {
+		// f-string：只有插值片段带表达式（文本片段 value 为 None）
+		for part in e.parts {
+			if (pycp.String(part.kind) == "expr") {
+				collect_expr_match_binds(part.value, out)
+			}
+		}
 	}
 }
 
@@ -151,6 +158,14 @@ func collect_expr_uses(e: Object, out: Map) -> None {
 		}
 	} elif (t == "TryExpression") {
 		collect_expr_uses(e.operand, out)
+	} elif (t == "FStringLiteral") {
+		// f-string 插值内的名字必须计为 use，否则闭包 free 分析漏捕获，
+		// 生成代码在运行期取不到该名字（VM 侧不存在此问题）。
+		for part in e.parts {
+			if (pycp.String(part.kind) == "expr") {
+				collect_expr_uses(part.value, out)
+			}
+		}
 	}
 	// FunctionExpression / ClassExpression 的体由外层单独处理，
 	// 其自由变量分析在 analyze_function 内按闭包判据进行。
@@ -294,6 +309,12 @@ func _walk_expr_binds(e: Object, out: Map) -> None {
 		for a in e.arguments { _walk_expr_binds(a, out) }
 	} elif (t == "TryExpression") {
 		_walk_expr_binds(e.operand, out)
+	} elif (t == "FStringLiteral") {
+		for part in e.parts {
+			if (pycp.String(part.kind) == "expr") {
+				_walk_expr_binds(part.value, out)
+			}
+		}
 	}
 }
 

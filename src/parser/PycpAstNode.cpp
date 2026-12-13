@@ -468,6 +468,44 @@ std::string StringLiteral::to_string() const {
 }
 
 // ============================================================
+// FStringLiteral 实现
+// ============================================================
+FStringLiteral::FStringLiteral(std::vector<FStringPart>* p, int line)
+	: parts(p) {
+	lineno = line;
+}
+
+FStringLiteral::~FStringLiteral() {
+	if (parts != nullptr) {
+		for (FStringPart& part : *parts) {
+			delete part.text;
+			delete part.expr;
+		}
+		delete parts;
+	}
+}
+
+std::string FStringLiteral::to_string() const {
+	std::string out = "<FString: ";
+	if (parts != nullptr) {
+		bool first = true;
+		for (const FStringPart& part : *parts) {
+			if (!first) out += " | ";
+			first = false;
+			if (part.is_text) {
+				out += part.text != nullptr ? *part.text : std::string();
+			} else {
+				out += "{";
+				out += part.expr != nullptr ? part.expr->to_string() : std::string();
+				out += "}";
+			}
+		}
+	}
+	out += ">";
+	return out;
+}
+
+// ============================================================
 // NoneLiteral 实现
 // ============================================================
 NoneLiteral::NoneLiteral(int line) {

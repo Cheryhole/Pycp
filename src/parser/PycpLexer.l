@@ -60,6 +60,18 @@ std::vector<int> brace_kinds;
 /* BRACKET_BODY 里的 `{` 可能是 map 字面量（跟在 =/,/(/[ 之后，brk_expr_ctx=1），
  * 也可能是语句块（跟在 func(...) / if / try / catch / => 之后，brk_expr_ctx=0）。
  * 只有语句块内的换行需要作为 NEWLINE 返回，否则多行回调的语句分隔符会丢失。 */
+
+// f-string 词法状态（插值不新建状态机，复用 BRACKET_BODY）：
+//   _fstr_interp : 当前是否位于 f-string 插值 `{ ... }` 内
+//   _fstr_base   : 进入插值时的外层 brk_depth 基线；插值自己的 `}` 恢复到该值
+// 这样插值内容天然走完整表达式词法（运算符/关键字/嵌套容器/字符串），
+// 只需在既有 token 规则上做少量条件分支，避免维护第二套规则。
+int _fstr_interp = 0;
+int _fstr_base = 0;
+// _fstr_string : 当前 STRING 是否由插值内的 `\"` 打开。
+//   为 1 时收尾是 `\"`（而非裸 `"`），这样 `f"{ \"abc\" }"` 才能表达
+//   「插值里的字符串字面量」——插值本身位于 f-string 之内，裸引号无处安放。
+int _fstr_string = 0;
 %}
 
 %option yylineno
@@ -75,6 +87,7 @@ std::vector<int> brace_kinds;
 %option prefix="Pycp"
 
 %x STRING
+%x FSTRING
 %x EXPECT_ELIF
 %x COMMENT
 %x MEMBER_ACCESS
@@ -91,6 +104,15 @@ std::vector<int> brace_kinds;
 <BRACKET_BODY>"}"	{
 		if (!brace_kinds.empty()) { brace_kinds.pop_back(); }
 		brk_depth--;
+		// f-string 插值：回到基线深度即为插值专属的右花括号（不关闭外层括号），
+		// 返回 EXPR_END 并把词法状态切回字面量文本态。
+		if (_fstr_interp != 0 && brk_depth == _fstr_base) {
+			_fstr_interp = 0;
+			brk_expr_ctx = 0;
+			_string_buffer.clear();   // 插值内的字符串可能复用过该缓冲区
+			BEGIN(FSTRING);
+			return LT_FSTRING_EXPR_END;
+		}
 		if (brk_depth == 0) { BEGIN(INITIAL); brk_expr_ctx = 0; }
 		return OP_RBRACE;
 	}
@@ -98,13 +120,83 @@ std::vector<int> brace_kinds;
 <BRACKET_BODY>"]"	{ brk_depth--; if (!brace_kinds.empty()) brace_kinds.pop_back(); if (brk_depth == 0) { BEGIN(INITIAL); brk_expr_ctx = 0; } return OP_RBRACKET; }
 <BRACKET_BODY>"("	{ brk_depth++; brace_kinds.push_back(0); return OP_LPARENTHESES; }
 <BRACKET_BODY>")"	{ brk_depth--; if (!brace_kinds.empty()) brace_kinds.pop_back(); if (brk_depth == 0) { BEGIN(INITIAL); brk_expr_ctx = 0; } return OP_RPARENTHESES; }
-<BRACKET_BODY>\n	{ if (!brace_kinds.empty() && brace_kinds.back() == 1) return NEWLINE; }
-<BRACKET_BODY>\r\n	{ if (!brace_kinds.empty() && brace_kinds.back() == 1) return NEWLINE; }
-<BRACKET_BODY>\r	{ if (!brace_kinds.empty() && brace_kinds.back() == 1) return NEWLINE; }
+	/* f-string 内的换行一律报错（首版要求单行）；其它括号上下文维持既有行为。 */
+<BRACKET_BODY>\n	{
+		if (_fstr_interp != 0) {
+			std::cerr << Pycp::Diag::FormatLocation(g_current_source_path, Pycplineno, -1)
+			          << "SyntaxError: f-string literals must be single-line." << std::endl;
+			g_lexer_error = true;
+			return 0;
+		}
+		if (!brace_kinds.empty() && brace_kinds.back() == 1) return NEWLINE;
+	}
+<BRACKET_BODY>\r\n	{
+		if (_fstr_interp != 0) {
+			std::cerr << Pycp::Diag::FormatLocation(g_current_source_path, Pycplineno, -1)
+			          << "SyntaxError: f-string literals must be single-line." << std::endl;
+			g_lexer_error = true;
+			return 0;
+		}
+		if (!brace_kinds.empty() && brace_kinds.back() == 1) return NEWLINE;
+	}
+<BRACKET_BODY>\r	{
+		if (_fstr_interp != 0) {
+			std::cerr << Pycp::Diag::FormatLocation(g_current_source_path, Pycplineno, -1)
+			          << "SyntaxError: f-string literals must be single-line." << std::endl;
+			g_lexer_error = true;
+			return 0;
+		}
+		if (!brace_kinds.empty() && brace_kinds.back() == 1) return NEWLINE;
+	}
 <BRACKET_BODY>"//"[^\n]*	{ /* 忽略单行注释 */ }
 <BRACKET_BODY>"/*"	{ _comment_return_state = BRACKET_BODY; BEGIN(COMMENT); }
 <BRACKET_BODY>[ \t]+	{ /* 忽略空白 */ }
-<BRACKET_BODY>":"	{ return OP_COLON; }
+<BRACKET_BODY>":"	{
+		// 插值顶层的冒号是 Python 风格的格式说明符（例：x 冒号 >8）：首版不支持。
+		// 更深的冒号（如 map 字面量的键值分隔）保持普通 OP_COLON。
+		if (_fstr_interp != 0 && brk_depth == _fstr_base + 1) {
+			std::cerr << Pycp::Diag::FormatLocation(g_current_source_path, Pycplineno, -1)
+			          << "SyntaxError: format specifiers are not supported in f-strings yet." << std::endl;
+			g_lexer_error = true;
+			return 0;
+		}
+		return OP_COLON;
+	}
+	/* 插值内的转义引号（反斜杠 + 双引号）：f-string 内的双引号字符串必须这样书写，
+ * 因为插值本身位于 f-string 内部，直接写裸双引号会提前结束 f-string。 */
+<BRACKET_BODY>\\\"	{
+		if (_fstr_interp == 0) {
+			std::cerr << Pycp::Diag::FormatLocation(g_current_source_path, Pycplineno, -1)
+			          << "Unexpected character: " << Pycptext << std::endl;
+			g_lexer_error = true;
+			return 0;
+		}
+		_string_buffer.clear();
+		_fstr_string = 1;   // 收尾用 \"（见 <STRING>\\\" 规则）
+		BEGIN(STRING);
+	}
+	/* 转换后缀 !s / !r：仅在紧跟右花括号或冒号时判定，避免影响 !flag
+ * 这类合法前缀逻辑非（感叹号后不是 s/r，或后面不是右花括号/冒号）。 */
+<BRACKET_BODY>"!s"/[}:]	{
+		if (_fstr_interp != 0) {
+			std::cerr << Pycp::Diag::FormatLocation(g_current_source_path, Pycplineno, -1)
+			          << "SyntaxError: conversion specifiers (!s / !r) are not supported in f-strings." << std::endl;
+			g_lexer_error = true;
+			return 0;
+		}
+		unput('s');
+		return OP_BANG;
+	}
+<BRACKET_BODY>"!r"/[}:]	{
+		if (_fstr_interp != 0) {
+			std::cerr << Pycp::Diag::FormatLocation(g_current_source_path, Pycplineno, -1)
+			          << "SyntaxError: conversion specifiers (!s / !r) are not supported in f-strings." << std::endl;
+			g_lexer_error = true;
+			return 0;
+		}
+		unput('r');
+		return OP_BANG;
+	}
 
 func     { brk_expr_ctx = 0; return KW_FUNC; }
 return   { brk_expr_ctx = 1; return KW_RETURN; }
@@ -136,6 +228,21 @@ try!     { brk_expr_ctx = 1; return KW_TRY_FATAL; }
 try      { brk_expr_ctx = 0; return KW_TRY; }
 catch    { brk_expr_ctx = 0; return KW_CATCH; }
 throw    { brk_expr_ctx = 1; return KW_THROW; }
+
+	/* f-string 前缀：小写或大写 f 紧跟双引号。flex 最长匹配保证它优先于标识符 f
+ * （2 字符 > 1 字符），故 `let f = 1`、`f(x)` 等既有写法不受影响。
+ * 插值内出现该前缀属于嵌套 f-string（首版禁止）。 */
+[fF]\" {
+	if (_fstr_interp != 0) {
+		std::cerr << Pycp::Diag::FormatLocation(g_current_source_path, Pycplineno, -1)
+		          << "SyntaxError: nested f-strings are not supported." << std::endl;
+		g_lexer_error = true;
+		return 0;
+	}
+	_string_buffer.clear();
+	BEGIN(FSTRING);
+	return LT_FSTRING_BEGIN;
+}
 
 [a-zA-Z_][a-zA-Z0-9_]* { // identifier
 	Pycplval.text = new std::string(Pycptext);
@@ -285,11 +392,27 @@ throw    { brk_expr_ctx = 1; return KW_THROW; }
 <MEMBER_ACCESS>[a-zA-Z_][a-zA-Z0-9_]* { Pycplval.text = new std::string(Pycptext); brk_expr_ctx = 0; BEGIN(brk_depth > 0 ? BRACKET_BODY : INITIAL); return IDENTIFIER; }
 <MEMBER_ACCESS>[^a-zA-Z0-9_] { BEGIN(brk_depth > 0 ? BRACKET_BODY : INITIAL); yyless(0); }
 
-\"   { 
+\"   {
+	// 插值顶层出现未转义的 `"`：f-string 在此提前结束，说明缺少配对的 `}`
+	// （插值内的双引号字符串必须写成 `\"`，由 <BRACKET_BODY>\\\" 规则处理）。
+	if (_fstr_interp != 0 && brk_depth == _fstr_base + 1) {
+		std::cerr << Pycp::Diag::FormatLocation(g_current_source_path, Pycplineno, -1)
+		          << "SyntaxError: unterminated f-string interpolation." << std::endl;
+		g_lexer_error = true;
+		return 0;
+	}
 	_string_buffer.clear();
 	BEGIN(STRING);
 }
 <STRING>\" {
+	if (_fstr_string != 0) {
+		// 插值内的字符串以 \" 打开，也必须以 \" 收尾；出现裸引号说明
+		// f-string 在字符串未闭合时提前结束。
+		std::cerr << Pycp::Diag::FormatLocation(g_current_source_path, Pycplineno, -1)
+		          << "SyntaxError: unterminated f-string interpolation." << std::endl;
+		g_lexer_error = true;
+		return 0;
+	}
 	if (_line_ret_state) {
 		// 行指令的文件名参数：采用解码后的字符串作为新文件名，不产生 token。
 		g_current_source_path = _string_buffer;
@@ -314,6 +437,20 @@ throw    { brk_expr_ctx = 1; return KW_THROW; }
 	_string_buffer += Pycp::Lexer::decode_escape(std::string(Pycptext + 1));
 }
 
+<STRING>\\\" {
+	// 插值内打开的字符串（_fstr_string = 1）以 \" 收尾；普通字符串里
+	// 这只是转义引号（追加一个字面双引号）。
+	if (_fstr_string != 0) {
+		_fstr_string = 0;
+		Pycplval.text = new std::string(_string_buffer);
+		_string_buffer.clear();   // 该缓冲区随后由 f-string 文本片段复用
+		BEGIN(brk_depth > 0 ? BRACKET_BODY : INITIAL);
+		brk_expr_ctx = 0;
+		return LT_STRING;
+	}
+	_string_buffer += '"';
+}
+
 <STRING>\\. {
 	// 常见转义（\n \t \r \0 \\ \" 等）。Pycptext 形如 "\n"（含前导反斜杠）。
 	// 剥离前导 '\' 后交给 escape_handler 解码，追加解码结果到缓冲区。
@@ -327,6 +464,106 @@ throw    { brk_expr_ctx = 1; return KW_THROW; }
 
 <STRING>\n {
 	std::cerr << Pycp::Diag::FormatLocation(g_current_source_path, Pycplineno, -1) << "Unterminated string." << std::endl;
+	g_lexer_error = true;
+	return 0;
+}
+
+	/* ============================================================
+   f-string 字面量（小写或大写 f 前缀 + 双引号字符串）
+   ------------------------------------------------------------
+   token 流：LT_FSTRING_BEGIN (LT_FSTRING_TEXT | LT_FSTRING_EXPR_BEGIN
+             expression LT_FSTRING_EXPR_END)* LT_FSTRING_END
+   字面量文本累积在 _string_buffer；遇到左花括号时若已有文本，先 unput
+   回退并把文本作为 TEXT 吐出，让下一次匹配重新处理该字符，保证 token 顺序。
+   约束（首版）：单行、插值内不允许嵌套 f-string、不支持转换后缀与格式说明符。
+   ============================================================ */
+<FSTRING>\" {
+	// 收尾：残留文本先作为 TEXT 吐出，下一次匹配再返回 END（与左花括号同一两段式）。
+	if (!_string_buffer.empty()) {
+		unput('"');
+		Pycplval.text = new std::string(_string_buffer);
+		_string_buffer.clear();
+		return LT_FSTRING_TEXT;
+	}
+	BEGIN(brk_depth > 0 ? BRACKET_BODY : INITIAL);
+	brk_expr_ctx = 0;
+	return LT_FSTRING_END;
+}
+
+<FSTRING>"{{" { _string_buffer += '{'; }
+<FSTRING>"}}" { _string_buffer += '}'; }
+
+	/* 空插值：左右花括号之间只有空白，在进入插值前即可判定（无需状态标志）。 */
+<FSTRING>"{"[ \t]*"}" {
+	std::cerr << Pycp::Diag::FormatLocation(g_current_source_path, Pycplineno, -1)
+	          << "SyntaxError: empty expression in f-string interpolation." << std::endl;
+	g_lexer_error = true;
+	return 0;
+}
+
+<FSTRING>"{" {
+	if (!_string_buffer.empty()) {
+		unput('{');
+		Pycplval.text = new std::string(_string_buffer);
+		_string_buffer.clear();
+		return LT_FSTRING_TEXT;
+	}
+	// 进入插值：复用 BRACKET_BODY（完整表达式词法），以 _fstr_base 为基线
+	// 识别插值专属的右花括号；插值内的左花括号按表达式上下文当作 map 字面量。
+	_fstr_interp = 1;
+	_fstr_base = brk_depth;
+	brk_depth = brk_depth + 1;
+	brace_kinds.push_back(0);
+	brk_expr_ctx = 1;
+	BEGIN(BRACKET_BODY);
+	return LT_FSTRING_EXPR_BEGIN;
+}
+
+	/* 单个右花括号（双写形式已被上面的规则吃掉）：字面量花括号必须双写。 */
+<FSTRING>"}" {
+	std::cerr << Pycp::Diag::FormatLocation(g_current_source_path, Pycplineno, -1)
+	          << "SyntaxError: single '}' in f-string; use '}}' for a literal brace." << std::endl;
+	g_lexer_error = true;
+	return 0;
+}
+
+<FSTRING>\n {
+	std::cerr << Pycp::Diag::FormatLocation(g_current_source_path, Pycplineno, -1)
+	          << "SyntaxError: f-string literals must be single-line." << std::endl;
+	g_lexer_error = true;
+	return 0;
+}
+<FSTRING>\r\n {
+	std::cerr << Pycp::Diag::FormatLocation(g_current_source_path, Pycplineno, -1)
+	          << "SyntaxError: f-string literals must be single-line." << std::endl;
+	g_lexer_error = true;
+	return 0;
+}
+<FSTRING>\r {
+	std::cerr << Pycp::Diag::FormatLocation(g_current_source_path, Pycplineno, -1)
+	          << "SyntaxError: f-string literals must be single-line." << std::endl;
+	g_lexer_error = true;
+	return 0;
+}
+
+	/* 字面量文本的转义：与普通字符串完全一致（换行、制表、引号、十六进制、Unicode）。 */
+<FSTRING>\\u[0-9a-fA-F]{4} {
+	_string_buffer += Pycp::Lexer::decode_escape(std::string(Pycptext + 1));
+}
+<FSTRING>\\x[0-9a-fA-F]{2} {
+	_string_buffer += Pycp::Lexer::decode_escape(std::string(Pycptext + 1));
+}
+<FSTRING>\\. {
+	std::string seq(Pycptext + 1);
+	_string_buffer += Pycp::Lexer::decode_escape(seq);
+}
+	/* 文本片段：排除反斜杠、引号与花括号（花括号由上面的规则处理）。 */
+<FSTRING>[^\\\"{}\n\r]+ {
+	_string_buffer += Pycptext;
+}
+<FSTRING><<EOF>> {
+	std::cerr << Pycp::Diag::FormatLocation(g_current_source_path, Pycplineno, -1)
+	          << "Unterminated string." << std::endl;
 	g_lexer_error = true;
 	return 0;
 }

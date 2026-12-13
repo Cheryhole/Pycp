@@ -14,7 +14,7 @@ import ast
 from util import cpp_string_literal, sanitize_identifier, sanitize_module_name, list_has, map_has, sorted_map_keys, str_len, substr
 from model import node_type, stmts, function_specs, function_name, has_self_param, expr_name
 from symbols import analyze_function, collect_globals, _import_bind_name
-from constants import new_pool, pool_add_literal, pool_emit, c_ref
+from constants import new_pool, pool_add_literal, pool_add_expr, pool_emit, c_ref
 
 // ---------------------------------------------------------------------
 // 发射上下文
@@ -34,11 +34,13 @@ func new_ctx(module_name: String, source_path: String, globals: Map) -> Map {
 	ctx["forward"] = sstream.StringStream()
 	ctx["pending"] = []      // 待提升的嵌套函数
 	ctx["classes"] = []      // 类定义节点
+	ctx["class_index"] = {}   // 类名 -> ctx["classes"] 下标（prescan 登记，避免重复发射）
 	ctx["fn_index"] = {}      // 函数键 -> 生成序号（prescan 建立）
 	ctx["fn_keys"] = []       // 与 func_names 下标一一对应的生成键（区分同名类方法）
 	ctx["fn_kw"] = {}         // 函数名 -> 是否需要关键字签名（前向声明用）
 	ctx["kw_calls"] = {}      // 函数名 -> 是否存在关键字实参调用点
-	ctx["fn_counter"] = 0        // 全局函数序号计数器（含嵌套函数）
+	ctx["fn_counter"] = 0        // 全局函数序号计数器：所有符号（模块函数/方法/闭包/__init_defaults__）
+	                             // 都经 alloc_fn_idx 单调分配，保证同一模块内符号唯一
 	// 循环上下文（对齐 codegen 的 LoopCtx）：按层索引记录各层循环的值槽临时名。
 	//   loop_stack : 下标 = 层号；值为值槽名，"" 表示非值循环（loop if / for）
 	//   loop_depth : 当前有效层数（出栈只减深度，按层号覆盖写入）
@@ -51,6 +53,17 @@ func next_temp(ctx: Map) -> String {
 	let i = ctx["temp"]
 	ctx["temp"] = i + 1
 	return "t" + pycp.String(i)
+}
+
+// 函数符号序号的唯一分配器（pycp_fn_N 的 N）。
+// 模块函数 / 类方法（prescan）、闭包（emit_func_expr）、隐式 __init_defaults__
+// （emit_class）都必须经此分配：早先三处各自用「func_names 长度 + pending 长度
+// (+ 类下标)」推算，闭包与 __init_defaults__ 会拿到同一序号，生成 C++ 里出现
+// redefinition of 'pycp_fn_N'。计数器单调递增，天然无冲突。
+func alloc_fn_idx(ctx: Map) -> Integer {
+	let idx = ctx["fn_counter"]
+	ctx["fn_counter"] = idx + 1
+	return idx
 }
 
 // ---- 循环上下文栈 ----
@@ -84,6 +97,17 @@ func loop_top(ctx: Map) -> Object {
 // （例如模块 `time` 会与 <ctime> 的 time() 函数重名）。
 func mod_cpp_id(name: String) -> String {
 	return "pycp_mod_" + cpp_id(name)
+}
+
+// f-string 降级内部使用的 sstream 模块绑定名。
+// `$` 不能出现在 Pycp 标识符中，故该绑定名对用户源码不可见，
+// 不会污染模块命名空间（emit_module 仍会把它写进模块 ns，但无从引用）。
+func fstr_sstream_bind() -> String {
+	return "$fstr_sstream"
+}
+
+func fstr_sstream_ref() -> String {
+	return mod_cpp_id(fstr_sstream_bind())
 }
 
 func emit(ctx: Map, text: String) -> None {
@@ -223,6 +247,47 @@ func emit_expr(ctx: Map, e: Object, indent: String, locals_: Map) -> String {
 		}
 		emitln(ctx, indent + "}")
 		return tmp
+	}
+	if (t == "FStringLiteral") {
+		// f-string 降级（与 VM codegen 一一对应）：
+		//   ss = sstream.StringStream()
+		//   ss << <片段> ...   // 每片段一次 __left_shift__；返回值入池后丢弃
+		//   ss.str()           // 表达式结果
+		// 纯字面量（含空 f-string）折叠为单条字符串常量，与 VM 的常量折叠一致。
+		let only_text = True
+		let folded = sstream.StringStream()
+		for part in e.parts {
+			if (pycp.String(part.kind) == "expr") {
+				only_text = False
+			} elif (part.text != None) {
+				folded << pycp.String(part.text)
+			}
+		}
+		if (only_text == True) {
+			let key0 = "s:" + folded.str()
+			let idx0 = pool_add_expr(ctx["pool"], key0,
+				"Pycp::String::FromCString(" + cpp_string_literal(folded.str()) + ")")
+			return "__scope.retain(" + c_ref(idx0) + ")"
+		}
+		let ss = next_temp(ctx)
+		emitln(ctx, indent + "Pycp::Object* " + ss +
+			" = __scope.own(Pycp::Call(" + fstr_sstream_ref() +
+			", \"StringStream\"));")
+		for part in e.parts {
+			if (pycp.String(part.kind) == "expr") {
+				let v = emit_expr(ctx, part.value, indent, locals_)
+				emitln(ctx, indent + "(void)__scope.own(Pycp::LShift(" + ss + ", " + v + "));")
+			} else {
+				let text = ""
+				if (part.text != None) { text = pycp.String(part.text) }
+				let key1 = "s:" + text
+				let idx1 = pool_add_expr(ctx["pool"], key1,
+					"Pycp::String::FromCString(" + cpp_string_literal(text) + ")")
+				emitln(ctx, indent + "(void)__scope.own(Pycp::LShift(" + ss +
+					", __scope.retain(" + c_ref(idx1) + ")));")
+			}
+		}
+		return "__scope.own(Pycp::Call(" + ss + ", \"str\"))"
 	}
 	if (t == "LoopExpression") {
 		// 无限循环表达式 `loop { ... }`：值槽 + `while (true)`。
@@ -501,8 +566,11 @@ func emit_stmt(ctx: Map, st: Object, indent: String, locals_: Map) -> None {
 	} elif (t == "AssignmentStatement") {
 		let target = st.target
 		let tt = node_type(target)
-		let val = emit_expr(ctx, st.value, indent, locals_)
+		// 求值顺序对齐 VM codegen（PycpCodegen.cpp 的 ASSIGNMENT_STATEMENT）：
+		//   标识符：只求 RHS；属性：base → value；下标：base → index → value。
+		// 两侧顺序必须一致，否则带副作用的操作数会观测到不同结果（如 a[f()] = g()）。
 		if (tt == "IdentifierExpression") {
+			let val = emit_expr(ctx, st.value, indent, locals_)
 			let name = pycp.String(target.name)
 			if (map_has(locals_, name)) {
 				emitln(ctx, indent + cpp_id(name) + " = " + val + ";")
@@ -511,10 +579,12 @@ func emit_stmt(ctx: Map, st: Object, indent: String, locals_: Map) -> None {
 			}
 		} elif (tt == "AttributeExpression") {
 			let base = emit_expr(ctx, target.target, indent, locals_)
+			let val = emit_expr(ctx, st.value, indent, locals_)
 			emitln(ctx, indent + "Pycp::SetAttr(" + base + ", " + cpp_string_literal(pycp.String(target.attr)) + ", " + val + ");")
 		} elif (tt == "IndexExpression") {
 			let base = emit_expr(ctx, target.target, indent, locals_)
 			let idx = emit_expr(ctx, target.index, indent, locals_)
+			let val = emit_expr(ctx, st.value, indent, locals_)
 			emitln(ctx, indent + "Pycp::SetItem(" + base + ", " + idx + ", " + val + ");")
 		}
 	} elif (t == "ExpressionStatement") {
@@ -686,8 +756,9 @@ func emit_foreach(ctx: Map, st: Object, indent: String, locals_: Map) -> None {
 // 函数表达式（闭包）：把函数体提升到模块级 wrapper（C++ 不允许嵌套函数定义），
 // 捕获变量由外层在表达式位置写入 FrameContext。
 func emit_func_expr(ctx: Map, fn: Object, indent: String, locals_: Map) -> None {
-	let idx = ctx["func_names"].length() + ctx["pending"].length()
-	if (idx >= ctx["func_counter"]) { ctx["func_counter"] = idx + 1 }
+	// 闭包序号同样由唯一分配器给出（不能再用 func_names/pending 长度推算：
+	// 那段区间与 __init_defaults__ 的序号会重叠）。
+	let idx = alloc_fn_idx(ctx)
 	let name = function_name(fn)
 	let entry = {}
 	entry["fn"] = fn
@@ -753,11 +824,11 @@ func emit_class(ctx: Map, cdef: Object, idx: Integer) -> None {
 	}
 	let init_sym = ""
 	if (inits.length() > 0) {
-		// 序号须随类索引 idx 递增：同一类节点可能被 prescan 与顶层发射各登记
-		// 一次（ctx["classes"] 含重复），仅用 func_names 长度会让两个副本拿到
-		// 同一序号而重定义。加 idx 保证每个类副本的 __init_defaults__ 序号唯一。
-		let init_idx = ctx["func_names"].length() + ctx["pending"].length() + idx
-		if (init_idx >= ctx["func_counter"]) { ctx["func_counter"] = init_idx + 1 }
+		// 隐式 __init_defaults__ 也走唯一分配器：早先按
+		// 「func_names 长度 + pending 长度 + 类下标」推算，与闭包序号重叠
+		// （同模块出现「带成员默认值的类 + 闭包」时直接 redefinition）。
+		// 类本身已去重（class_index），无需再靠偏移区分副本。
+		let init_idx = alloc_fn_idx(ctx)
 		init_sym = fn_symbol(init_idx)
 		emitln(ctx, "// [aot] __init_defaults__ for class " + name)
 		emitln(ctx, "static Pycp::Object* " + init_sym + "(Pycp::Object* pycp_self, Pycp::FixedList* pycp_argv) {")
@@ -882,10 +953,27 @@ func emit_top_stmt(ctx: Map, st: Object, indent: String) -> None {
 				let val = emit_expr(ctx, v, indent, locals_)
 				emitln(ctx, indent + "mod->set_variable(" + cpp_string_literal(pycp.String(target.name)) + ", __scope.result(" + val + "));")
 			}
+		} else {
+			// 顶层 `obj.attr = v` / `obj[i] = v`：模块初始化里同样是普通赋值，
+			// 复用 emit_stmt 的 SetAttr / SetItem 路径（顶层 locals_ 传空 Map，
+			// 模块全局名经 GetAttr(g_module, ...) 解析）。
+			// 之前此处无 else，这两种目标会被静默丢弃（生成代码里一行都没有）。
+			let locals_ = {}
+			emit_stmt(ctx, st, indent, locals_)
 		}
 	} elif (t == "ClassDefinition") {
-		let idx = ctx["classes"].length()
-		ctx["classes"].append(st)
+		// 类由 prescan 统一登记（含 class_index），此处只查下标并用它实例化；
+		// 早先这里又 append 一次，导致同一类被发射两遍（重复 make_class_N）。
+		let cname = pycp.String(st.name)
+		let idx = -1
+		if (map_has(ctx["class_index"], cname)) {
+			idx = ctx["class_index"][cname]
+		} else {
+			// 兜底：prescan 未覆盖的路径（当前不可达），仍保持可发射。
+			idx = ctx["classes"].length()
+			ctx["class_index"][cname] = idx
+			ctx["classes"].append(st)
+		}
 		let pname = pycp.String(st.parent_name)
 		if (st.parent_name == None or str_len(pname) == 0) {
 			let base = "__scope.own(Pycp::GetAttr(g_pycp, \"Object\"))"
@@ -893,7 +981,7 @@ func emit_top_stmt(ctx: Map, st: Object, indent: String) -> None {
 			let base = "__scope.own(Pycp::GetAttr(g_module, " + cpp_string_literal(pname) + "))"
 		}
 		emitln(ctx, indent + "Pycp::Object* parent" + pycp.String(idx) + " = " + base + ";")
-		emitln(ctx, indent + "mod->set_object(" + cpp_string_literal(pycp.String(st.name)) + ", make_class_" + pycp.String(idx) + "(parent" + pycp.String(idx) + "));")
+		emitln(ctx, indent + "mod->set_object(" + cpp_string_literal(cname) + ", make_class_" + pycp.String(idx) + "(parent" + pycp.String(idx) + "));")
 	} elif (t == "ImportStatement") {
 		// 在模块初始化统一处理
 	} elif (t == "FromImportStatement") {
@@ -1022,7 +1110,7 @@ func emit_module(ctx: Map, module_name: String, program: Object, is_entry: Boole
 	}
 
 	// 组装：头部 + 常量池 + body。
-	let total_funcs = ctx["func_counter"]
+	let total_funcs = ctx["fn_counter"]
 	if (ctx["func_names"].length() > total_funcs) { total_funcs = ctx["func_names"].length() }
 	ctx["out"] = real_out
 	emitln(ctx, "// Auto-generated by Pycp AOT (AST-structured).")
@@ -1109,7 +1197,7 @@ func prescan_program(ctx: Map, program: Object) -> None {
 		if (t == "AssignmentStatement" or t == "LetStatement") {
 			let v = st.value
 			if (v != None and node_type(v) == "FunctionExpression") {
-				let idx = ctx["func_names"].length()
+				let idx = alloc_fn_idx(ctx)
 				ctx["func_names"].append(v)
 				// 生成键取脚本绑定名（let f = func(){} 时 RHS 名为 @anonymous），
 				// 与 emit_top_stmt 的模块属性名保持同一口径。
@@ -1123,9 +1211,12 @@ func prescan_program(ctx: Map, program: Object) -> None {
 				ctx["fn_kw"][bind] = needs_kw(ctx, v, function_name(v))
 			}
 		} elif (t == "ClassDefinition") {
+			// 类的登记只在此处发生（emit_top_stmt 只查表）：早先两处都 append，
+			// 使每个顶层类生成两份 make_class_N / __init_defaults__。
+			ctx["class_index"][pycp.String(st.name)] = ctx["classes"].length()
 			ctx["classes"].append(st)
 			for md in st.methods {
-				let idx = ctx["func_names"].length()
+				let idx = alloc_fn_idx(ctx)
 				ctx["func_names"].append(md.function)
 				// 不同类的 __initialize__ 不能共用同一生成符号。
 				let mname2 = function_name(md.function)
@@ -1162,6 +1253,14 @@ func emit_one_module(name: String, source_path: String, program: Object, is_entr
 			ctx["imports"][alias] = full
 		}
 	}
+	// f-string 的降级代码直接构造 sstream.StringStream()：只要源码出现过
+	// f-string，就把 sstream 登记为一个隐藏导入绑定（静态指针 + ImportModule），
+	// 用户无需显式 import sstream。
+	for n in ast.walk(program) {
+		if (node_type(n) == "FStringLiteral") {
+			ctx["imports"][fstr_sstream_bind()] = "sstream"
+		}
+	}
 	// 记录「存在关键字实参调用点」的函数名：决定是否生成三参签名。
 	for n in ast.walk(program) {
 		if (node_type(n) == "CallExpression") {
@@ -1172,7 +1271,11 @@ func emit_one_module(name: String, source_path: String, program: Object, is_entr
 		}
 	}
 	prescan_program(ctx, program)
-	ctx["func_counter"] = ctx["func_names"].length()
+	// 计数器只升不降：prescan 已经分配了 len(func_names) 个序号，这里仅保证
+	// 至少推进到该值（回退会让后续闭包/__init_defaults__ 与已用编号冲突）。
+	if (ctx["fn_counter"] < ctx["func_names"].length()) {
+		ctx["fn_counter"] = ctx["func_names"].length()
+	}
 	emit_module(ctx, pycp.String(name), program, is_entry, is_program, known_modules, is_package, reexports)
 	return ctx["out"].str()
 }

@@ -27,7 +27,11 @@ scripts.
    lexer fixes. `aot_pkg/main.pycp` covers dotted submodule imports.
    `exceptions.pycp` covers `try` / `catch` / `else`,
    `throw` (including bare re-throw), type unions and the `try?` / `try!` / `try`
-   call-site forms.
+   call-site forms. `loop_value.pycp` covers `loop { }` as an expression
+   (`break <value>`); `fstring.pycp` covers f-strings (interpolation order,
+   `{{`/`}}`, expression forms, strings inside placeholders, closure capture,
+   constant folding) and is also picked up by `pycp-aot-equiv`, which compares
+   interpreter and AOT output byte for byte.
 2. Preprocessor: `preprocessor.pycp` is run with `pycp -p`; the script checks
    line directives and inline `#lineno` / `#filename`.
 3. Diagnostics: `diagnostics_bad.pycp` must fail with a Python-like error;
@@ -43,26 +47,32 @@ scripts.
 6. Package roles: `cases/packages/` verifies library import, program import
    rejection, and `-m` rejection for library packages.
 7. AOT: `aot_entry.pycp`, `project/main.pycp`, `aot_exceptions.pycp`,
-   `aot_issue_fixes.pycp` and `aot_pkg/main.pycp` are generated with
-   `pycp -m aot`, built with CMake, and executed. The latter two cover the
-   function-key/closure fixes and package-root re-export rewriting. AOT tests
-   only require generation, build, and run to succeed; they do **not** compare
-   VM/AOT output.
+   `aot_issue_fixes.pycp`, `aot_module_state.pycp` and `aot_pkg/main.pycp` are
+   generated with `pycp -m aot`, built with CMake, and executed. The latter ones
+   cover the function-key/closure fixes, package-root re-export rewriting, and
+   module-level `obj.attr = v` / `obj[i] = v` plus member defaults next to
+   closures (`aot_module_state.pycp`). AOT tests only require generation, build,
+   and run to succeed; they do **not** compare VM/AOT output — except that every
+   `tests/cases/*.pycp` file is also fed to `pycp-aot-equiv`, which does compare
+   byte for byte.
 
 ## Coverage map
 
 | Documentation | Unified fixture |
 | --- | --- |
 | comments, literals, variables, strings, containers, control flow | `language.pycp` |
+| f-strings, `loop { }` values | `fstring.pycp`, `loop_value.pycp` |
 | operators, precedence, bitwise ops | `operators.pycp` |
 | functions, parameters, classes, decorators, magic methods, type hints | `objects.pycp` |
 | modules, stdlib, argparse, typehints | `modules_stdlib.pycp` |
 | preprocessor | `preprocessor.pycp` |
 | exceptions | `exceptions.pycp`, `aot_exceptions.pycp` |
 | diagnostics | `diagnostics_bad.pycp`, `undeclared_assign.pycp`,
-  `exceptions_uncaught.pycp`, `exceptions_fatal.pycp`, `exceptions_bad_throw.pycp` |
+  `exceptions_uncaught.pycp`, `exceptions_fatal.pycp`, `exceptions_bad_throw.pycp`,
+  and the heredoc-written f-string / `break <value>` negative cases in `run.sh` |
 | REPL | `repl_input.txt` |
 | C API | `capi.c` |
 | AOT, package roles | `aot_entry.pycp`, `project/`, `packages/` |
+| AOT 模块状态（顶层属性/下标赋值、成员默认值、类 + 闭包） | `aot_module_state.pycp` |
 
 No benchmark suite is retained in the unified tests.

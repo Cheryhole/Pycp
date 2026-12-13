@@ -442,6 +442,33 @@ public:
 			o->SetField("value", OptStr(sl->value));
 			return o;
 		}
+		// f-string 字面量：parts 里每项是 FStringPart（kind = "text" | "expr"），
+		// text 片段带 text 字段，插值片段带 value 字段（表达式节点）。
+		// FStringPart 不是底层 Node，故传 nullptr 并显式给出 lineno。
+		if (auto* fs = dynamic_cast<FStringLiteral*>(n)) {
+			ApiNode* o = Make("FStringLiteral", fs);
+			List* parts = List::New();
+			if (fs->parts != nullptr) {
+				for (const FStringPart& part : *fs->parts) {
+					ApiNode* po = Make("FStringPart", nullptr);
+					po->SetField("lineno", Int(fs->lineno));
+					if (part.is_text) {
+						po->SetField("kind", Str("text"));
+						po->SetField("text",
+						             Str(part.text != nullptr ? *part.text : std::string()));
+						po->SetField("value", static_cast<Object*>(None::instance));
+					} else {
+						po->SetField("kind", Str("expr"));
+						po->SetField("text", Str(""));
+						po->SetField("value", Maybe(part.expr));
+					}
+					parts->append(static_cast<Object*>(po));
+					Decref(po);
+				}
+			}
+			o->SetField("parts", parts);
+			return o;
+		}
 		if (auto* bl = dynamic_cast<BooleanLiteral*>(n)) {
 			ApiNode* o = Make("BooleanLiteral", bl);
 			o->SetField("value", Bool(bl->value));

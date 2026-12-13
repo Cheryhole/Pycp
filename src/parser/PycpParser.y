@@ -42,6 +42,64 @@ static void report_syntax_error(int line, const std::string& msg, int column) {
 	          << "SyntaxError: " << msg << std::endl;
 }
 
+// f-string 插值内禁止块表达式（loop / match）：首版只允许单行普通表达式。
+// 递归检查各表达式载体（如 `f"{1 + loop { break 2 }}"` 也要拦下），命中返回 true，
+// 由 fstring_item 的语义动作统一报一条固定文案的语法错误。
+static bool expr_has_block_construct(Pycp::Ast::Expression* e) {
+	if (e == nullptr) return false;
+	using namespace Pycp::Ast;
+	switch (e->get_type()) {
+		case NodeType::LOOP_EXPRESSION:
+		case NodeType::MATCH_EXPRESSION:
+			return true;
+		case NodeType::UNARY_EXPRESSION:
+			return expr_has_block_construct(
+				static_cast<UnaryExpression*>(e)->operand);
+		case NodeType::BINARY_EXPRESSION: {
+			BinaryExpression* be = static_cast<BinaryExpression*>(e);
+			return expr_has_block_construct(be->left) ||
+			       expr_has_block_construct(be->right);
+		}
+		case NodeType::CALL_EXPRESSION: {
+			CallExpression* ce = static_cast<CallExpression*>(e);
+			if (expr_has_block_construct(ce->callee)) return true;
+			for (Expression* a : ce->arguments)
+				if (expr_has_block_construct(a)) return true;
+			for (auto& kw : ce->keyword_arguments)
+				if (expr_has_block_construct(kw.second)) return true;
+			return false;
+		}
+		case NodeType::ATTRIBUTE_EXPRESSION:
+			return expr_has_block_construct(
+				static_cast<AttributeExpression*>(e)->target);
+		case NodeType::INDEX_EXPRESSION: {
+			IndexExpression* ie = static_cast<IndexExpression*>(e);
+			return expr_has_block_construct(ie->target) ||
+			       expr_has_block_construct(ie->index);
+		}
+		case NodeType::LIST_LITERAL: {
+			ListLiteral* ll = static_cast<ListLiteral*>(e);
+			if (ll->elements == nullptr) return false;
+			for (Expression* x : *ll->elements)
+				if (expr_has_block_construct(x)) return true;
+			return false;
+		}
+		case NodeType::MAP_LITERAL: {
+			MapLiteral* ml = static_cast<MapLiteral*>(e);
+			if (ml->pairs == nullptr) return false;
+			for (auto& kv : *ml->pairs)
+				if (expr_has_block_construct(kv.first) ||
+				    expr_has_block_construct(kv.second)) return true;
+			return false;
+		}
+		case NodeType::TRY_EXPRESSION:
+			return expr_has_block_construct(
+				static_cast<TryExpression*>(e)->operand);
+		default:
+			return false;
+	}
+}
+
 
 // 构建函数表达式节点：把解析期收集的 Param* 列表折叠为按值持有的
 // std::vector<Param>（转移成员所有权后释放外壳），再构造 FunctionExpression。
@@ -160,6 +218,10 @@ static Pycp::Ast::FunctionExpression* make_func_expr(
 	IfSuffix if_suffix;
 	// try 语句的 catch 子句列表（owning）：元素为 TryClause*，由 TryStatement 接管
 	std::vector<Pycp::Ast::TryClause*>* try_clauses;
+	// f-string 片段：fstring_item 为单个片段（POD：两个指针 + bool，可放入 union），
+	// fstring_items 为片段列表（owning），由 FStringLiteral 接管。
+	Pycp::Ast::FStringPart fstring_part;
+	std::vector<Pycp::Ast::FStringPart>* fstring_parts;
 }
 
 %define api.prefix {Pycp}
@@ -250,6 +312,10 @@ static Pycp::Ast::FunctionExpression* make_func_expr(
 %token OP_LSHIFT OP_RSHIFT OP_BIT_OR OP_BIT_XOR OP_BIT_AND
 %token OP_DOT OP_AT
 %token KW_MATCH KW_OR KW_AND OP_ARROW OP_TYPE_ARROW ELLIPSIS
+// f-string 字面量 token 流（由词法器在 FSTRING / BRACKET_BODY 状态间产生）：
+//   LT_FSTRING_BEGIN (LT_FSTRING_TEXT | LT_FSTRING_EXPR_BEGIN expr LT_FSTRING_EXPR_END)* LT_FSTRING_END
+%token LT_FSTRING_BEGIN LT_FSTRING_EXPR_BEGIN LT_FSTRING_EXPR_END LT_FSTRING_END
+%token <text> LT_FSTRING_TEXT
 
 // 位运算优先级（低 -> 高）：| < ^ < & < 位移 < 加减 < 乘除。
 %left OP_BIT_OR
@@ -346,6 +412,9 @@ static Pycp::Ast::FunctionExpression* make_func_expr(
 %type <node> power_expression
 %type <node> of_expression
 %type <node> primary_expression
+%type <node> fstring_literal
+%type <fstring_parts> fstring_items
+%type <fstring_part> fstring_item
 
 %start program
 
@@ -1236,6 +1305,53 @@ loop_expression: KW_LOOP code_block {
 ;
 
 // ============================================================
+// f-string 字面量：f"..." / F"..."
+// ------------------------------------------------------------
+// 词法器保证 token 流形如：
+//   LT_FSTRING_BEGIN (LT_FSTRING_TEXT | LT_FSTRING_EXPR_BEGIN expr LT_FSTRING_EXPR_END)* LT_FSTRING_END
+// 插值内是完整表达式（走 expression 规则），故 `{f(a) + b[0]}` 等写法天然可用；
+// 首版限制（块表达式 / 格式说明符 / 转换后缀 / 嵌套 / 多行）均在词法层或此处的
+// 语义动作里报错。
+// ============================================================
+fstring_literal: LT_FSTRING_BEGIN fstring_items LT_FSTRING_END {
+			$$ = new FStringLiteral($2, @$.first_line);
+		}
+;
+
+fstring_items: %empty {
+			$$ = new std::vector<FStringPart>();
+		}
+		| fstring_items fstring_item {
+			$1->push_back($2);
+			$$ = $1;
+		}
+;
+
+fstring_item: LT_FSTRING_TEXT {
+			FStringPart part;
+			part.is_text = true;
+			part.text = $1;      // 所有权随片段移交给 FStringLiteral
+			part.expr = nullptr;
+			$$ = part;
+		}
+		| LT_FSTRING_EXPR_BEGIN expression LT_FSTRING_EXPR_END {
+			Expression* e = static_cast<Expression*>($2);
+			if (expr_has_block_construct(e)) {
+				report_syntax_error(@2.first_line,
+					"block expressions (loop/match) are not allowed in f-string interpolation; "
+					"compute the value into a variable first.", -1);
+				delete e;
+				e = new NoneLiteral(@2.first_line);   // 占位，避免后续空指针
+			}
+			FStringPart part;
+			part.is_text = false;
+			part.text = nullptr;
+			part.expr = e;
+			$$ = part;
+		}
+;
+
+// ============================================================
 // match 匹配表达式
 // ============================================================
 // 语法：
@@ -1804,6 +1920,9 @@ primary_expression: LT_INTEGER {
 		}
 		| LT_STRING {
 			$$ = new StringLiteral($1, @$.first_line);
+		}
+		| fstring_literal {
+			$$ = $1;
 		}
 		| KW_NONE {
 			$$ = new NoneLiteral(@$.first_line);

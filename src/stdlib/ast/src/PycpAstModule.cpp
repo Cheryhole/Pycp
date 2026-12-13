@@ -83,6 +83,7 @@ bool is_ast_node(Object* o) {
 	    "IndexExpression", "ListLiteral", "MapLiteral", "ClassExpression",
 	    "IntegerLiteral", "FloatLiteral", "DecimalLiteral", "StringLiteral",
 	    "BooleanLiteral", "NoneLiteral", "EllipsisLiteral",
+	    "FStringLiteral", "FStringPart",
 	    "TypeHint", "LetStatement",
 	    "TryStatement", "TryClause", "ThrowStatement", "TryExpression",
 	    "Param", "Keyword", "Pair",

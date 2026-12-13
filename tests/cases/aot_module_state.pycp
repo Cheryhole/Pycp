@@ -1,0 +1,66 @@
+// AOT 模块状态用例：顶层属性/下标赋值、成员默认值、类与闭包共存。
+// VM 与 AOT 必须逐字节一致（tests/run.sh 双入口 + pycp-aot-equiv 自动比对）。
+import io
+import pycp
+
+let seed = 7
+
+func double(x: Integer) -> Integer {
+    return x * 2
+}
+
+class Holder {
+    // 成员默认值：实例化时求值（可引用模块变量 / 调用模块函数）
+    value = seed + 1
+    twice = double(4)
+    func __initialize__(self) {
+        self.tag = "init"
+    }
+    func describe(self) -> String {
+        return "holder(" + pycp.String(self.value) + "," + self.tag + ")"
+    }
+    func touch(self) -> String {
+        self.value = self.value + 1
+        return "touched(" + pycp.String(self.value) + ")"
+    }
+}
+
+// 类与闭包同模块共存（函数符号序号冲突的原始触发式）
+func make_adder(k: Integer) -> Function {
+    return func(v: Integer) -> Integer {
+        return v + k
+    }
+}
+let add = make_adder(100)
+
+// 1) 顶层 obj.attr = v 必须真正执行（此前 AOT 会静默丢弃整条语句）
+let h = Holder()
+io.print(h.describe(), h.twice)
+h.value = 42
+io.print(h.describe())
+io.print(h.touch())
+
+// 2) 顶层 obj[i] = v 必须真正执行
+let nums = [1, 2, 3]
+nums[1] = 20
+io.print(nums)
+
+// 3) 成员默认值只在实例化时求值：seed 变化后再实例化应看到新值
+seed = 99
+let h2 = Holder()
+io.print(h2.describe(), h2.twice)
+
+// 4) 下标赋值的求值顺序对齐解释器：base → index → value
+let order = []
+func note(tag: String, v: Integer) -> Integer {
+    order.append(tag)
+    return v
+}
+let arr = [0, 0]
+arr[note("idx", 1)] = note("val", 9)
+io.print(order, arr)
+
+// 5) 闭包与类实例在同一产物中都能正常工作
+io.print(add(5))
+
+io.print("MODULE STATE PASS")
