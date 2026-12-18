@@ -1,6 +1,6 @@
 # Testing
 
-All tests now live in a single unified suite:
+The main suite is unified:
 
 ```sh
 bash tests/run.sh

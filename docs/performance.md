@@ -50,9 +50,3 @@ No order-of-magnitude improvement is claimed. The CAPI layer adds one
 compiler generally cannot inline it, which offsets part of the object-model
 gain. This is intentional — the CAPI buys a stable ABI and exception safety,
 not raw speed.
-
-## Reproducing
-
-Build first (`cmake --build build && cmake --build build --target pycp-dist`),
-then run the bench script from the repository root. Keep `REPS` at 5 or higher;
-single-run timings are noisy on shared machines.

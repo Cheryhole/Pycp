@@ -132,5 +132,5 @@ future change that skips that compile step cannot silently emit a stray
 ## Validation
 
 The unified suite (`tests/run.sh`) verifies that AOT projects can be generated,
-configured, built, and run. It does not compare VM and AOT output byte-for-byte.
-See [testing.md](testing.md).
+configured, built, and run. The optional `pycp-aot-equiv` target separately
+compares interpreter and AOT output. See [testing.md](testing.md).

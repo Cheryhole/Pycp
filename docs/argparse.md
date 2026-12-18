@@ -50,8 +50,9 @@ Internally the parser uses native `String` methods (`length`, `substr`,
 operations (`lst.copy()`, `v in lst`, `k in m.keys()`); no private helper
 methods are exposed.
 
-Pycp has no `raise`/`SystemExit`, so parsing signals control flow through the
-return value:
+Pycp has no `raise` keyword and no `SystemExit` type; it uses `throw` and
+`pycp.exceptions`. The parser still signals help/errors through its return value
+and `exit_status`:
 
 - help (`-h/--help`): prints help, returns `None`, sets `exit_status = 0`
 - parse error: prints usage + error to stderr, returns `None`, sets
