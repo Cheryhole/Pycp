@@ -244,6 +244,17 @@ throw    { brk_expr_ctx = 1; return KW_THROW; }
 	return LT_FSTRING_BEGIN;
 }
 
+	/* FixedList 字面量前缀：小写或大写 f 紧跟左方括号。与 f"..." 同级，
+	 * 2 字符最长匹配优先于标识符 f：`f[0]` 是单元素 FixedList，
+	 * 索引变量 f 需写 `(f)[0]`。括号状态与普通 `[` 完全一致。 */
+[fF]\[ {
+	brk_depth = 1;
+	brk_expr_ctx = 1;
+	brace_kinds.push_back(0);
+	BEGIN(BRACKET_BODY);
+	return LT_FIXEDLIST_BEGIN;
+}
+
 [a-zA-Z_][a-zA-Z0-9_]* { // identifier
 	Pycplval.text = new std::string(Pycptext);
 	brk_expr_ctx = 0;

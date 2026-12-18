@@ -58,7 +58,8 @@ enum class NodeType : uint16_t {
 	THROW_STATEMENT = 42,      // `throw <expr>` / 裸 `throw`（重抛）
 	TRY_EXPRESSION = 43,       // `try <postfix>` / `try? <postfix>` / `try! <postfix>`
 	TRY_CLAUSE = 44,           // try 的单个 catch 子句
-	FSTRING_LITERAL = 45       // `f"..."` / `F"..."` 字面量（片段列表）
+	FSTRING_LITERAL = 45,      // `f"..."` / `F"..."` 字面量（片段列表）
+	FIXED_LIST_LITERAL = 46    // `f[...]` / `F[...]` FixedList 字面量
 };
 
 enum class UnaryOp : uint16_t {
@@ -668,6 +669,21 @@ struct ListLiteral : Expression {
 	~ListLiteral() override;
 
 	NodeType get_type() const override { return NodeType::LIST_LITERAL; }
+	std::string to_string() const override;
+};
+
+// ============================================================
+// FixedListLiteral 节点（FixedList 字面量：f[a, b, c]）
+// ============================================================
+//   elements : 元素表达式列表（可能为空，即 f[]）。
+//   语义与 ListLiteral 一致，仅容器类型不同（不可变 FixedList）。
+struct FixedListLiteral : Expression {
+	std::vector<Expression*>* elements;
+
+	explicit FixedListLiteral(std::vector<Expression*>* elems, int line = -1);
+	~FixedListLiteral() override;
+
+	NodeType get_type() const override { return NodeType::FIXED_LIST_LITERAL; }
 	std::string to_string() const override;
 };
 

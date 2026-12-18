@@ -618,6 +618,24 @@ static void compile_expr(Emitter& em, Expression* e, Scope& scope) {
 			em.emit(Op::BUILD_LIST, static_cast<int32_t>(n));
 			break;
 		}
+		case NodeType::FIXED_LIST_LITERAL: {
+			// `f[...]`：先按 `[...]` 构造 List，再经 pycp.FixedList(...) 转换。
+			// 元素按书写顺序求值；不新增操作码（沿用 BUILD_LIST + CALL）。
+			FixedListLiteral* fl = static_cast<FixedListLiteral*>(e);
+			em.emit(Op::LOAD_MODULE,
+			        static_cast<int32_t>(em.intern_import("pycp")));
+			em.emit(Op::LOAD_ATTR,
+			        static_cast<int32_t>(em.intern_name("FixedList")));
+			const std::size_t n = (fl->elements != nullptr) ? fl->elements->size() : 0;
+			if (fl->elements != nullptr) {
+				for (Expression* el : *(fl->elements)) {
+					compile_expr(em, el, scope);
+				}
+			}
+			em.emit(Op::BUILD_LIST, static_cast<int32_t>(n));
+			em.emit(Op::CALL, 1);
+			break;
+		}
 		case NodeType::MAP_LITERAL: {
 			MapLiteral* ml = static_cast<MapLiteral*>(e);
 			// 每对键值先压 key 再压 value（栈序 ... k1 v1 k2 v2），

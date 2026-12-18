@@ -49,6 +49,14 @@ constant pool, module access uses `GetAttr` + `Pycp::Call`, closures use
 (`as_library()`) are the opposite: they can be imported but cannot be run with
 `-m`.
 
+## FixedList literals
+
+`f[...]` / `F[...]` lowers like `[...]` plus a conversion: the generator emits a
+temporary `Pycp::List`, appends each element in order, then calls
+`Pycp::Call(g_pycp, "FixedList", tmp)` to obtain the immutable sequence. No new
+runtime API or bytecode is involved. `g_pycp` is initialised by the module
+initialiser, so source files need no explicit `import pycp`.
+
 ## f-strings
 
 `f"..."` literals are lowered exactly like the interpreter lowers them: to a

@@ -408,6 +408,11 @@ public:
 			o->SetField("elements", ExprList(ll->elements));
 			return o;
 		}
+		if (auto* fl = dynamic_cast<FixedListLiteral*>(n)) {
+			ApiNode* o = Make("FixedListLiteral", fl);
+			o->SetField("elements", ExprList(fl->elements));
+			return o;
+		}
 		if (auto* ml = dynamic_cast<MapLiteral*>(n)) {
 			ApiNode* o = Make("MapLiteral", ml);
 			o->SetField("pairs", PairList(ml->pairs, ml->lineno));

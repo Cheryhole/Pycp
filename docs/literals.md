@@ -111,3 +111,22 @@ let empty = None
 List, FixedList, and Map literals are described in
 [containers.md](containers.md) because they involve type-level behavior rather than
 pure syntax.
+
+### FixedList literal (`f[...]`)
+
+An `f` (or `F`) immediately before `[` creates an immutable `FixedList`:
+
+```pycp
+let pair = f[1, 2]        // FixedList, not List
+let empty = f[]           // empty FixedList
+let nested = f[[1, 2], f[3]]
+```
+
+Elements are ordinary expressions evaluated left to right; `f[...]` is the
+`FixedList` counterpart of `[...]`. There is no spread (`*seq`) and no `{expr}`
+interpolation — write the expressions directly.
+
+**Breaking change:** `f[` is always the literal prefix, so `f[0]` produces a
+single-element `FixedList` rather than indexing a variable named `f`. To index
+such a variable, parenthesise it: `(f)[0]`. This mirrors the existing `f"..."`
+prefix; `f(...)`, `obj.f[0]`, and `pycp.FixedList([...])` are unaffected.

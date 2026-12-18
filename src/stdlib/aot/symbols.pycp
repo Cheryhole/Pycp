@@ -66,6 +66,8 @@ func collect_expr_match_binds(e: Object, out: Map) -> None {
 				collect_expr_match_binds(part.value, out)
 			}
 		}
+	} elif (t == "FixedListLiteral") {
+		for x in e.elements { collect_expr_match_binds(x, out) }
 	}
 }
 
@@ -144,6 +146,8 @@ func collect_expr_uses(e: Object, out: Map) -> None {
 		collect_expr_uses(e.target, out)
 		collect_expr_uses(e.index, out)
 	} elif (t == "ListLiteral") {
+		for x in e.elements { collect_expr_uses(x, out) }
+	} elif (t == "FixedListLiteral") {
 		for x in e.elements { collect_expr_uses(x, out) }
 	} elif (t == "MapLiteral") {
 		for p in e.pairs {
@@ -315,6 +319,8 @@ func _walk_expr_binds(e: Object, out: Map) -> None {
 				_walk_expr_binds(part.value, out)
 			}
 		}
+	} elif (t == "FixedListLiteral") {
+		for x in e.elements { _walk_expr_binds(x, out) }
 	}
 }
 

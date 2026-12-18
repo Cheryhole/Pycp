@@ -84,6 +84,13 @@ static bool expr_has_block_construct(Pycp::Ast::Expression* e) {
 				if (expr_has_block_construct(x)) return true;
 			return false;
 		}
+		case NodeType::FIXED_LIST_LITERAL: {
+			FixedListLiteral* fl = static_cast<FixedListLiteral*>(e);
+			if (fl->elements == nullptr) return false;
+			for (Expression* x : *fl->elements)
+				if (expr_has_block_construct(x)) return true;
+			return false;
+		}
 		case NodeType::MAP_LITERAL: {
 			MapLiteral* ml = static_cast<MapLiteral*>(e);
 			if (ml->pairs == nullptr) return false;
@@ -316,6 +323,8 @@ static Pycp::Ast::FunctionExpression* make_func_expr(
 //   LT_FSTRING_BEGIN (LT_FSTRING_TEXT | LT_FSTRING_EXPR_BEGIN expr LT_FSTRING_EXPR_END)* LT_FSTRING_END
 %token LT_FSTRING_BEGIN LT_FSTRING_EXPR_BEGIN LT_FSTRING_EXPR_END LT_FSTRING_END
 %token <text> LT_FSTRING_TEXT
+// FixedList 字面量前缀 token：`f` / `F` 紧跟 `[`（与 f-string 前缀同级）。
+%token LT_FIXEDLIST_BEGIN
 
 // 位运算优先级（低 -> 高）：| < ^ < & < 位移 < 加减 < 乘除。
 %left OP_BIT_OR
@@ -1942,6 +1951,13 @@ primary_expression: LT_INTEGER {
 		| OP_LBRACKET arguments OP_RBRACKET {
 			// 列表字面量：[a, b, c] 或空 []
 			$$ = new ListLiteral(
+				static_cast<std::vector<Expression*>*>($2),
+				@$.first_line
+			);
+		}
+		| LT_FIXEDLIST_BEGIN arguments OP_RBRACKET {
+			// FixedList 字面量：f[a, b, c] 或空 f[]（与 f-string 前缀同级）
+			$$ = new FixedListLiteral(
 				static_cast<std::vector<Expression*>*>($2),
 				@$.first_line
 			);

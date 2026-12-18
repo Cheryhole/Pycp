@@ -717,6 +717,32 @@ std::string ListLiteral::to_string() const {
 }
 
 // ============================================================
+// FixedListLiteral 实现
+// ============================================================
+FixedListLiteral::FixedListLiteral(std::vector<Expression*>* elems, int line)
+	: elements(elems) {
+	lineno = line;
+}
+
+FixedListLiteral::~FixedListLiteral() {
+	if (elements != nullptr) {
+		for (Expression* e : *elements) delete e;
+		delete elements;
+	}
+}
+
+std::string FixedListLiteral::to_string() const {
+	std::string result = "f[";
+	if (elements != nullptr) {
+		for (std::size_t i = 0; i < elements->size(); ++i) {
+			if (i > 0) result += ", ";
+			result += (*elements)[i]->to_string();
+		}
+	}
+	return result + "]";
+}
+
+// ============================================================
 // MapLiteral 实现
 // ============================================================
 MapLiteral::MapLiteral(std::vector<std::pair<Expression*, Expression*>>* p, int line)

@@ -37,10 +37,15 @@ A `FixedList` is an **immutable, fixed-length** sequence (the analog of Python's
 `tuple`). It is produced by:
 
 - variadic `*args` collection in function calls — see [parameters.md](parameters.md);
-- explicit construction `FixedList(items...)`.
+- explicit construction `FixedList(items...)`;
+- the **`f[...]` literal** (`f[1, 2]`, `f[]`) — see
+  [literals.md](literals.md#fixedlist-literal-f); elements evaluate left to right
+  like `[...]`, but the result is immutable. `f[` is always a prefix, so index a
+  variable named `f` with `(f)[0]`.
 
 ```pycp
 let pair = FixedList(1, 2)
+let lit = f[1, 2]
 let a = pair[0]
 let combined = pair + FixedList(3)   // returns a new FixedList
 ```
