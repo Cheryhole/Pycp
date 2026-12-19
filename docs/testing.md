@@ -63,6 +63,7 @@ scripts.
 | comments, literals, variables, strings, containers, control flow | `language.pycp` |
 | f-strings, `loop { }` values | `fstring.pycp`, `loop_value.pycp` |
 | `f[...]` FixedList 字面量 | `fixedlist.pycp` |
+| pycp 作用域活视图、eval/exec 的 l/g | `pycp_scope.pycp` |
 | operators, precedence, bitwise ops | `operators.pycp` |
 | functions, parameters, classes, decorators, magic methods, type hints | `objects.pycp` |
 | modules, stdlib, argparse, typehints | `modules_stdlib.pycp` |

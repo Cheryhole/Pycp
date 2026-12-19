@@ -280,6 +280,12 @@ PYCP_API void ReleaseFrame(BC::Environment* env);
 //   globals 为其它类型 : 抛 TypeError
 PYCP_API Object* RunBytecodeModule(BC::Module* module, Object* globals);
 
+// 在给定 locals / globals 两个活视图 Scope 对象下执行字节码模块顶层。
+// 两者都必须是 Scope 对象且仍有效；执行后新增 / 改动的名字按 Python 风格
+// 写回对应的作用域（局部名及新增名写入 locals，其余写入 globals）。
+PYCP_API Object* RunBytecodeModuleScoped(BC::Module* module, Object* locals,
+                                         Object* globals);
+
 } // namespace Pycp
 
 // =============================================================

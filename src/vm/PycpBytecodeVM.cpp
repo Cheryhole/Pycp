@@ -1,5 +1,6 @@
 #include "vm/PycpBytecodeVM.hpp"
 #include "abi/PycpABI.hpp"
+#include "abi/PycpScope.hpp"
 #include "object/PycpBoolean.hpp"
 #include "object/PycpExceptionInstance.hpp"
 #include "object/PycpExtension.hpp"
@@ -523,6 +524,13 @@ Object* VM::call(Module* m, size_t co_idx, Object** argv, std::size_t argc,
 Object* VM::execute(CodeObject* co,
                     std::shared_ptr<Environment> env,
                     Object** argv, std::size_t argc) {
+	// 当前作用域栈：native 函数（pycp.local_scope/global_scope/eval/exec）
+	// 由此拿到调用点作用域。RAII 保证所有返回/异常路径都能恢复。
+	scopes::Guard scope_guard(
+	    env != nullptr ? scopes::MakeVMLocal(env.get()) : nullptr,
+	    env != nullptr && env->globals != nullptr
+	        ? scopes::MakeVMGlobal(env->globals) : nullptr);
+
 	std::vector<Object*> stack;
 	stack.reserve(64);
 

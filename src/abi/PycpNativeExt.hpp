@@ -85,6 +85,14 @@ using SourceExecutor = Object* (*)(const std::string& source,
                                    const std::string& filename, Object* globals);
 PYCP_API void SetSourceExecutor(SourceExecutor fn);
 
+// 双作用域版本：locals / globals 为活视图 Scope 对象；eval_mode=true 时
+// 顶层表达式保留返回值（供 pycp.eval），false 为普通 exec 语义。
+using ScopedSourceExecutor = Object* (*)(const std::string& source,
+                                         const std::string& filename,
+                                         Object* locals, Object* globals,
+                                         bool eval_mode);
+PYCP_API void SetScopedSourceExecutor(ScopedSourceExecutor fn);
+
 // 源码字符串 -> AST 根节点（已转换为 pycp 对象，供 ast.parse 使用）。返回 Owned。
 using SourceParser = Object* (*)(const std::string& source,
                                  const std::string& filename);
@@ -95,6 +103,10 @@ PYCP_API BC::Module* CompileSourceString(const std::string& source,
                                          const std::string& filename);
 PYCP_API Object* ExecSourceString(const std::string& source,
                                   const std::string& filename, Object* globals);
+PYCP_API Object* ExecSourceStringScoped(const std::string& source,
+                                        const std::string& filename,
+                                        Object* locals, Object* globals,
+                                        bool eval_mode);
 PYCP_API Object* ParseSourceString(const std::string& source,
                                    const std::string& filename);
 

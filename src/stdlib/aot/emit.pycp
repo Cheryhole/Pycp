@@ -512,6 +512,10 @@ func emit_function(ctx: Map, fn: Object, idx: Integer, fn_name: String, indent: 
 		emitln(ctx, indent + "Pycp::Scope self{ g_module };")
 	}
 	emitln(ctx, indent + "Pycp::OwnedScope __scope;")
+	// 作用域守卫：让 pycp.local_scope()/global_scope()/eval/exec 在 AOT 下
+	// 也能拿到调用点作用域（与 FrameGuard 同生命周期）。
+	let scope_guard = next_temp(ctx)
+	emitln(ctx, indent + "Pycp::scopes::ScopeGuard " + scope_guard + "(self, g_module);")
 	// 函数级帧守卫：异常展开时把本帧记入「已展开帧」，形成 AOT 侧回溯。
 	emitln(ctx, indent + "Pycp::AotSupport::FrameGuard __pycp_frame(" + src_lit(ctx) + ", " + cpp_string_literal(fn_name) + ");")
 
@@ -849,6 +853,8 @@ func emit_class(ctx: Map, cdef: Object, idx: Integer) -> None {
 		emitln(ctx, "    Pycp::Extension::ArgResult __pycp_args = spec.BindLanguage(pycp_argv);")
 		emitln(ctx, "    Pycp::Scope self{ pycp_self != nullptr ? pycp_self : g_module };")
 		emitln(ctx, "    Pycp::OwnedScope __scope;")
+		let init_guard = next_temp(ctx)
+		emitln(ctx, "    Pycp::scopes::ScopeGuard " + init_guard + "(self, g_module);")
 		emitln(ctx, "    Pycp::AotSupport::FrameGuard __pycp_frame(" + src_lit(ctx) + ", \"__init_defaults__\");")
 		let locals_ = {}
 		// 成员默认值同样是独立控制流边界：清空循环上下文（防御性，通常已为 0）。
@@ -1042,6 +1048,9 @@ func emit_module(ctx: Map, module_name: String, program: Object, is_entry: Boole
 	emitln(ctx, "        Pycp::OwnedScope __scope;")
 	emitln(ctx, "        Pycp::AotSupport::FrameGuard __pycp_frame(" + src_lit(ctx) + ", \"<module>\");")
 	emitln(ctx, "        Pycp::Scope self{ mod };")
+	// 模块顶层的局部作用域与全局作用域是同一个模块命名空间。
+	let module_guard = next_temp(ctx)
+	emitln(ctx, "        Pycp::scopes::ScopeGuard " + module_guard + "(self, g_module);")
 	for name in sorted_map_keys(ctx["imports"]) {
 		let modname_str = pycp.String(ctx["imports"][pycp.String(name)])
 		let bind = pycp.String(name)

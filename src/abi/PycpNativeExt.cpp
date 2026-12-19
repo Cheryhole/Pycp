@@ -54,6 +54,7 @@ std::atomic<SourceModuleCompiler> g_source_compiler{&default_source_compiler};
 // nullptr 表示未注册——便捷调用会抛 RuntimeError 提示宿主未链接前端。
 std::atomic<SourceStringCompiler> g_string_compiler{nullptr};
 std::atomic<SourceExecutor> g_executor{nullptr};
+std::atomic<ScopedSourceExecutor> g_scoped_executor{nullptr};
 std::atomic<SourceParser> g_parser{nullptr};
 std::atomic<SourceModuleSetLoader> g_module_set_loader{nullptr};
 
@@ -152,6 +153,10 @@ void SetSourceExecutor(SourceExecutor fn) {
 	g_executor.store(fn);
 }
 
+void SetScopedSourceExecutor(ScopedSourceExecutor fn) {
+	g_scoped_executor.store(fn);
+}
+
 void SetSourceParser(SourceParser fn) {
 	g_parser.store(fn);
 }
@@ -180,6 +185,19 @@ Object* ExecSourceString(const std::string& source, const std::string& filename,
 			"PycpFrontend to enable exec.");
 	}
 	return fn(source, filename, globals);
+}
+
+Object* ExecSourceStringScoped(const std::string& source,
+                               const std::string& filename,
+                               Object* locals, Object* globals,
+                               bool eval_mode) {
+	ScopedSourceExecutor fn = g_scoped_executor.load();
+	if (fn == nullptr) {
+		throw RuntimeError(
+			"scoped source executor hook is not registered: the host must link "
+			"PycpFrontend to enable eval/exec with scopes.");
+	}
+	return fn(source, filename, locals, globals, eval_mode);
 }
 
 Object* ParseSourceString(const std::string& source, const std::string& filename) {

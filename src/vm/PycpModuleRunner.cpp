@@ -1,4 +1,7 @@
 #include "abi/PycpABI.hpp"
+#include "abi/PycpScope.hpp"
+
+#include "object/PycpScope.hpp"
 
 #include "bytecode/PycpBytecode.hpp"
 #include "vm/PycpBytecodeVM.hpp"
@@ -71,6 +74,67 @@ Object* RunBytecodeModule(BC::Module* module, Object* globals) {
 
 	if (result != nullptr) return result;
 	return None::instance;
+}
+
+// 双作用域版本：locals / globals 均为活视图 Scope 对象。
+// 先把全局、局部名字按序（局部覆盖全局）复制进 VM 的全局命名空间，执行后
+// 按名字归属写回：局部已有的名字 + 新增名字写 locals，其余写 globals。
+Object* RunBytecodeModuleScoped(BC::Module* module, Object* locals,
+                                 Object* globals) {
+	if (module == nullptr) throw TypeError("exec: module is null.");
+	auto* ls = dynamic_cast<Scope*>(locals);
+	auto* gs = dynamic_cast<Scope*>(globals);
+	if (ls == nullptr || gs == nullptr || !ls->state() || !gs->state() ||
+	    !ls->state()->valid || !gs->state()->valid) {
+		throw TypeError("exec: 'l' and 'g' must be active Scope objects.");
+	}
+
+	BC::VM vm(module);
+	std::unordered_map<std::string, Object*>* g = vm.get_globals();
+
+	std::unordered_set<std::string> lnames;
+	std::unordered_set<std::string> gnames;
+	List* lk = ls->state()->keys();  // Owned
+	List* gk = gs->state()->keys();  // Owned
+	for (std::size_t i = 0; i < lk->size(); ++i) {
+		lnames.insert(AsString(lk->at(i)));
+	}
+	for (std::size_t i = 0; i < gk->size(); ++i) {
+		gnames.insert(AsString(gk->at(i)));
+	}
+	auto seed = [&](const scopes::Ptr& s,
+	                const std::unordered_set<std::string>& names) {
+		for (const auto& name : names) {
+			Object* v = s->get(name); // Borrowed
+			if (v == nullptr) continue;
+			Incref(v); // 交由 VM 全局命名空间持有
+			(*g)[name] = v;
+		}
+	};
+	seed(gs->state(), gnames);
+	seed(ls->state(), lnames); // 局部覆盖同名全局
+
+	Object* result = nullptr;
+	try {
+		result = vm.run(); // Owned（顶层无返回值时为 nullptr）
+	} catch (...) {
+		Decref(lk);
+		Decref(gk);
+		throw;
+	}
+
+	for (auto& kv : *g) {
+		if (kv.second == nullptr) continue;
+		const bool to_local = lnames.count(kv.first) != 0 ||
+		                      (ls != gs && gnames.count(kv.first) == 0);
+		const scopes::Ptr& target = to_local ? ls->state() : gs->state();
+		Incref(kv.second); // target->set 接管一份引用
+		target->set(kv.first, kv.second);
+	}
+	Decref(lk);
+	Decref(gk);
+
+	return result != nullptr ? result : None::instance;
 }
 
 } // namespace Pycp

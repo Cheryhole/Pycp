@@ -24,7 +24,7 @@ global `len`, `type`, `range`, etc. — use the corresponding module functions.
 | Module | Notable functions |
 | --- | --- |
 | `io` | `print`, `input`, `File`, `io.stdout`, `io.stdin`, `io.stderr` |
-| `pycp` | `insp`, `typeof`, `exec`, `range`, `argv`, `Ellipsis`, type constructors (`String`, `Integer`, `Boolean`, `Float`, `Decimal`, `List`, `FixedList`, `Map`, `Object`), and visibility decorators |
+| `pycp` | `insp`, `typeof`, `exec`, `eval`, `local_scope`, `global_scope`, `range`, `argv`, `Ellipsis`, type constructors (`String`, `Integer`, `Boolean`, `Float`, `Decimal`, `List`, `FixedList`, `Map`, `Object`), and visibility decorators |
 | `sstream` | `StringStream` — mutable string stream appended to with `<<` (C++ `std::stringstream` counterpart) |
 | `classtools` | `super`, and visibility decorators `private`/`public`/`readonly` |
 | `moduletools` | `this`, `as_program`, `as_library`, `role`, `is_program`, `is_library` |
@@ -55,6 +55,38 @@ io.print("a", "b", sep=", ", end="!\n", file=io.stdout, flush=False)
 import pycp
 pycp.insp(obj)      // list attribute names
 pycp.typeof(obj)    // type name
+```
+
+### `pycp` scopes, `eval` and `exec`
+
+`pycp.local_scope()` / `pycp.global_scope()` return **live views** of the calling
+frame's scopes (type `Scope`): `s["name"]` reads/writes the scope directly,
+`"name" in s` tests membership, and `s.keys()` lists visible names. At module top
+level both views refer to the same namespace. A view used after its frame has
+exited raises `RuntimeError`, never a dangling access.
+
+`pycp.eval(source, l=None, g=None)` evaluates exactly **one expression** and
+returns its value; a statement (or several statements) raises `ValueError`.
+`pycp.exec(source, l=None, g=None)` executes statements (use `let` to declare new
+names, as elsewhere in the language). Both accept optional `Scope` objects:
+
+- neither `l` nor `g`: the caller's local and global scopes;
+- only `g`: `global = g`, `local = g` (Python's rule);
+- only `l`: `local = l`, `global` = caller's global scope;
+- both: each as given.
+
+Passing a non-`Scope` as `l`/`g` raises `TypeError`. The legacy positional form
+`pycp.exec(code, globals_map)` is unchanged.
+
+```pycp
+import pycp
+
+let g = pycp.global_scope()
+g["x"] = 5
+io.print(pycp.eval("x + 1"))                   // 6
+let s = pycp.local_scope()
+pycp.exec("let y = 7", l = s)
+io.print(s["y"])                               // 7
 ```
 
 ### `pycp.range`

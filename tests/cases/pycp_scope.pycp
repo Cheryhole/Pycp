@@ -1,0 +1,53 @@
+// pycp 作用域活视图与 eval/exec 的 l/g 参数（VM/AOT 逐字节一致）。
+import io
+import pycp
+
+// 1) 模块顶层：局部与全局是同一命名空间
+let g = pycp.global_scope()
+let l = pycp.local_scope()
+g["x"] = 5
+io.print(g["x"], l["x"], "x" in g, g.keys().length() > 0)
+
+// 2) eval 默认作用域 + Python 风格 l/g 组合
+io.print(pycp.eval("x + 1"))
+io.print(pycp.eval("x + 1", g = g))
+io.print(pycp.eval("x + 1", l = l))
+io.print(pycp.eval("x + 1", l = l, g = g))
+
+// 3) exec 写回活视图（语句用 let 声明新名字）
+let s = pycp.local_scope()
+pycp.exec("let y = 7", l = s)
+io.print(s["y"])
+pycp.exec("let z = 8", g = g)
+io.print(g["z"])
+
+// 4) 语句 / 类型错误
+try {
+    pycp.eval("let q = 1")
+} catch {
+    io.print("statement rejected")
+}
+try {
+    pycp.eval("x + 1", l = {})
+} catch {
+    io.print("bad scope rejected")
+}
+
+// 5) 函数内的 eval：经 ScopeGuard 读到调用点全局作用域
+func add_one() -> Integer {
+    return pycp.eval("x + 1")
+}
+io.print(add_one())
+
+// 6) 作用域视图失效后访问报错而非崩溃
+func leaked() {
+    return pycp.local_scope()
+}
+let stale = leaked()
+try {
+    io.print(stale["x"])
+} catch {
+    io.print("stale rejected")
+}
+
+io.print("SCOPE PASS")

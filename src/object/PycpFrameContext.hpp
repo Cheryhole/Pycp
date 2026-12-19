@@ -15,6 +15,8 @@
 
 #include "object/PycpObject.hpp"
 #include "object/PycpGC.hpp"
+#include "object/PycpList.hpp"
+#include "object/PycpString.hpp"
 
 #include <functional>
 #include <string>
@@ -48,6 +50,15 @@ public:
 		for (auto& kv : slots_) {
 			if (kv.second != nullptr) visit(kv.second);
 		}
+	}
+
+	// 当前帧里显式登记的名字（Owned List[String]）。
+	List* keys() const {
+		List* out = List::New();
+		for (const auto& kv : slots_) {
+			out->append(String::FromCString(kv.first.c_str()));
+		}
+		return out;
 	}
 
 private:

@@ -20,6 +20,7 @@
 // =====================================================================
 
 #include "abi/PycpABI.hpp"
+#include "abi/PycpScope.hpp"
 #include "object/PycpGC.hpp"
 #include "object/PycpFunction.hpp"
 #include "object/PycpManager.hpp"

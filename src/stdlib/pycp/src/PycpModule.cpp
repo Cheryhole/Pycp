@@ -18,6 +18,8 @@
 #include "object/PycpExceptionInstance.hpp" // 异常构造器返回的脚本侧异常实例
 #include "object/PycpConfig.hpp"
 #include "abi/PycpABI.hpp"
+#include "abi/PycpScope.hpp"
+#include "object/PycpScope.hpp"
 #include "object/PycpClass.hpp"     // RegisterObjectClass / 类型对象注册（Module::set_type）
 #include "abi/PycpNativeExt.hpp" // SetArgv/GetArgv：构建 pycp.argv 的宿主注入来源
 #include "object/PycpExtension.hpp" // 扩展唯一对外头（导出宏 + set_* + 参数规范框架）
@@ -526,22 +528,159 @@ const std::vector<MethodEntry>& Object_method_table() {
 	return table;
 }
 
-// exec(code [, globals])：执行源码字符串或字节码模块对象（对齐 Python exec）。
-//   code    : 源码字符串，或 bytecode.compile 返回的字节码模块对象；
-//   globals : 可选 Map。给定则以其为全局命名空间执行，并把执行后新增 /
-//             改动的名字写回（对齐 exec(code, globals)）；省略 / None 则用
-//             全新全局命名空间。
-// 返回顶层结果（Owned）。字节码模块对象经运行时 VM 执行；源码字符串经宿主
-// 注册的 SourceExecutor 钩子编译并执行。
+// ---- 作用域活视图与 eval/exec 的 l/g 参数 ---------------------------------
+
+Object* _builtin_local_scope(Object*, FixedList* args, Map* kwargs) {
+	static const Extension::ArgTable spec =
+		Extension::CompileArgs("local_scope", {});
+	spec.Bind(args, kwargs);
+	scopes::Frame* cur = scopes::Current();
+	if (cur == nullptr || !cur->local || !cur->local->valid) {
+		throw RuntimeError("pycp.local_scope(): no active scope.");
+	}
+	return Scope::New(cur->local);
+}
+
+Object* _builtin_global_scope(Object*, FixedList* args, Map* kwargs) {
+	static const Extension::ArgTable spec =
+		Extension::CompileArgs("global_scope", {});
+	spec.Bind(args, kwargs);
+	scopes::Frame* cur = scopes::Current();
+	if (cur == nullptr || !cur->global || !cur->global->valid) {
+		throw RuntimeError("pycp.global_scope(): no active scope.");
+	}
+	return Scope::New(cur->global);
+}
+
+// 校验 l/g：None 视为未传；其余必须是仍有效的 Scope 对象。
+static Scope* require_scope(const char* fn, const char* param, Object* v) {
+	if (v == nullptr || v->is_type("None")) return nullptr;
+	auto* s = dynamic_cast<Scope*>(v);
+	if (s == nullptr) {
+		throw TypeError(std::string(fn) + ": argument '" + param +
+		                "' must be a Scope object.");
+	}
+	if (!s->state() || !s->state()->valid) {
+		throw RuntimeError(std::string(fn) + ": argument '" + param +
+		                   "' is no longer active.");
+	}
+	return s;
+}
+
+// Python 风格默认值解析：都不传→调用点 local+global；只传 g→local=g；
+// 只传 l→global=调用点 global；都传→各用各的。
+// 返回的 Scope 对象均为 Owned，调用方负责 Decref。
+struct ScopedArgs {
+	Scope* local = nullptr;
+	Scope* global_ = nullptr;
+	Scope* owned_default_l = nullptr;
+	Scope* owned_default_g = nullptr;
+	ScopedArgs() = default;
+	ScopedArgs(const ScopedArgs&) = delete;
+	ScopedArgs& operator=(const ScopedArgs&) = delete;
+	ScopedArgs(ScopedArgs&& o) noexcept
+	    : local(o.local), global_(o.global_),
+	      owned_default_l(o.owned_default_l), owned_default_g(o.owned_default_g) {
+		o.owned_default_l = nullptr;
+		o.owned_default_g = nullptr;
+	}
+	~ScopedArgs() {
+		if (owned_default_l != nullptr) Decref(owned_default_l);
+		if (owned_default_g != nullptr) Decref(owned_default_g);
+	}
+};
+
+static ScopedArgs resolve_scopes(const char* fn, Object* l, Object* g) {
+	ScopedArgs out;
+	out.local = require_scope(fn, "l", l);
+	out.global_ = require_scope(fn, "g", g);
+	const bool has_l = out.local != nullptr;
+	const bool has_g = out.global_ != nullptr;
+	if (has_l && has_g) return out;
+
+	scopes::Frame* cur = scopes::Current();
+	if (cur == nullptr) {
+		throw RuntimeError(std::string(fn) + ": no active scope for omitted 'l'/'g'.");
+	}
+	if (!has_g) {
+		out.owned_default_g = Scope::New(cur->global);
+		out.global_ = out.owned_default_g;
+	}
+	if (!has_l) {
+		if (has_g) {
+			out.local = out.global_; // 只传 g 时 local = g
+		} else {
+			out.owned_default_l = Scope::New(cur->local);
+			out.local = out.owned_default_l;
+		}
+	}
+	return out;
+}
+
+// eval 只接受一个表达式语句；语句 / 多语句一律报 ValueError。
+static void require_expression(const std::string& source) {
+	Object* ast = ParseSourceString(source, "<eval>");
+	if (ast == nullptr || !ast->is_type("Program")) {
+		if (ast != nullptr) Decref(ast);
+		throw ValueError("pycp.eval() expects a single expression (got invalid source).");
+	}
+	Object* stmts = GetAttr(ast, "statements"); // Owned
+	if (stmts == nullptr || !stmts->is_type("List") ||
+	    static_cast<List*>(stmts)->size() != 1 ||
+	    !static_cast<List*>(stmts)->at(0)->is_type("ExpressionStatement")) {
+		if (stmts != nullptr) Decref(stmts);
+		Decref(ast);
+		throw ValueError("pycp.eval() expects a single expression (got a statement).");
+	}
+	Decref(stmts);
+	Decref(ast);
+}
+
+Object* _builtin_eval(Object*, FixedList* args, Map* kwargs) {
+	static const Extension::ArgTable spec = Extension::CompileArgs("eval", {
+		Extension::Arg::Required("source"),
+		Extension::Arg::Optional("l"),
+		Extension::Arg::Optional("g"),
+	});
+	Extension::ArgResult r = spec.Bind(args, kwargs);
+	Object* source = r["source"];
+	if (source == nullptr || !IsString(source)) {
+		throw TypeError("pycp.eval(): argument 'source' must be a String.");
+	}
+	const std::string text = AsString(source);
+	require_expression(text);
+	ScopedArgs scopes = resolve_scopes("pycp.eval()", r["l"], r["g"]);
+	return ExecSourceStringScoped(text, "<eval>", scopes.local, scopes.global_, true);
+}
+
+// exec(code [, globals] [, l=, g=])：执行源码字符串或字节码模块对象。
+//   无 l/g 时保持旧语义：位置参数 globals 为 Map 或 None（全新命名空间）；
+//   给定 l/g 时按 Python 风格解析作用域并执行，语句写回活视图。
 Object* _builtin_exec(Object*, FixedList* args, Map* kwargs) {
 	static const Extension::ArgTable spec = Extension::CompileArgs("exec", {
 		Extension::Arg::Required("code"),
 		Extension::Arg::Optional("globals"),
+		Extension::Arg::Optional("l"),
+		Extension::Arg::Optional("g"),
 	});
 	Extension::ArgResult r = spec.Bind(args, kwargs);
 	Object* code = r["code"];
 	Object* globals = r.given("globals") ? r["globals"] : nullptr;
 	if (code == nullptr) throw TypeError("exec: argument 'code' is null.");
+
+	if (r.given("l") || r.given("g")) {
+		ScopedArgs scopes = resolve_scopes("pycp.exec()", r["l"], r["g"]);
+		if (BC::IsModuleRef(code)) {
+			std::shared_ptr<BC::Module> mod = BC::UnwrapModule(code);
+			if (!mod) throw TypeError("exec: invalid bytecode module object.");
+			return RunBytecodeModuleScoped(mod.get(), scopes.local, scopes.global_);
+		}
+		if (IsString(code)) {
+			return ExecSourceStringScoped(AsString(code), "<exec>",
+			                              scopes.local, scopes.global_, false);
+		}
+		throw TypeError("exec: argument must be a bytecode module or a source string.");
+	}
 
 	if (BC::IsModuleRef(code)) {
 		std::shared_ptr<BC::Module> mod = BC::UnwrapModule(code);
@@ -640,8 +779,12 @@ Module* make_pycp_module() {
 	// typeof(obj)：返回对象所属的类对象（类对象返回 pycp.Object）。
 	mod->set_function("typeof", _builtin_typeof);
 
-	// exec(code [, globals])：执行源码字符串 / 字节码模块对象。
+	// exec(code [, globals] [, l=, g=])：执行源码字符串 / 字节码模块对象。
 	mod->set_function("exec", _builtin_exec, /*with_keywords=*/true);
+	// 作用域活视图与表达式求值。
+	mod->set_function("local_scope", _builtin_local_scope);
+	mod->set_function("global_scope", _builtin_global_scope);
+	mod->set_function("eval", _builtin_eval, /*with_keywords=*/true);
 
 	// argv：命令行参数列表（对齐 Python 的 sys.argv）。构造时从宿主注入的
 	// 全局 argv（Pycp::GetArgv）构建为 List[String]，读一次快照加入命名空间。
@@ -666,6 +809,8 @@ Module* make_pycp_module() {
 
 	ModuleNativeFunctionTable native_table = {
 	    {"insp", _builtin_insp}, {"typeof", _builtin_typeof}, {"exec", _builtin_exec},
+	    {"local_scope", _builtin_local_scope}, {"global_scope", _builtin_global_scope},
+	    {"eval", _builtin_eval},
 	    {"private", CommonPrivate}, {"public", CommonPublic}, {"readonly", CommonReadonly},
 	};
 	RegisterModuleNativeFunctions(MODULE_NAME, native_table);

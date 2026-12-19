@@ -35,6 +35,16 @@ Object* bridge_exec_string(const std::string& source,
 	return RunBytecodeModule(&module, globals);
 }
 
+// 双作用域版本（pycp.eval / pycp.exec 的 l/g 参数）。eval_mode=true 时
+// 顶层表达式保留返回值，false 为语句执行语义。
+Object* bridge_exec_scoped(const std::string& source,
+                           const std::string& filename,
+                           Object* locals, Object* globals, bool eval_mode) {
+	BC::Module module =
+		ModuleLoader::compile_string(source, filename, eval_mode);
+	return RunBytecodeModuleScoped(&module, locals, globals);
+}
+
 // SourceParser：源码字符串 -> AST 节点树（已映射为 pycp 对象），供 ast.parse。
 Object* bridge_parse_string(const std::string& source, const std::string& filename) {
 	return Ast::ParseToObjects(source, filename);
@@ -91,6 +101,7 @@ void bridge_load_module_set(const std::string& entry_path,
 void RegisterSourceHooks() {
 	SetSourceStringCompiler(&bridge_compile_string);
 	SetSourceExecutor(&bridge_exec_string);
+	SetScopedSourceExecutor(&bridge_exec_scoped);
 	SetSourceParser(&bridge_parse_string);
 	SetSourceModuleSetLoader(&bridge_load_module_set);
 }
