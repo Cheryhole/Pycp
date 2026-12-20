@@ -92,6 +92,13 @@ if(NOT BUILD_RUNTIME_STATIC AND NOT BUILD_RUNTIME_SHARED)
     message(FATAL_ERROR "At least one of BUILD_RUNTIME_STATIC / BUILD_RUNTIME_SHARED must be ON.")
 endif()
 
+# 纯静态运行时（BUILD_RUNTIME_SHARED=OFF）：所有目标都消费静态运行时。
+# 全局定义 PYCP_STATIC，使 Windows 下 PYCP_API 展开为空，避免默认的
+# dllimport 分支在链接静态库时产生 `__imp_` 未定义引用。
+if(NOT BUILD_RUNTIME_SHARED)
+    add_compile_definitions(PYCP_STATIC)
+endif()
+
 # =====================================================================
 # 路径与目标选择
 # =====================================================================

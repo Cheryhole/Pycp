@@ -264,6 +264,11 @@ if(BUILD_RUNTIME_STATIC)
 
     add_library(PycpRuntime_static STATIC $<TARGET_OBJECTS:PycpRuntime_obj_static> $<TARGET_OBJECTS:PycpFrontend_obj>)
     target_include_directories(PycpRuntime_static PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+    # 静态运行时消费方（如 -DBUILD_RUNTIME_SHARED=OFF 时的 pycp、stdlib 库）
+    # 必须同样定义 PYCP_STATIC：否则 Windows 下 PYCP_API 落入默认的
+    # dllimport 分支，链接静态库时报 `__imp_` 未定义引用。OBJECT 库的
+    # PUBLIC 编译定义不会经 $<TARGET_OBJECTS> 聚合传递，需在此显式声明。
+    target_compile_definitions(PycpRuntime_static PUBLIC PYCP_STATIC)
     # mpdecimal（PycpDecimal 依赖）必须直接链接到本库：OBJECT 库的链接接口
     # 不会经 $<TARGET_OBJECTS> 聚合传递，消费方需经此处 PUBLIC 接口获得 mpdec。
     target_link_libraries(PycpRuntime_static PUBLIC mpdec)
@@ -361,6 +366,18 @@ target_include_directories(PycpFrontend_obj PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}
     ${PYCP_GENERATED_DIR}
 )
+# Windows 下 PYCP_API 的三分支（见 object/PycpConfig.hpp）：
+#   PYCP_STATIC    -> 空（普通符号引用）
+#   PYCP_BUILD_DLL -> __declspec(dllexport)
+#   未定义         -> __declspec(dllimport)（产出 __imp_ 引用）
+# 前端 objects 会被 $<TARGET_OBJECTS> 直接聚合进 PycpRuntime_shared 与
+# PycpRuntime_static；若按默认分支编译，前端源码引用运行时符号时会全部变成
+# dllimport 引用，链接 DLL 时报大量 `__imp_` undefined reference。
+# 同一套前端 objects 需同时服务动态库与静态库，故取中性的 PYCP_STATIC：
+# 引用按普通符号解析（DLL 内自解析、静态库内互解析）。动态库侧 MINGW 已有
+# -Wl,--export-all-symbols 全量导出，足够满足 pycp 与 stdlib DLL 的消费
+# （若将来改用 MSVC 构建动态库，则需改用 WINDOWS_EXPORT_ALL_SYMBOLS 属性）。
+target_compile_definitions(PycpFrontend_obj PUBLIC PYCP_STATIC)
 # 前端 objects 需并入 PycpRuntime_shared（动态库），必须 PIC。
 set_target_properties(PycpFrontend_obj PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
