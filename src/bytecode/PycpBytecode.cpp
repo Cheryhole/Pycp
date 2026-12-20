@@ -1,5 +1,6 @@
 #include "bytecode/PycpBytecode.hpp"
 
+#include <climits>
 #include <functional>
 #include <unordered_set>
 
