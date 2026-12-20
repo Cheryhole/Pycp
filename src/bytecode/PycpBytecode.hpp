@@ -131,7 +131,7 @@ enum class Op : uint8_t {
 	BINARY_BIT_XOR = 0x60,
 	BINARY_BIT_AND = 0x61,
 
-	// `let x`（省略初值）：压全局默认 Object 单例（无操作数）。
+	// `let x`（省略初值）：压 None。编号保留兼容；旧名称沿用，语义为 None。
 	LOAD_DEFAULT_OBJECT = 0x62,
 	// 裸赋值 `x = v`：弹栈顶存入【已声明】变量；未声明抛 NameError。
 	// 与 STORE_VAR（声明语义：无则新建）区分。编号接在 LOAD_DEFAULT_OBJECT

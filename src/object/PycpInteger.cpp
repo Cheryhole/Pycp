@@ -8,8 +8,11 @@
 #include "object/PycpGC.hpp"
 #include "object/PycpMagic.hpp"   // CollectUniqueName / CommonInspectNames
 #include "object/PycpFixedList.hpp"
+#include "object/PycpNumeric.hpp"
 
 #include <cmath>
+#include <cstdint>
+#include <limits>
 #include <stdexcept>
 
 namespace Pycp {
@@ -50,6 +53,85 @@ static Decimal* as_decimal(Object* other){
 	return (other != nullptr) ? dynamic_cast<Decimal*>(other) : nullptr;
 }
 
+// ------------------------------------------------------------
+// 整数溢出检查辅助（NUM-001）：溢出一律抛 OverflowError，
+// 不允许依赖 C++ 有符号整数溢出的未定义行为。
+// GCC/Clang 走 __builtin_*_overflow；其余编译器用可移植判定。
+// ------------------------------------------------------------
+#if !defined(__GNUC__) && !defined(__clang__)
+static bool mul_overflow_manual(int64_t a, int64_t b, int64_t* out) {
+	if (a == 0 || b == 0) { *out = 0; return false; }
+	if (a == INT64_MIN && b == -1) return true;
+	if (b == INT64_MIN && a == -1) return true;
+	if (a > 0) {
+		if (b > 0) {
+			if (a > INT64_MAX / b) return true;
+		} else {
+			if (b < INT64_MIN / a) return true;
+		}
+	} else {
+		if (b > 0) {
+			if (a < INT64_MIN / b) return true;
+		} else {
+			if (a < INT64_MAX / b) return true;
+		}
+	}
+	*out = a * b;
+	return false;
+}
+#endif
+
+static int64_t checked_add(int64_t a, int64_t b) {
+	int64_t r = 0;
+#if defined(__GNUC__) || defined(__clang__)
+	if (__builtin_add_overflow(a, b, &r)) {
+		throw OverflowError("Integer addition overflow.");
+	}
+#else
+	if ((b > 0 && a > INT64_MAX - b) || (b < 0 && a < INT64_MIN - b)) {
+		throw OverflowError("Integer addition overflow.");
+	}
+	r = a + b;
+#endif
+	return r;
+}
+
+static int64_t checked_sub(int64_t a, int64_t b) {
+	int64_t r = 0;
+#if defined(__GNUC__) || defined(__clang__)
+	if (__builtin_sub_overflow(a, b, &r)) {
+		throw OverflowError("Integer subtraction overflow.");
+	}
+#else
+	if ((b < 0 && a > INT64_MAX + b) || (b > 0 && a < INT64_MIN + b)) {
+		throw OverflowError("Integer subtraction overflow.");
+	}
+	r = a - b;
+#endif
+	return r;
+}
+
+static int64_t checked_mul(int64_t a, int64_t b) {
+	int64_t r = 0;
+#if defined(__GNUC__) || defined(__clang__)
+	if (__builtin_mul_overflow(a, b, &r)) {
+		throw OverflowError("Integer multiplication overflow.");
+	}
+#else
+	if (mul_overflow_manual(a, b, &r)) {
+		throw OverflowError("Integer multiplication overflow.");
+	}
+#endif
+	return r;
+}
+
+static int64_t checked_neg(int64_t a) {
+	if (a == INT64_MIN) {
+		throw OverflowError("Integer negation overflow.");
+	}
+	return -a;
+}
+
 Integer::Integer() : Integer(INT64_C(0)){}
 
 Integer::Integer(int64_t value) : Object("Integer"){
@@ -57,15 +139,43 @@ Integer::Integer(int64_t value) : Object("Integer"){
 	this->_value = value;
 }
 
+int64_t ParseIntegerStrict(const std::string& value){
+	if (value.empty()){
+		throw ValueError("Invalid literal for integer: \"" + value + "\"");
+	}
+	std::size_t i = 0;
+	bool neg = false;
+	if (value[i] == '+' || value[i] == '-'){
+		neg = (value[i] == '-');
+		++i;
+	}
+	if (i == value.size()){
+		throw ValueError("Invalid literal for integer: \"" + value + "\"");
+	}
+	const uint64_t limit = neg ? (static_cast<uint64_t>(INT64_MAX) + 1u)
+	                           : static_cast<uint64_t>(INT64_MAX);
+	uint64_t acc = 0;
+	for (; i < value.size(); ++i){
+		const char c = value[i];
+		if (c < '0' || c > '9'){
+			throw ValueError("Invalid literal for integer: \"" + value + "\"");
+		}
+		const uint64_t d = static_cast<uint64_t>(c - '0');
+		if (acc > (limit - d) / 10u){
+			throw ValueError("Integer literal out of range: \"" + value + "\"");
+		}
+		acc = acc * 10u + d;
+	}
+	if (neg){
+		if (acc == limit) return INT64_MIN;
+		return -static_cast<int64_t>(acc);
+	}
+	return static_cast<int64_t>(acc);
+}
+
 Integer::Integer(const std::string& value) : Object("Integer"){
 	set_type_info(PycpTypeId::Integer, PycpTypeFlag::IntegerSubclass | PycpTypeFlag::Hashable);
-	try{
-		this->_value = std::stoll(value);  // 使用 64 位解析，避免 stoi 截断
-	} catch (const std::invalid_argument&){
-		throw ValueError("Invalid literal for integer: \"" + value + "\"");
-	} catch (const std::out_of_range&){
-		throw ValueError("Integer literal out of range: \"" + value + "\"");
-	}
+	this->_value = ParseIntegerStrict(value);
 }
 
 Integer::Integer(Integer* value) : Integer(value->get_value()){}
@@ -75,8 +185,18 @@ Integer::Integer(Object* obj) : Object("Integer"){
 	if (obj == nullptr){
 		throw TypeError("Cannot construct Integer from null object.");
 	}
-	Integer* i = static_cast<Integer*>(obj->__integer__());
-	this->_value = i->get_value();
+	// 转换结果可能是 Owned（新对象）或 Borrowed（__integer__ 返回自身）：
+	// 非 self 的返回值由本构造负责释放（OWN-001），self 借用不可 Decref。
+	Object* conv = obj->__integer__();
+	if (conv == nullptr){
+		throw TypeError("Cannot convert object to Integer.");
+	}
+	if (dynamic_cast<Integer*>(conv) == nullptr){
+		if (conv != obj) Decref(conv);
+		throw TypeError("__integer__ did not return an Integer object.");
+	}
+	this->_value = static_cast<Integer*>(conv)->get_value();
+	if (conv != obj) Decref(conv);
 }
 
 Integer::~Integer(){}
@@ -113,8 +233,8 @@ Object* Integer::__raw_string__(){
 }
 
 Object* Integer::__hash__(){
-	// 哈希值即整数本身（对齐 Python：hash(42) == 42）。
-	return Integer::FromLong(this->_value);
+	// 统一数值哈希（与 Boolean / Float / Decimal 整数一致，MAP-001/002）。
+	return Integer::FromLong(numeric_hash(this));
 }
 
 Object* Integer::__boolean__(){
@@ -123,7 +243,7 @@ Object* Integer::__boolean__(){
 }
 
 Object* Integer::__negation__(){
-	return New<Integer>(-(this->_value));
+	return New<Integer>(checked_neg(this->_value));
 }
 
 Object* Integer::__addition__(Object* other){
@@ -140,7 +260,7 @@ Object* Integer::__addition__(Object* other){
 		throw TypeError("Unsupported to add.");
 	}
 	Integer* i = static_cast<Integer*>(other);
-	return New<Integer>(this->_value + i->_value);
+	return New<Integer>(checked_add(this->_value, i->_value));
 }
 
 Object* Integer::__subtraction__(Object* other){
@@ -155,7 +275,7 @@ Object* Integer::__subtraction__(Object* other){
 		throw TypeError("Unsupported to subtract.");
 	}
 	Integer* i = static_cast<Integer*>(other);
-	return New<Integer>(this->_value - i->_value);
+	return New<Integer>(checked_sub(this->_value, i->_value));
 }
 
 Object* Integer::__multiplication__(Object* other){
@@ -169,7 +289,7 @@ Object* Integer::__multiplication__(Object* other){
 	}
 	if (dynamic_cast<Integer*>(other) != nullptr){
 		Integer* i = static_cast<Integer*>(other);
-		return New<Integer>(this->_value * i->_value);
+		return New<Integer>(checked_mul(this->_value, i->_value));
 	}
 	else if (other->is_type("String")){
 		String* s = static_cast<String*>(other);
@@ -203,6 +323,9 @@ Object* Integer::__division__(Object* other){
 	if (i->_value == 0){
 		throw ValueError("Division by zero.");
 	}
+	if (this->_value == INT64_MIN && i->_value == -1){
+		throw OverflowError("Integer division overflow.");
+	}
 	return New<Integer>(this->_value / i->_value);
 }
 
@@ -224,16 +347,27 @@ Object* Integer::__power__(Object* other){
 	if (i->_value < 0){
 		throw ValueError("Negative exponent is not supported.");
 	}
-	return New<Integer>(static_cast<int64_t>(
-		std::pow(static_cast<double>(this->_value), static_cast<double>(i->_value))));
+	// 整数幂：exponentiation by squaring，每步检查乘法溢出（避免 std::pow 的
+	// double 精度损失与未定义截断）。
+	int64_t exp = i->_value;
+	int64_t base = this->_value;
+	int64_t result = 1;
+	while (exp > 0){
+		if ((exp & 1) != 0) result = checked_mul(result, base);
+		exp >>= 1;
+		if (exp > 0) base = checked_mul(base, base);
+	}
+	return New<Integer>(result);
 }
 
+static int64_t int64_from_bits(uint64_t bits);
+
 // 位移运算（<< / >>）：仅支持 Integer 移位数，语义对齐 Python
-// （任意精度结果截到 int64），并严格规避 C++ 未定义/实现定义行为：
+// 并严格规避 C++ 未定义/实现定义行为：
 //   * 负移位数                  -> ValueError；
-//   * 移位数 >= 64              -> 0（左操作数为负则 -1）；
-//   * 左移经无符号转换            （负有符号数左移是 UB）；
-//   * 右移用「逻辑右移 + 高位掩码」 （负值 >> 的结果由实现定义，故不直接使用）。
+//   * 左移结果超出 int64 范围     -> OverflowError（含 1 << 63）；
+//   * 0 << n                   -> 0（任意非负 n）；
+//   * 右移用「逻辑右移 + 高位掩码」 实现算术右移（n >= 64 -> 0 / -1）。
 // 不做数值提升：混型（如 Integer << Float）直接 TypeError（对齐 Python）。
 Object* Integer::__left_shift__(Object* other){
 	if (other == nullptr) throw TypeError("Unsupported to left shift.");
@@ -245,11 +379,24 @@ Object* Integer::__left_shift__(Object* other){
 	if (n < 0){
 		throw ValueError("Negative shift count is not supported.");
 	}
-	if (n >= 64){
-		return New<Integer>(v < 0 ? -1 : 0);
+	if (v == 0){
+		return New<Integer>(0);
 	}
-	return New<Integer>(
-		static_cast<int64_t>(static_cast<uint64_t>(v) << static_cast<unsigned>(n)));
+	if (n >= 64){
+		throw OverflowError("Integer left shift overflow.");
+	}
+	int64_t result;
+	if (n == 63){
+		// 仅 -1 << 63 == INT64_MIN 在范围内
+		if (v != -1){
+			throw OverflowError("Integer left shift overflow.");
+		}
+		result = INT64_MIN;
+	} else {
+		const int64_t factor = int64_t(1) << static_cast<unsigned>(n);
+		result = checked_mul(v, factor);
+	}
+	return New<Integer>(result);
 }
 
 Object* Integer::__right_shift__(Object* other){
@@ -270,7 +417,17 @@ Object* Integer::__right_shift__(Object* other){
 	if (v < 0 && n > 0){
 		r |= (~std::uint64_t(0)) << (64 - static_cast<unsigned>(n));
 	}
-	return New<Integer>(static_cast<int64_t>(r));
+	return New<Integer>(int64_from_bits(r));
+}
+
+// 可移植位模式 -> int64_t 转换（SHIFT-001）：避免把 > INT64_MAX 的 uint64
+// 直接 static_cast<int64_t>（C++17 实现定义）；按二补码数值计算。
+static int64_t int64_from_bits(uint64_t bits){
+	if (bits <= static_cast<uint64_t>(INT64_MAX)){
+		return static_cast<int64_t>(bits);
+	}
+	const uint64_t magnitude = ~bits; // bits 对应负值 -(magnitude+1)
+	return -static_cast<int64_t>(magnitude) - 1;
 }
 
 // 按位运算：仅接受整数族（Boolean 继承 Integer），返回 Integer。
@@ -298,7 +455,7 @@ Object* Integer::__and__(Object* other){
 Object* Integer::__less_than__(Object* other){
 	if (other == nullptr) throw TypeError("Unsupported to compare.");
 	if (Float* f = as_float(other)){
-		return static_cast<double>(this->_value) < f->get_value()
+		return compare_int64_double(this->_value, f->get_value()) == -1
 			? Boolean::True() : Boolean::False();
 	}
 	if (Decimal* d = as_decimal(other)){
@@ -314,8 +471,8 @@ Object* Integer::__less_than__(Object* other){
 Object* Integer::__less_equal__(Object* other){
 	if (other == nullptr) throw TypeError("Unsupported to compare.");
 	if (Float* f = as_float(other)){
-		return static_cast<double>(this->_value) <= f->get_value()
-			? Boolean::True() : Boolean::False();
+		const int c = compare_int64_double(this->_value, f->get_value());
+		return (c != 2 && c <= 0) ? Boolean::True() : Boolean::False();
 	}
 	if (Decimal* d = as_decimal(other)){
 		return int_op_decimal(this->_value, d, &Decimal::__less_equal__);
@@ -333,7 +490,7 @@ Object* Integer::__equal__(Object* other){
 		return Boolean::False();
 	}
 	if (Float* f = as_float(other)){
-		return static_cast<double>(this->_value) == f->get_value()
+		return compare_int64_double(this->_value, f->get_value()) == 0
 			? Boolean::True() : Boolean::False();
 	}
 	if (Decimal* d = as_decimal(other)){
@@ -355,7 +512,7 @@ Object* Integer::__not_equal__(Object* other){
 	if (Float* f = as_float(other)){
 		// EQ / NE 统一返回 Boolean（与 __equal__ 一致）：旧实现返回小整数
 		// 池的 1/0，导致同一类型内 == 得 False、!= 得 1 的混搭结果。
-		return static_cast<double>(this->_value) != f->get_value()
+		return compare_int64_double(this->_value, f->get_value()) != 0
 			? Boolean::True() : Boolean::False();
 	}
 	if (Decimal* d = as_decimal(other)){
@@ -371,7 +528,7 @@ Object* Integer::__not_equal__(Object* other){
 Object* Integer::__greater_than__(Object* other){
 	if (other == nullptr) throw TypeError("Unsupported to compare.");
 	if (Float* f = as_float(other)){
-		return static_cast<double>(this->_value) > f->get_value()
+		return compare_int64_double(this->_value, f->get_value()) == 1
 			? Boolean::True() : Boolean::False();
 	}
 	if (Decimal* d = as_decimal(other)){
@@ -387,8 +544,8 @@ Object* Integer::__greater_than__(Object* other){
 Object* Integer::__greater_equal__(Object* other){
 	if (other == nullptr) throw TypeError("Unsupported to compare.");
 	if (Float* f = as_float(other)){
-		return static_cast<double>(this->_value) >= f->get_value()
-			? Boolean::True() : Boolean::False();
+		const int c = compare_int64_double(this->_value, f->get_value());
+		return (c != 2 && c >= 0) ? Boolean::True() : Boolean::False();
 	}
 	if (Decimal* d = as_decimal(other)){
 		return int_op_decimal(this->_value, d, &Decimal::__greater_equal__);
@@ -464,7 +621,7 @@ void Integer::Finalize(){
 		if (Integer::instances[i] != nullptr){
 			GC::RemoveRoot(Integer::instances[i]);
 			Integer::instances[i]->_set_gc_flags(
-				Integer::instances[i]->_gc_flags() | GCFlag::NONE);
+				Integer::instances[i]->_gc_flags() & ~GCFlag::PERMANENT);
 			Decref(Integer::instances[i]);
 			Integer::instances[i] = nullptr;
 		}

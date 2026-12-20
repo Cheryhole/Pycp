@@ -11,6 +11,53 @@ namespace Pycp{
 
 class Object;
 
+// 脚本可见的异常继承链。链首是实际类型名，其后依次为父类型，
+// 末尾固定为 "Exception"。catch 按整条链匹配，因此父类型可捕获子类型。
+inline bool IsBuiltinExceptionName(const std::string& name) {
+	static const char* const kNames[] = {
+		"Exception", "TypeError", "ValueError", "OverflowError", "NameError",
+		"IndexError", "KeyError", "AttributeError", "RuntimeError",
+		"TimeoutError", "ImportError", "IOError", "FileNotFoundError",
+		"MatchError", "VMError", "StopIteration", "BytecodeError",
+		"NativeExtensionError",
+	};
+	for (const char* n : kNames) {
+		if (name == n) return true;
+	}
+	return false;
+}
+
+inline std::string BuiltinExceptionParent(const std::string& name) {
+	if (name == "Exception") return "";
+	if (name == "FileNotFoundError" || name == "TimeoutError") return "IOError";
+	return "Exception";
+}
+
+inline std::vector<std::string> BuiltinExceptionChain(const std::string& name) {
+	std::vector<std::string> chain;
+	std::string cur = name;
+	while (!cur.empty()) {
+		bool seen = false;
+		for (const std::string& n : chain) {
+			if (n == cur) { seen = true; break; }
+		}
+		if (seen) break;
+		chain.push_back(cur);
+		cur = BuiltinExceptionParent(cur);
+	}
+	if (chain.empty()) chain.push_back("Exception");
+	return chain;
+}
+
+inline bool ExceptionChainMatches(const std::vector<std::string>& chain,
+                                  const std::string& want) {
+	if (want == "Exception") return true;
+	for (const std::string& n : chain) {
+		if (n == want) return true;
+	}
+	return false;
+}
+
 // =============================================================
 // Pycp 统一异常体系
 //
@@ -49,15 +96,19 @@ class PYCP_API Exception : public std::runtime_error{
 		// 回溯帧（从最外层到最内层）。为空时 format() 保持原有单帧格式，
 		// 因此编译期诊断与无回溯的运行时错误输出完全不变。
 		std::vector<TraceFrame> traceback;
+		// 脚本可见的异常类型链：链首为实际类型，其后为父类型，末尾为 Exception。
+		std::vector<std::string> type_chain;
 
 		explicit Exception(const std::string& msg)
 				: std::runtime_error(msg) {
 			error_name_ = ExtractErrorName(msg);
+			type_chain = BuiltinExceptionChain(error_name_);
 		}
 
 		Exception(const std::string& file_, int lineno_, const std::string& msg)
 				: std::runtime_error(msg), file(file_), lineno(lineno_) {
 			error_name_ = ExtractErrorName(msg);
+			type_chain = BuiltinExceptionChain(error_name_);
 		}
 
 		// 显式指定异常类型名（用户 throw / 跨帧重抛 / Pycp 侧异常实例转 C++）。
@@ -65,11 +116,17 @@ class PYCP_API Exception : public std::runtime_error{
 		Exception(const std::string& name, const std::string& file_, int lineno_,
 		          const std::string& msg, bool show_location_ = true)
 				: std::runtime_error(msg), file(file_), lineno(lineno_),
-				  show_location(show_location_), error_name_(name) {}
+				  show_location(show_location_),
+				  type_chain(BuiltinExceptionChain(name)), error_name_(name) {}
 
 		// 异常类型名（供 catch 按名匹配与 `as e` 绑定）：默认从消息前缀
 		// "<Name>: " 提取（各内置子类均按该约定拼消息），无前缀时为 "Exception"。
 		const std::string& error_name() const { return error_name_; }
+
+		// 继承链匹配：父类型可捕获子类型；"Exception" 始终匹配。
+		bool matches_type(const std::string& want) const {
+			return ExceptionChainMatches(type_chain, want);
+		}
 
 		// 输出 Python 风格位置块 + 错误描述；空消息返回空串（不重复输出）。
 		// 存在 traceback 时输出多帧回溯 + 错误描述。
@@ -109,6 +166,15 @@ class ValueError : public Exception {
 				: Exception("ValueError: " + msg) {}
 		ValueError(const std::string& file_, int lineno_, const std::string& msg)
 				: Exception(file_, lineno_, "ValueError: " + msg) {}
+};
+
+// 算术溢出：Integer 运算/位移结果超出 64 位有符号范围
+class OverflowError : public Exception {
+	public:
+		explicit OverflowError(const std::string& msg)
+				: Exception("OverflowError: " + msg) {}
+		OverflowError(const std::string& file_, int lineno_, const std::string& msg)
+				: Exception(file_, lineno_, "OverflowError: " + msg) {}
 };
 
 // 迭代结束：迭代器耗尽后调用 __next__ 抛出。仅 foreach（FOR_ITER opcode）

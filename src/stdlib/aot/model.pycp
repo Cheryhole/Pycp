@@ -3,7 +3,7 @@
 // 本模块只读取 AST，不生成 C++。
 
 import pycp
-from util import list_has, cpp_string_literal
+from util import list_has, cpp_string_literal, str_len
 
 // ---- 基本判定 ----
 
@@ -124,7 +124,10 @@ func literal_key(e: Object) -> String {
 func literal_cpp(e: Object) -> String {
 	let t = node_type(e)
 	if (t == "IntegerLiteral") { return "Pycp::Integer::FromLong(" + pycp.String(e.value) + "LL)" }
-	if (t == "StringLiteral") { return "Pycp::String::FromCString(" + cpp_string_literal(pycp.String(e.value)) + ")" }
+	if (t == "StringLiteral") {
+		let sv = pycp.String(e.value)
+		return "Pycp::String::FromString(" + cpp_string_literal(sv) + ", " + pycp.String(str_len(sv)) + ")"
+	}
 	if (t == "BooleanLiteral") {
 		if (e.value == True) { return "Pycp::Boolean::True()" }
 		return "Pycp::Boolean::False()"

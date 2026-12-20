@@ -114,7 +114,7 @@ AOT 经 `-m aot` 进入：`pycp -m aot <entry.pycp | 模块文件夹> [out_dir] 
 - `func name(params) { ... }` 与匿名函数 `func(params) { ... }`
 - 默认值形参、`*args`（收集为不可变 `FixedList`）、`**kwargs`（收集为 `Map`）、关键字-only 形参（裸 `*` 之后）
 - 闭包（匿名函数捕获外层局部变量）
-- 异常处理：`try { } catch <类型> [as e] { } catch { } else { }`（无 `finally`）；`throw <异常实例>` 与裸 `throw` 重抛；表达式糖 `try? expr` / `try! expr` / 透明 `try expr`；未捕获异常输出 Python 风格调用栈回溯（VM 含行号，AOT 为函数级）
+- 异常处理：`try { } catch <类型> [as e] { } catch { } else { }`（无 `finally`）；`catch` 按异常继承链匹配，父类型可捕获子类型（内置层级 + 用户 `inherits` 异常类）；`throw <异常实例>` 与裸 `throw` 重抛；表达式糖 `try? expr` / `try! expr` / 透明 `try expr`；未捕获异常输出 Python 风格调用栈回溯（VM 含行号，AOT 为函数级）
 
 ### 类与对象
 

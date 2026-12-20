@@ -257,11 +257,11 @@ Object* File::read() {
     if (owns_stream_) {
         std::stringstream ss;
         ss << file_.rdbuf();
-        return String::FromCString(ss.str().c_str());
+        return String::FromString(ss.str());
     } else if (in_stream_ != nullptr) {
         std::stringstream ss;
         ss << in_stream_->rdbuf();
-        return String::FromCString(ss.str().c_str());
+        return String::FromString(ss.str());
     }
     throw TypeError("file '" + name_ + "' not readable.");
 }
@@ -287,7 +287,7 @@ Object* File::read(std::size_t size) {
     std::streamsize actual = owns_stream_ ? file_.gcount() : in_stream_->gcount();
     buffer[actual] = '\0';
     
-    Object* result = String::FromCString(buffer);
+    Object* result = String::FromString(buffer, static_cast<std::size_t>(actual));
     delete[] buffer;
     return result;
 }
@@ -307,7 +307,7 @@ Object* File::readline() {
     } else {
         throw TypeError("file '" + name_ + "' not readable.");
     }
-    return String::FromCString(line.c_str());
+    return String::FromString(line);
 }
 
 Object* File::readlines() {
@@ -319,13 +319,13 @@ Object* File::readlines() {
 
     if (owns_stream_) {
         while (std::getline(file_, line)) {
-            Object* line_str = String::FromCString(line.c_str());
+            Object* line_str = String::FromString(line);
             lines->append(line_str);
             Decref(line_str);
         }
     } else if (in_stream_ != nullptr) {
         while (std::getline(*in_stream_, line)) {
-            Object* line_str = String::FromCString(line.c_str());
+            Object* line_str = String::FromString(line);
             lines->append(line_str);
             Decref(line_str);
         }
@@ -699,7 +699,7 @@ Object* File::__get_attribute__(const std::string& attr_name) {
         return closed() ? Integer::instances[1] : Integer::instances[0];
     }
     if (attr_name == "name") {
-        return String::FromCString(name_.c_str());
+        return String::FromString(name_);
     }
     if (attr_name == "mode") {
         std::string mode_str;
@@ -713,7 +713,7 @@ Object* File::__get_attribute__(const std::string& attr_name) {
 						default: mode_str = "?"; break;
 				}
         if (is_binary_) mode_str += "b";
-        return String::FromCString(mode_str.c_str());
+        return String::FromString(mode_str);
     }
     
     // 3) 方法
@@ -800,7 +800,7 @@ Object* File::__string__() {
 				default: mode_str = "?"; break;
     }
     if (is_binary_) mode_str += "b";
-    return String::FromCString(("<File \"" + name_ + "\" mode=\"" + mode_str + "\" " + status + ">").c_str());
+    return String::FromString(("<File \"" + name_ + "\" mode=\"" + mode_str + "\" " + status + ">"));
 }
 
 Object* File::__raw_string__() {

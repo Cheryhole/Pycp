@@ -27,9 +27,13 @@ let path = "C:/temp/out.txt"
 | `\f` | form feed |
 | `\v` | vertical tab |
 | `\xHH` | byte with two-digit hex value `HH` |
-| `\uXXXX` | Unicode code point `XXXX` (emitted as UTF-8) |
+| `\uXXXX` | Unicode code point `XXXX` (emitted as UTF-8 bytes) |
 
 Unknown escape sequences are kept verbatim (backslash + character) without error.
+Strings are byte strings: `\0` / `\x00` produce an embedded NUL byte that is
+preserved by length/index/slice/search and bytecode serialization (see
+[strings.md](strings.md)); `\uXXXX` only emits the UTF-8 encoding, it does not
+make indexes count code points.
 
 ### f-strings (interpolated strings)
 

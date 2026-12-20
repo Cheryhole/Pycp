@@ -136,6 +136,8 @@ Object* GetCurrentModuleName() {
 namespace {
 PackageRole g_package_role = PackageRole::kLibrary;
 bool g_package_role_declared = false;
+AotMode g_aot_mode = AotMode::kRelease;
+bool g_aot_mode_declared = false;
 Module* g_current_package = nullptr;
 } // anonymous namespace
 
@@ -151,6 +153,20 @@ bool IsPackageRoleDeclared() { return g_package_role_declared; }
 void ResetPackageRole() {
 	g_package_role = PackageRole::kLibrary;
 	g_package_role_declared = false;
+}
+
+void SetAotMode(AotMode mode, bool declared) {
+	g_aot_mode = mode;
+	g_aot_mode_declared = declared;
+}
+
+AotMode GetAotMode() { return g_aot_mode; }
+
+bool IsAotModeDeclared() { return g_aot_mode_declared; }
+
+void ResetAotMode() {
+	g_aot_mode = AotMode::kRelease;
+	g_aot_mode_declared = false;
 }
 
 void SetCurrentPackage(Module* pkg) { g_current_package = pkg; }
@@ -196,7 +212,7 @@ Object* Module::resolve_name_value() {
 		Incref(it->second);
 		return it->second;
 	}
-	return String::FromCString(module_name_.c_str()); // Owned
+	return String::FromString(module_name_); // Owned
 }
 
 // =============================================================
@@ -276,7 +292,7 @@ Object* Module::__get_attribute__(const std::string& name) {
 	}
 	// 1.1) 包模块的脚本层 __get_attribute__ 钩子（重入时自动跳过）。
 	{
-		std::vector<Object*> argv{ String::FromCString(name.c_str()) }; // Owned
+		std::vector<Object*> argv{ String::FromString(name) }; // Owned
 		Object* hooked = dispatch_package_hook("__get_attribute__", argv);
 		Decref(argv[0]);
 		if (hooked != nullptr) return hooked; // Owned，钩子完全接管
@@ -321,7 +337,7 @@ void Module::__set_attribute__(const std::string& name, Object* value) {
 	// 包模块的脚本层 __set_attribute__ 钩子：命中即完全接管（钩子自行决定
 	// 是否落值），未定义时回退通用动态成员写入。
 	{
-		std::vector<Object*> argv{ String::FromCString(name.c_str()), value };
+		std::vector<Object*> argv{ String::FromString(name), value };
 		Object* hooked = dispatch_package_hook("__set_attribute__", argv);
 		Decref(argv[0]);
 		if (hooked != nullptr) {
@@ -375,7 +391,7 @@ Object* Module::__string__(){
 		repr = static_cast<String*>(s)->get_value();
 		Decref(s);
 	}
-	return String::FromCString(("<module \"" + repr + "\">").c_str());
+	return String::FromString(("<module \"" + repr + "\">"));
 }
 
 Object* Module::__raw_string__(){

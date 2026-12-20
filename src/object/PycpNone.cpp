@@ -20,7 +20,7 @@ void None::Initialize(){
 void None::Finalize(){
 	if (None::instance != nullptr){
 		GC::RemoveRoot(None::instance);
-		None::instance->_set_gc_flags(None::instance->_gc_flags() | GCFlag::NONE);
+		None::instance->_set_gc_flags(None::instance->_gc_flags() & ~GCFlag::PERMANENT);
 		Decref(None::instance);
 		None::instance = nullptr;
 	}
@@ -28,8 +28,9 @@ void None::Finalize(){
 
 None::None() : Object("None"){
 	set_type_info(PycpTypeId::None, PycpTypeFlag::Hashable);
+	// New<String> 返回 Owned（refcount=1），直接由成员持有；不可再 Incref，
+	// 否则析构只 Decref 一次会泄漏一个 String（GC-002 生命周期回归）。
 	none_str_ = New<String>("None");
-	Incref(none_str_);  // 子引用持有
 }
 
 None::~None(){

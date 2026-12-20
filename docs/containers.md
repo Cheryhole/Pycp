@@ -76,8 +76,16 @@ let copy = m.copy()
 - `keys()` returns a `FixedList`; `values()` returns a `List`. Both support `in`:
   `k in m.keys()`, `v in m.values()`.
 - Keys must be hashable (implement `__hash__`); `FixedList` is hashable, `List` is not.
+- Numeric keys use one shared numeric equality/hash contract: `Boolean`, `Integer`,
+  `Float` and `Decimal` that compare equal share a key (`m[1]`, `m[True]`, `m[1.0]`
+  and `m[Decimal("1.00")]` all address the same entry).
 - `Map` conversion aligns with the `Map(...)` constructor and the `__map__` magic
-  method.
+  method. An `obj.__map__()` view is live: `keys()`, `values()`, `items()`, `get()`,
+  `has()`, `in`, `copy()` and `==` all reflect the object's current members and
+  writes through the view update the object. `remove()`, `update()` and `clear()`
+  also forward to the owner; nested views (`view.__map__()`) and repeated views
+  share the same owner. The view holds a strong reference to its owner, so it
+  remains safe if the original owner variable goes out of scope first.
 
 ## Membership (`in`)
 
@@ -95,7 +103,11 @@ io.print("a" in m.keys())                 // True   (Map key)
 io.print(1 in m.values())                 // True   (Map value)
 ```
 
-- `List` / `FixedList` scan their elements with `==` (identity for nested containers).
+- `List` / `FixedList` scan their elements with `==` through the shared comparison
+  entry; nested containers recurse with value equality. Self-referential and
+  cyclic containers are handled by an active-pair guard (co-inductive equality),
+  so comparisons terminate. `index`, `count`, `remove` and `in` use the same
+  equality protocol.
 - `String` uses substring semantics; a non-String left operand raises `TypeError`.
 - `Map` supports `key in m` for key membership, implemented by `__contains__`.
   It is still not iterable in `for ... in`; use `m.keys()` (a `FixedList`) or

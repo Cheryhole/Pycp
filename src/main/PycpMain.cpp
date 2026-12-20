@@ -431,6 +431,7 @@ int execute_program(std::map<std::string, Pycp::BC::Module>& modules,
 	if (as_program) {
 		Pycp::ResetPackageRole();
 		Pycp::SetPackageRole(Pycp::PackageRole::kProgram, /*declared=*/false);
+		Pycp::ResetAotMode();
 		vm.set_entry_name_main();
 	}
 
@@ -477,7 +478,7 @@ int execute_program(std::map<std::string, Pycp::BC::Module>& modules,
 	std::vector<Pycp::Object*> argv_objs;
 	argv_objs.reserve(cli_argv.size());
 	for (const std::string& a : cli_argv) {
-		argv_objs.push_back(Pycp::String::FromCString(a.c_str())); // Owned
+		argv_objs.push_back(Pycp::String::FromString(a)); // Owned
 	}
 	Pycp::Object* argv_list = Pycp::FixedList::New(argv_objs);      // Owned
 	Pycp::Object* r = Pycp::Call(it->second, &argv_list, 1);

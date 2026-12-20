@@ -64,7 +64,7 @@ Object* RunBytecodeModule(BC::Module* module, Object* globals) {
 	if (gmap != nullptr) {
 		for (auto& kv : *g) {
 			if (kv.second == nullptr) continue;
-			Object* key = String::FromCString(kv.first.c_str()); // Owned
+			Object* key = String::FromString(kv.first); // Owned
 			Object* old = gmap->__set_item__(key, kv.second);    // 内部 Incref value
 			if (old != nullptr) Decref(old);
 			Decref(key);

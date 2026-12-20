@@ -437,18 +437,34 @@ add_custom_target(pycp-aot-equiv
         -DCASES=${_pycp_equiv_case_list}
         -DWORK_DIR=${CMAKE_BINARY_DIR}/aot-equiv
         -DMODES=shared$<SEMICOLON>static
+        # debug 为主验收：完整 File/line/in 回溯 + 未声明变量 NameError。
+        -DAOT_MODE=debug
         # 并行分片：空 -> 脚本按 CPU 核数自动决定
         -DJOBS=${PYCP_EQUIV_JOBS}
         # 已知缺陷用例降级为 XFAIL（与 tests/modules/import_tests/run.sh 一致）。
-        # import_lib / import_prog：import 不存在的包时，解释器带 File/line 与
-        # 候选目录 diagnostics，AOT 产物按 release 约定只保留错误类型与简述，
-        # 故 stderr 诊断细节不一致（退出码/语义一致），属预期差异。
         -DXFAIL=circular_import|mod_circ|preprocessings|import_unknown|miss_main|shadow_main|argv_demo|import_lib|import_prog
         -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/PycpAotEquivalence.cmake
-    COMMENT "Comparing AOT vs interpreter behaviour on ${_pycp_equiv_case_count} test case(s)"
+    COMMENT "Comparing debug AOT vs interpreter behaviour on ${_pycp_equiv_case_count} test case(s)"
     VERBATIM
 )
 add_dependencies(pycp-aot-equiv pycp pycp-dist)
+
+# release 基线：错误类型/简述/退出码与 debug 一致，但省略详细位置信息。
+# 这些差异是刻意保留的，故对应用例降级为 XFAIL，避免基线目标误报失败。
+add_custom_target(pycp-aot-equiv-release
+    COMMAND ${CMAKE_COMMAND}
+        -DPYCP=$<TARGET_FILE:pycp>
+        -DCASES=${_pycp_equiv_case_list}
+        -DWORK_DIR=${CMAKE_BINARY_DIR}/aot-equiv-release
+        -DMODES=shared$<SEMICOLON>static
+        -DAOT_MODE=release
+        -DJOBS=${PYCP_EQUIV_JOBS}
+        -DXFAIL=circular_import|mod_circ|preprocessings|import_unknown|miss_main|shadow_main|argv_demo|import_lib|import_prog|exceptions_fatal|exceptions_uncaught|undeclared_assign|^main$
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/PycpAotEquivalence.cmake
+    COMMENT "Comparing release AOT vs interpreter behaviour (baseline differences are XFAIL)"
+    VERBATIM
+)
+add_dependencies(pycp-aot-equiv-release pycp pycp-dist)
 
 # =====================================================================
 # 构建信息

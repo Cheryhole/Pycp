@@ -1,0 +1,31 @@
+// INT-002 严格整数/浮点字符串解析回归。
+import io
+import pycp
+
+func bad_int(s: String) -> Boolean {
+    try {
+        let x = pycp.Integer(s)
+        return False
+    } catch ValueError {
+        return True
+    }
+}
+func bad_float(s: String) -> Boolean {
+    try {
+        let x = pycp.Float(s)
+        return False
+    } catch ValueError {
+        return True
+    }
+}
+
+io.print("int-ok", pycp.Integer("+12"), pycp.Integer("-0"),
+         pycp.Integer("-9223372036854775808"), "12".is_int())
+io.print("int-bad", bad_int("123abc"), bad_int(" 12"), bad_int("12 "),
+         bad_int(""), bad_int("+"), bad_int("-"), bad_int("0x10"),
+         bad_int("99999999999999999999"))
+io.print("float-ok", pycp.Float("1.5"), pycp.Float("-2e2"))
+io.print("float-bad", bad_float("1.0x"), bad_float(" 1.0"),
+         bad_float("1.0 "), bad_float(""), bad_float("abc"))
+
+io.print("INTEGER PARSE PASS")

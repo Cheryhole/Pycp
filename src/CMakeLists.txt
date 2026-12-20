@@ -209,6 +209,7 @@ set(PYCP_RUNTIME_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/object/PycpBoolean.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/object/PycpFloat.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/object/PycpDecimal.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/object/PycpNumeric.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/object/PycpString.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/object/PycpFunction.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/object/PycpGC.cpp

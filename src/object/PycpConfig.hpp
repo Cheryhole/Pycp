@@ -68,7 +68,7 @@ constexpr uint16_t BYTECODE_VERSION_MAJOR = 3;
 // minor 3：CodeObject 新增 param_kinds（声明顺序的形参种类，含 *args/**kwargs/
 //          裸 * 占位）与 Op::CALL_KW（带关键字实参的调用）；minor < 3 的旧产物
 //          没有 param_kinds，读取侧按「前段必填 + 后段带默认值」合成纯位置形态。
-// minor 4：新增 Op::LOAD_DEFAULT_OBJECT（`let x` 省略初值时压默认 Object 单例）
+// minor 4：新增 Op::LOAD_DEFAULT_OBJECT（`let x` 省略初值时压 None；操作码名保留兼容）
 //          与 Op::STORE_VAR_ASSIGN（裸赋值 `x = v`：目标未声明即抛 NameError）。
 //          记录布局未变，仅指令集扩充。
 // minor 5：新增异常处理指令 PUSH_HANDLER / POP_HANDLER / MATCH_EXCEPT /

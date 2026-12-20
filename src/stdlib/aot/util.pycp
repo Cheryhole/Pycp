@@ -56,6 +56,16 @@ func hex2(n: Integer) -> String {
 	return digits[hi] + digits[lo]
 }
 
+// 固定 3 位八进制：C++ 八进制转义最多吃 3 位，不会像 \xHH 那样把后续
+// 十六进制字符（如 \x00 后面的 'b'）吞进转义序列。
+func oct3(n: Integer) -> String {
+	let d0 = n / 64
+	let r = n - d0 * 64
+	let d1 = r / 8
+	let d2 = r - d1 * 8
+	return pycp.String(d0) + pycp.String(d1) + pycp.String(d2)
+}
+
 func is_ident_byte(c: Object) -> Boolean {
 	return match c {
 		95 => True
@@ -80,7 +90,7 @@ func cpp_string_literal(s: String) -> String {
 			_ => {
 				let c = bytecode.char_code(ch)
 				if (c < 32) {
-					out << "\\x" << hex2(c)
+					out << "\\" << oct3(c)
 				} else {
 					out << ch
 				}

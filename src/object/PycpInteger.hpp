@@ -14,6 +14,9 @@
 
 namespace Pycp{
 
+// 真值判定（实现于 ABI，统一经 __boolean__；此处前置声明以避免头文件循环）。
+PYCP_API bool IsFalse(Object* v);
+
 class PYCP_API Integer : public Object{
 	private:
 		int64_t _value;
@@ -74,6 +77,10 @@ class PYCP_API Integer : public Object{
 // Boolean 继承 Integer，复用同一方法表。
 const std::vector<MethodEntry>& Integer_method_table();
 
+// 严格十进制整数解析（INT-002）：可选 +/−，至少一位十进制数字，整串必须被
+// 消费；拒绝空串、前后空白、尾随字符、进制前缀。失败抛 ValueError。
+int64_t ParseIntegerStrict(const std::string& value);
+
 // 类型萃取特化：Integer（int 族，Boolean 是其子类）。
 template <> struct TypeTraits<Integer> {
 	static constexpr PycpTypeId   id            = PycpTypeId::Integer;
@@ -83,14 +90,15 @@ template <> struct TypeTraits<Integer> {
 
 } // namespace Pycp
 
-// 对象相等判定辅助：调用 a->__equal__(b)，读取返回的 Boolean 0/1 后释放该
-// 临时结果（避免每次比较泄漏一个 Boolean/Integer 对象）。放在 Integer 完整
-// 类型可见处定义，调用方无需手动 Decref。
+// 对象相等判定辅助：调用 a->__equal__(b)，按 Pycp 真值协议解释返回值后
+// 释放临时结果（避免每次比较泄漏，也避免用户返回非 Integer 时错误强转）。
+// 放在 Integer 完整类型可见处定义，调用方无需手动 Decref。
 inline bool Pycp::object_equal(Pycp::Object* a, Pycp::Object* b) {
 	Pycp::Object* r = a->__equal__(b);
-	int64_t v = static_cast<Pycp::Integer*>(r)->get_value();
+	if (r == nullptr) return false;
+	const bool eq = !IsFalse(r);
 	Pycp::Decref(r);
-	return v != 0;
+	return eq;
 }
 
 #endif //PYCP_INTEGER_HPP

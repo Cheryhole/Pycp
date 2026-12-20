@@ -33,6 +33,7 @@
 #include "object/PycpList.hpp"
 #include "object/PycpFixedList.hpp"
 #include "object/PycpMethodTable.hpp"   // MethodEntry / MethodTableFn / PycpCFunction
+#include "object/PycpNumeric.hpp"
 
 #include <functional>
 #include <unordered_map>
@@ -53,11 +54,13 @@ struct MapKeyHash {
 	}
 };
 
-// 键相等：不同类型名直接判不等（对齐 Python：1 == "x" -> False，且不会因
-// 类型不匹配而抛异常）；同类型才调用 __equal__ 比较其值。
+// 键相等：数值族（Boolean/Integer/Float/Decimal）跨类型按数值相等（MAP-002，
+// 与 1 == True == 1.0 == Decimal("1") 的语义及统一哈希契约一致）；其余类型
+// 类型名不同直接判不等（1 == "x" -> False 且不抛异常），同类型调用 __equal__。
 struct MapKeyEqual {
 	bool operator()(Object* a, Object* b) const {
 		if (a == nullptr || b == nullptr) return a == b;
+		if (is_numeric_object(a) && is_numeric_object(b)) return numeric_equal(a, b);
 		if (a->type_name() != b->type_name()) return false;
 		return object_equal(a, b);
 	}
@@ -77,6 +80,9 @@ private:
 	// 遍历/length/字符串化合并 owner_ 的 fields_（仅 Instance）+ members_。
 	Object* owner_ = nullptr;
 	bool is_view_ = false;
+	// 视图读取缓存：entries()/lookup() 解析成员（可能返回 Owned 属性/绑定方法）
+	// 时暂存的 Owned 引用，供返回的 Borrowed 指针在本次调用期间有效。
+	mutable std::vector<Object*> view_cache_;
 
 public:
 	Map();

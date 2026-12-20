@@ -345,6 +345,22 @@ inline FixedList* MakeArgs(std::initializer_list<Object*> items) {
 PYCP_API FixedList* EmptyArgs();
 PYCP_API Map*       EmptyKwargs();
 
+// 实参容器 RAII：MakeArgs() 返回 Owned、EmptyArgs() 返回 Borrowed，
+// 调用方只对 owned=true 的容器负责 Decref；异常展开时同样释放。
+class OwnedArgsGuard {
+public:
+	OwnedArgsGuard(FixedList* args, bool owned) : args_(args), owned_(owned) {}
+	~OwnedArgsGuard() {
+		if (owned_ && args_ != nullptr) Decref(args_);
+	}
+	OwnedArgsGuard(const OwnedArgsGuard&) = delete;
+	OwnedArgsGuard& operator=(const OwnedArgsGuard&) = delete;
+	FixedList* get() const { return args_; }
+private:
+	FixedList* args_;
+	bool owned_;
+};
+
 // 便捷调用：把位置实参打包为容器后转调 Function::invoke（自动释放临时容器）。
 // 供内部转发点（类钩子、魔术方法分派等）使用，返回 Owned/Borrowed 与
 // 被调用函数一致。

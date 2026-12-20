@@ -107,6 +107,8 @@ PYCP_API void MarkBinding(void* globals, const std::string& name);
 // 运算：内部转调虚函数，返回 Owned 结果
 PYCP_API Object* Add(Object* lhs, Object* rhs);
 PYCP_API Object* Sub(Object* lhs, Object* rhs);
+// 一元取负：与 VM 的 UNARY_NEG 共用同一虚方法，保证溢出文案一致。
+PYCP_API Object* Neg(Object* value);
 PYCP_API Object* Mul(Object* lhs, Object* rhs);
 PYCP_API Object* Div(Object* lhs, Object* rhs);
 PYCP_API Object* Pow(Object* lhs, Object* rhs);

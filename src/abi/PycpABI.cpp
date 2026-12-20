@@ -4,12 +4,16 @@
 #include "object/PycpFunction.hpp"
 #include "object/PycpFloat.hpp"
 #include "object/PycpDecimal.hpp"
+#include "object/PycpNumeric.hpp"     // is_numeric_nan（NaN 优先于身份短路）
 #include "object/PycpBoolean.hpp"   // Boolean::True/False（EQ/NE 的统一结果类型）
 #include "object/PycpExtension.hpp"  // Extension::Invoke（装饰器调用）
 #include "abi/PycpNativeExt.hpp"
+#include <algorithm>
+#include <functional>
 #include <map>
 #include <unordered_map>
 #include <mutex>
+#include <vector>
 
 namespace Pycp {
 
@@ -246,12 +250,35 @@ inline Object* fast_int_binary(Object* lhs, Object* rhs, IntOp op, bool& handled
 	const int64_t a = static_cast<Integer*>(lhs)->get_value();
 	const int64_t b = static_cast<Integer*>(rhs)->get_value();
 	handled = true;
+	int64_t r = 0;
 	switch (op) {
-		case IntOp::ADD: return Integer::FromLong(a + b);
-		case IntOp::SUB: return Integer::FromLong(a - b);
-		case IntOp::MUL: return Integer::FromLong(a * b);
+		case IntOp::ADD:
+#if defined(__GNUC__) || defined(__clang__)
+			if (__builtin_add_overflow(a, b, &r)) { handled = false; return nullptr; }
+			return Integer::FromLong(r);
+#else
+			handled = false;
+			return nullptr;
+#endif
+		case IntOp::SUB:
+#if defined(__GNUC__) || defined(__clang__)
+			if (__builtin_sub_overflow(a, b, &r)) { handled = false; return nullptr; }
+			return Integer::FromLong(r);
+#else
+			handled = false;
+			return nullptr;
+#endif
+		case IntOp::MUL:
+#if defined(__GNUC__) || defined(__clang__)
+			if (__builtin_mul_overflow(a, b, &r)) { handled = false; return nullptr; }
+			return Integer::FromLong(r);
+#else
+			handled = false;
+			return nullptr;
+#endif
 		case IntOp::DIV:
 			if (b == 0) throw ValueError("Division by zero.");
+			if (a == INT64_MIN && b == -1) { handled = false; return nullptr; }
 			return Integer::FromLong(a / b);
 	}
 	return nullptr;
@@ -320,28 +347,141 @@ Object* BitAnd(Object* lhs, Object* rhs){
 	return lhs->__and__(rhs);
 }
 
+namespace {
+
+// EQ/NE 递归比较的活动对象对（EQ-003/EQ-005）：
+//   - 规范化为无序对，避免 a==b 与 b==a 互相回调时漏判；
+//   - 再次进入同一对象对时按「共同归纳假设相等」返回，防止循环容器/用户
+//     比较方法无限递归；
+//   - RAII 入栈/出栈，异常路径也能正确恢复。
+struct ComparePair {
+	Object* lo;
+	Object* hi;
+};
+thread_local std::vector<ComparePair> t_active_compare_pairs;
+
+class ActiveComparePair {
+public:
+	ActiveComparePair(Object* a, Object* b) : active_(false) {
+		std::less<Object*> less;
+		if (less(a, b)) {
+			lo_ = a; hi_ = b;
+		} else {
+			lo_ = b; hi_ = a;
+		}
+		active_ = std::any_of(t_active_compare_pairs.begin(),
+		                      t_active_compare_pairs.end(),
+		                      [&](const ComparePair& p) {
+			                      return p.lo == lo_ && p.hi == hi_;
+		                      });
+		if (!active_) t_active_compare_pairs.push_back({lo_, hi_});
+	}
+	~ActiveComparePair() {
+		if (active_) return;
+		for (auto it = t_active_compare_pairs.begin();
+		     it != t_active_compare_pairs.end(); ++it) {
+			if (it->lo == lo_ && it->hi == hi_) {
+				t_active_compare_pairs.erase(it);
+				break;
+			}
+		}
+	}
+	bool was_active() const { return active_; }
+private:
+	Object* lo_;
+	Object* hi_;
+	bool active_;
+};
+
+Object* cmp_bool(bool v) {
+	return v ? Boolean::True() : Boolean::False();
+}
+
+bool has_eq_method(Instance* in) {
+	if (in == nullptr || in->get_class() == nullptr) return false;
+	return in->get_class()->find_method("__equal__") != nullptr;
+}
+
+bool has_ne_method(Instance* in) {
+	if (in == nullptr || in->get_class() == nullptr) return false;
+	return in->get_class()->find_method("__not_equal__") != nullptr;
+}
+
+// 按用户确认的协议调用实例比较方法，并把结果归一化为 Boolean。
+// op：2 = EQ、3 = NE；owner 为拥有比较方法的实例，other 为另一操作数。
+Object* invoke_instance_equality(Instance* owner, Object* other, int op) {
+	const bool want_eq = (op == 2);
+	if (want_eq) {
+		if (has_eq_method(owner)) {
+			Object* r = owner->__equal__(other);
+			if (r == nullptr) throw TypeError("__equal__ returned null.");
+			const bool eq = !IsFalse(r);
+			Decref(r);
+			return cmp_bool(eq);
+		}
+		// 仅定义 __not_equal__：EQ 取其反。
+		Object* r = owner->__not_equal__(other);
+		if (r == nullptr) throw TypeError("__not_equal__ returned null.");
+		const bool ne = !IsFalse(r);
+		Decref(r);
+		return cmp_bool(!ne);
+	}
+	if (has_ne_method(owner)) {
+		Object* r = owner->__not_equal__(other);
+		if (r == nullptr) throw TypeError("__not_equal__ returned null.");
+		const bool ne = !IsFalse(r);
+		Decref(r);
+		return cmp_bool(ne);
+	}
+	// 仅定义 __equal__：NE 取其反。
+	Object* r = owner->__equal__(other);
+	if (r == nullptr) throw TypeError("__equal__ returned null.");
+	const bool eq = !IsFalse(r);
+	Decref(r);
+	return cmp_bool(!eq);
+}
+
+} // anonymous namespace
+
 Object* Compare(Object* lhs, Object* rhs, int op){
 	if (lhs == nullptr || rhs == nullptr)
 		throw TypeError("Cannot compare null object.");
 
-	// 身份短路（对齐 Python：同一对象恒相等，x == x 永不为假）。
+	// NaN 规则优先于身份短路与循环守卫（EQ-004）：NaN 与任何值都不相等，
+	// 同一 NaN 对象自比较也不相等；所有有序比较返回 False。
+	if (is_numeric_nan(lhs) || is_numeric_nan(rhs)) {
+		if (op == 2 || op == 3) return cmp_bool(op == 3);
+		return Boolean::False();
+	}
+
+	// 活动对象对守卫必须覆盖整个 Compare 调用（容器 __equal__ 在守卫之后
+	// 才递归调用 Compare），因此放在函数作用域而非 EQ/NE 分支内部。
+	ActiveComparePair guard(lhs, rhs);
+
+	// 非 NaN 的身份短路（对齐 Python：同一对象恒相等，x == x 永不为假）。
 	// 必须置于 comparable 判定【之前】：List/Map/Instance/None 等未被
-	// comparable 覆盖的组合，否则会把「同一对象自比较」误判为不等
-	// （曾出现 `None == None` -> 0、`a == a` -> 0）。
-	if ((op == 2 || op == 3) && lhs == rhs) {
-		return (op == 2) ? Boolean::True() : Boolean::False();
+	// comparable 覆盖的组合，否则会把「同一对象自比较」误判为不等。
+	if (op == 2 || op == 3) {
+		if (lhs == rhs) return cmp_bool(op == 2);
+		if (guard.was_active()) return cmp_bool(op == 2);
+
+		// 自定义比较协议（EQ-002/EQ-003）：左侧实例有比较方法时优先；
+		// 左侧未定义时回退右侧，双方都未定义时走内置/默认身份语义。
+		Instance* li = dynamic_cast<Instance*>(lhs);
+		Instance* ri = dynamic_cast<Instance*>(rhs);
+		if (li != nullptr && (has_eq_method(li) || has_ne_method(li))) {
+			return invoke_instance_equality(li, rhs, op);
+		}
+		if (ri != nullptr && (has_eq_method(ri) || has_ne_method(ri))) {
+			return invoke_instance_equality(ri, lhs, op);
+		}
 	}
 
 	// 数值族（Integer/Boolean/Float/Decimal）可跨类型参与真正的值比较
 	//（提升规则见各类型魔术方法）；其余组合（含 None、跨类型）与 VM
 	// COMPARE_OP 语义一致：EQ → false、NE → true、其余抛 TypeError。
-	// 结果统一为 Boolean（曾返回 Integer 0/1，与 comparable 路径不一致）。
-	// 类对象 vs 类对象：走 Class::__equal__/__not_equal__ 的身份比较。
 	const bool both_class =
 		IsType(lhs, PycpTypeId::Class) && IsType(rhs, PycpTypeId::Class);
-	// 实例 vs 实例：放行到 Instance::__equal__/__not_equal__，
-	// 使类中用户定义的 __equal__ 真正生效；未定义时由 Instance 回退
-	// Python 默认的身份语义（而非抛 TypeError）。
 	const bool both_instance =
 		IsType(lhs, PycpTypeId::Instance) && IsType(rhs, PycpTypeId::Instance);
 	auto is_numeric = [](Object* o){
@@ -391,6 +531,12 @@ Object* Contains(Object* container, Object* value){
 	return container->__contains__(value);
 }
 
+Object* Neg(Object* value){
+	if (value == nullptr)
+		throw TypeError("Cannot negate null object.");
+	return value->__negation__();
+}
+
 Object* Not(Object* value){
 	if (value == nullptr)
 		throw TypeError("Cannot negate null object.");
@@ -426,11 +572,10 @@ Object* Call(Object* callable, Object** argv, std::size_t argc){
 	if (Instance* inst = dynamic_cast<Instance*>(callable)) {
 		// 实例可调用：转发到类定义的 __call__（未定义时由 invoke_call 抛错）。
 		const bool no_args = (argv == nullptr || argc == 0);
-		FixedList* args = no_args ? Extension::EmptyArgs()
-		                          : Extension::MakeArgs(argv, argc);
-		Object* r = inst->invoke_call(args, nullptr);
-		if (!no_args) Decref(args);
-		return r;
+		Extension::OwnedArgsGuard args(
+		    no_args ? Extension::EmptyArgs() : Extension::MakeArgs(argv, argc),
+		    !no_args);
+		return inst->invoke_call(args.get(), nullptr);
 	}
 	throw TypeError("Object is not callable.");
 }
@@ -451,11 +596,10 @@ Object* CallKw(Object* callable, Object** argv, std::size_t argc, Map* kwargs){
 	if (Instance* inst = dynamic_cast<Instance*>(callable)) {
 		// 实例可调用：关键字一并透传给类定义的 __call__。
 		const bool no_args = (argv == nullptr || argc == 0);
-		FixedList* args = no_args ? Extension::EmptyArgs()
-		                          : Extension::MakeArgs(argv, argc);
-		Object* r = inst->invoke_call(args, kwargs);
-		if (!no_args) Decref(args);
-		return r;
+		Extension::OwnedArgsGuard args(
+		    no_args ? Extension::EmptyArgs() : Extension::MakeArgs(argv, argc),
+		    !no_args);
+		return inst->invoke_call(args.get(), kwargs);
 	}
 	throw TypeError("object is not callable.");
 }

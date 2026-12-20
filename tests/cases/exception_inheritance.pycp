@@ -1,0 +1,140 @@
+// catch 继承链匹配：内置父子关系 + 用户自定义异常类。
+// 覆盖点见 docs/exceptions.md；本文件只打印唯一 PASS 标记。
+import io
+import pycp
+from pycp.exceptions import ValueError, TypeError, IOError
+from pycp.exceptions import FileNotFoundError, TimeoutError
+
+let bad = 0
+
+class MyError inherits ValueError {
+    func __initialize__(self, message: String) {
+        self.message = message
+    }
+}
+
+class ChildError inherits MyError {
+    func __initialize__(self, message: String) {
+        self.message = message
+    }
+}
+
+class DottedError inherits pycp.exceptions.ValueError {
+    func __initialize__(self, message: String) {
+        self.message = message
+    }
+}
+
+func expect(ok: Boolean, label: String) -> None {
+    if (ok == False) {
+        io.print("FAIL", label)
+        bad = bad + 1
+    }
+}
+
+// 1) 内置父类型捕获子类型
+try {
+    throw FileNotFoundError("missing")
+} catch IOError as e {
+    expect(e.type == "FileNotFoundError", "builtin file")
+} catch {
+    expect(False, "builtin file")
+}
+try {
+    throw TimeoutError("slow")
+} catch IOError as e {
+    expect(e.type == "TimeoutError", "builtin timeout")
+} catch {
+    expect(False, "builtin timeout")
+}
+
+// 2) 用户异常继承内置异常；e.type 保留实际类型，e.message 来自字段
+try {
+    throw MyError("boom")
+} catch ValueError as e {
+    expect(e.type == "MyError", "user type")
+    expect(e.message == "boom", "user message")
+} catch {
+    expect(False, "user catch")
+}
+
+// 3) 用户异常的多级继承链
+try {
+    throw ChildError("deep")
+} catch MyError as e {
+    expect(e.type == "ChildError", "nested type")
+} catch {
+    expect(False, "nested catch")
+}
+try {
+    throw ChildError("deep")
+} catch ValueError as e {
+    expect(e.message == "deep", "nested root")
+} catch {
+    expect(False, "nested root catch")
+}
+
+// 4) 点号路径作为父类
+try {
+    throw DottedError("dotted")
+} catch ValueError as e {
+    expect(e.type == "DottedError", "dotted parent")
+} catch {
+    expect(False, "dotted parent catch")
+}
+
+// 5) 联合类型任一命中
+try {
+    throw MyError("union")
+} catch (IOError | ValueError) as e {
+    expect(e.type == "MyError", "union")
+} catch {
+    expect(False, "union catch")
+}
+
+// 6) 不匹配的父类型继续传播，由更外层捕获
+try {
+    try {
+        throw MyError("propagate")
+    } catch TypeError {
+        expect(False, "wrong parent")
+    }
+} catch ValueError as e {
+    expect(e.message == "propagate", "propagate")
+} catch {
+    expect(False, "propagate catch")
+}
+
+// 7) 裸重抛保留完整类型链
+try {
+    try {
+        throw MyError("rethrow")
+    } catch MyError as e {
+        throw
+    }
+} catch ValueError as e {
+    expect(e.type == "MyError", "rethrow")
+    expect(e.message == "rethrow", "rethrow message")
+} catch {
+    expect(False, "rethrow catch")
+}
+
+// 8) 根类型兜底与“传类即实例化”保持兼容
+try {
+    throw ChildError("root")
+} catch Exception as e {
+    expect(e.type == "ChildError", "root")
+} catch {
+    expect(False, "root catch")
+}
+try {
+    throw TypeError
+} catch Exception as e {
+    expect(e.type == "TypeError", "ctor class")
+} catch {
+    expect(False, "ctor class catch")
+}
+
+if (bad == 0) {
+    io.print("EXCEPTION INHERITANCE PASS")
+}

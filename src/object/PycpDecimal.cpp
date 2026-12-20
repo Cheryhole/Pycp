@@ -7,6 +7,7 @@
 #include "object/PycpGC.hpp"
 #include "object/PycpMagic.hpp"   // CollectUniqueName / CommonInspectNames
 #include "object/PycpFixedList.hpp"
+#include "object/PycpNumeric.hpp"
 
 #include <mpdecimal.h>
 
@@ -15,6 +16,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <stdexcept>
 
 namespace Pycp {
@@ -51,6 +53,15 @@ void dec_free(mpd_t* d){
 	if (d != nullptr) mpd_del(d);
 }
 
+// mpdecimal 临时对象的 RAII 句柄（DEC-002）：异常路径自动 mpd_del，
+// 成功移交所有权时调用 release()。
+struct MpdDeleter {
+	void operator()(mpd_t* d) const {
+		if (d != nullptr) mpd_del(d);
+	}
+};
+using MpdHandle = std::unique_ptr<mpd_t, MpdDeleter>;
+
 // 从 int64 构造（精确，无舍入）。
 mpd_t* dec_from_i64(int64_t v){
 	mpd_t* d = dec_new();
@@ -76,8 +87,8 @@ mpd_t* dec_from_string(const std::string& s){
 	return d;
 }
 
-// 从 double 构造：以 "%.17g" 最短往返表示经字符串导入（libmpdec 的 C API
-// 不提供直接的 double 转换；字符串路径可靠且精度充分）。
+// 从 double 构造：以 "%.17g"（17 位有效数字，可保证 double 往返，但**不是
+// 最短表示**）经字符串导入；libmpdec 的 C API 不提供直接的 double 转换。
 mpd_t* dec_from_double(double v){
 	char buf[64];
 	std::snprintf(buf, sizeof(buf), "%.17g", v);
@@ -105,23 +116,26 @@ using DecOp = void (*)(mpd_t*, const mpd_t*, const mpd_t*,
                        const mpd_context_t*, uint32_t*);
 
 Object* dec_binop(const mpd_t* a, const mpd_t* b, DecOp op, const char* opname){
-	mpd_t* r = dec_new();
+	MpdHandle r(dec_new());
 	uint32_t status = 0;
-	op(r, a, b, &dec_ctx(), &status);
-	dec_check_status(status, opname);
-	return New<Decimal>(r);
+	op(r.get(), a, b, &dec_ctx(), &status);
+	dec_check_status(status, opname); // 抛异常时 r 由 RAII 释放
+	return New<Decimal>(r.release());
 }
 
 // mpd_qcmp 返回 -1/0/1；NaN 参与比较时返回 INT_MAX 并置
 // MPD_Invalid_operation（无序）。
 constexpr int DEC_CMP_UNORDERED = INT_MAX;
 
-// 三方比较：返回 -1/0/1。无序（NaN）时抛 ValueError（除 EQ/NE 由调用方特判）。
+// 三方比较：返回 -1/0/1；NaN 参与比较时返回 2（无序），与 Float 侧
+// compare_float_rhs 的约定一致，所有有序比较据此返回 False，EQ/NE 分别
+// 为 False/True，而不是抛 ValueError。
 int dec_compare(const mpd_t* a, const mpd_t* b){
+	if (mpd_isnan(a) || mpd_isnan(b)) return DEC_CMP_UNORDERED;
 	uint32_t status = 0;
 	int r = mpd_qcmp(a, b, &status);
 	if (r == DEC_CMP_UNORDERED || (status & MPD_Errors)){
-		throw ValueError("Cannot compare Decimal with NaN.");
+		return DEC_CMP_UNORDERED;
 	}
 	return r;
 }
@@ -178,8 +192,16 @@ Decimal::Decimal(Object* obj) : Object("Decimal"){
 		return;
 	}
 	Object* s = obj->__string__();
+	if (s == nullptr){
+		throw TypeError("Cannot construct Decimal from object without string representation.");
+	}
+	// 非 self 的返回值由本构造负责释放（OWN-001），self 借用不可 Decref。
+	if (dynamic_cast<String*>(s) == nullptr){
+		if (s != obj) Decref(s);
+		throw TypeError("__string__ did not return a String object.");
+	}
 	std::string text = static_cast<String*>(s)->get_value();
-	Decref(s);
+	if (s != obj) Decref(s);
 	this->_value = dec_from_string(text);
 }
 
@@ -200,9 +222,32 @@ const mpd_t* Decimal::get_value() const{
 
 double Decimal::to_double() const{
 	char* s = dec_sci(this->_value);
+	if (s == nullptr) return 0.0;
 	double v = std::strtod(s, nullptr);
 	mpd_free(s);
 	return v;
+}
+
+int Decimal::compare_double(double d) const{
+	if (std::isnan(d) || mpd_isnan(this->_value)) return 2;
+	const bool self_inf = mpd_isinfinite(this->_value) != 0;
+	const bool d_inf = std::isinf(d);
+	if (self_inf || d_inf){
+		if (self_inf && d_inf){
+			const bool self_neg = mpd_isnegative(this->_value) != 0;
+			const bool d_neg = d < 0;
+			if (self_neg == d_neg) return 0;
+			return self_neg ? -1 : 1;
+		}
+		if (self_inf) return mpd_isnegative(this->_value) ? -1 : 1;
+		return d > 0 ? -1 : 1;
+	}
+	// 有限值：把 double 按 17 位有效数字十进制表示（可保证往返、非最短）
+	// 转为 Decimal 后精确比较
+	char buf[64];
+	std::snprintf(buf, sizeof(buf), "%.17g", d);
+	MpdHandle rhs(dec_from_string(buf));
+	return dec_compare(this->_value, rhs.get());
 }
 
 std::string Decimal::to_string() const{
@@ -241,11 +286,9 @@ Object* Decimal::__raw_string__(){
 }
 
 Object* Decimal::__hash__(){
-	// 以文本表示哈希（同值同串同哈希；不做 Decimal/Float 交叉一致性）。
-	Object* s = New<String>(this->to_string());
-	Object* h = s->__hash__();
-	Decref(s);
-	return h;
+	// 统一数值哈希：整数值与 Integer/Float 一致；非整数按 double 位模式混合
+	// （与 Decimal/Float 通过 to_double 比较的相等路径保持一致，MAP-001）。
+	return Integer::FromLong(numeric_hash(this));
 }
 
 Object* Decimal::__boolean__(){
@@ -254,11 +297,11 @@ Object* Decimal::__boolean__(){
 }
 
 Object* Decimal::__negation__(){
-	mpd_t* r = dec_new();
+	MpdHandle r(dec_new());
 	uint32_t status = 0;
-	mpd_qcopy_negate(r, this->_value, &status);
+	mpd_qcopy_negate(r.get(), this->_value, &status);
 	dec_check_status(status, "negation");
-	return New<Decimal>(r);
+	return New<Decimal>(r.release());
 }
 
 // ------------------------------------------------------------
@@ -291,10 +334,8 @@ Object* Decimal::__addition__(Object* other){
 	switch (classify_rhs(other, &d, &i)){
 		case DecRhs::kDecimal: return dec_binop(this->_value, d, mpd_qadd, "addition");
 		case DecRhs::kInteger: {
-			mpd_t* b = dec_from_i64(i);
-			Object* r = dec_binop(this->_value, b, mpd_qadd, "addition");
-			dec_free(b);
-			return r;
+			MpdHandle b(dec_from_i64(i));
+			return dec_binop(this->_value, b.get(), mpd_qadd, "addition");
 		}
 		case DecRhs::kFloat:
 			return New<Float>(this->to_double() + static_cast<Float*>(other)->get_value());
@@ -308,10 +349,8 @@ Object* Decimal::__subtraction__(Object* other){
 	switch (classify_rhs(other, &d, &i)){
 		case DecRhs::kDecimal: return dec_binop(this->_value, d, mpd_qsub, "subtraction");
 		case DecRhs::kInteger: {
-			mpd_t* b = dec_from_i64(i);
-			Object* r = dec_binop(this->_value, b, mpd_qsub, "subtraction");
-			dec_free(b);
-			return r;
+			MpdHandle b(dec_from_i64(i));
+			return dec_binop(this->_value, b.get(), mpd_qsub, "subtraction");
 		}
 		case DecRhs::kFloat:
 			return New<Float>(this->to_double() - static_cast<Float*>(other)->get_value());
@@ -325,10 +364,8 @@ Object* Decimal::__multiplication__(Object* other){
 	switch (classify_rhs(other, &d, &i)){
 		case DecRhs::kDecimal: return dec_binop(this->_value, d, mpd_qmul, "multiplication");
 		case DecRhs::kInteger: {
-			mpd_t* b = dec_from_i64(i);
-			Object* r = dec_binop(this->_value, b, mpd_qmul, "multiplication");
-			dec_free(b);
-			return r;
+			MpdHandle b(dec_from_i64(i));
+			return dec_binop(this->_value, b.get(), mpd_qmul, "multiplication");
 		}
 		case DecRhs::kFloat:
 			return New<Float>(this->to_double() * static_cast<Float*>(other)->get_value());
@@ -342,10 +379,8 @@ Object* Decimal::__division__(Object* other){
 	switch (classify_rhs(other, &d, &i)){
 		case DecRhs::kDecimal: return dec_binop(this->_value, d, mpd_qdiv, "division");
 		case DecRhs::kInteger: {
-			mpd_t* b = dec_from_i64(i);
-			Object* r = dec_binop(this->_value, b, mpd_qdiv, "division");
-			dec_free(b);
-			return r;
+			MpdHandle b(dec_from_i64(i));
+			return dec_binop(this->_value, b.get(), mpd_qdiv, "division");
 		}
 		case DecRhs::kFloat: {
 			double rf = static_cast<Float*>(other)->get_value();
@@ -364,10 +399,8 @@ Object* Decimal::__power__(Object* other){
 	switch (classify_rhs(other, &d, &i)){
 		case DecRhs::kDecimal: return dec_binop(this->_value, d, mpd_qpow, "power");
 		case DecRhs::kInteger: {
-			mpd_t* b = dec_from_i64(i);
-			Object* r = dec_binop(this->_value, b, mpd_qpow, "power");
-			dec_free(b);
-			return r;
+			MpdHandle b(dec_from_i64(i));
+			return dec_binop(this->_value, b.get(), mpd_qpow, "power");
 		}
 		case DecRhs::kFloat:
 			return New<Float>(std::pow(this->to_double(), static_cast<Float*>(other)->get_value()));
@@ -382,15 +415,14 @@ Object* Decimal::__power__(Object* other){
 Object* Decimal::__less_than__(Object* other){
 	const mpd_t* d; int64_t i;
 	switch (classify_rhs(other, &d, &i)){
-		case DecRhs::kDecimal: return dec_compare(this->_value, d) < 0 ? Integer::instances[1] : Integer::instances[0];
+		case DecRhs::kDecimal: return dec_compare(this->_value, d) < 0 ? Boolean::True() : Boolean::False();
 		case DecRhs::kInteger: {
-			mpd_t* b = dec_from_i64(i);
-			bool r = dec_compare(this->_value, b) < 0;
-			dec_free(b);
+			MpdHandle b(dec_from_i64(i));
+			bool r = dec_compare(this->_value, b.get()) < 0;
 			return r ? Boolean::True() : Boolean::False();
 		}
 		case DecRhs::kFloat:
-			return this->to_double() < static_cast<Float*>(other)->get_value()
+			return this->compare_double(static_cast<Float*>(other)->get_value()) == -1
 				? Boolean::True() : Boolean::False();
 		default:
 			throw TypeError("Unsupported to compare.");
@@ -400,16 +432,20 @@ Object* Decimal::__less_than__(Object* other){
 Object* Decimal::__less_equal__(Object* other){
 	const mpd_t* d; int64_t i;
 	switch (classify_rhs(other, &d, &i)){
-		case DecRhs::kDecimal: return dec_compare(this->_value, d) <= 0 ? Integer::instances[1] : Integer::instances[0];
+		case DecRhs::kDecimal: {
+			const int c = dec_compare(this->_value, d);
+			return (c != DEC_CMP_UNORDERED && c <= 0) ? Boolean::True() : Boolean::False();
+		}
 		case DecRhs::kInteger: {
-			mpd_t* b = dec_from_i64(i);
-			bool r = dec_compare(this->_value, b) <= 0;
-			dec_free(b);
+			MpdHandle b(dec_from_i64(i));
+			const int c = dec_compare(this->_value, b.get());
+			bool r = (c != DEC_CMP_UNORDERED && c <= 0);
 			return r ? Boolean::True() : Boolean::False();
 		}
-		case DecRhs::kFloat:
-			return this->to_double() <= static_cast<Float*>(other)->get_value()
-				? Boolean::True() : Boolean::False();
+		case DecRhs::kFloat: {
+			const int c = this->compare_double(static_cast<Float*>(other)->get_value());
+			return (c != 2 && c <= 0) ? Boolean::True() : Boolean::False();
+		}
 		default:
 			throw TypeError("Unsupported to compare.");
 	}
@@ -419,19 +455,16 @@ Object* Decimal::__equal__(Object* other){
 	const mpd_t* d; int64_t i;
 	switch (classify_rhs(other, &d, &i)){
 		case DecRhs::kDecimal: {
-			uint32_t status = 0;
-			return mpd_qcmp(this->_value, d, &status) == 0
+			return dec_compare(this->_value, d) == 0
 				? Boolean::True() : Boolean::False();
 		}
 		case DecRhs::kInteger: {
-			uint32_t status = 0;
-			mpd_t* b = dec_from_i64(i);
-			bool r = (mpd_qcmp(this->_value, b, &status) == 0);
-			dec_free(b);
+			MpdHandle b(dec_from_i64(i));
+			bool r = (dec_compare(this->_value, b.get()) == 0);
 			return r ? Boolean::True() : Boolean::False();
 		}
 		case DecRhs::kFloat:
-			return this->to_double() == static_cast<Float*>(other)->get_value()
+			return this->compare_double(static_cast<Float*>(other)->get_value()) == 0
 				? Boolean::True() : Boolean::False();
 		default:
 			// 不同类型直接判不等（对齐 Python: Decimal("1") == "x" -> False）。
@@ -444,18 +477,15 @@ Object* Decimal::__not_equal__(Object* other){
 	switch (classify_rhs(other, &d, &i)){
 		// NE 与 __equal__ 一致返回 Boolean（旧实现返回 Integer 1/0）。
 		case DecRhs::kDecimal: {
-			uint32_t status = 0;
-			return mpd_qcmp(this->_value, d, &status) != 0 ? Boolean::True() : Boolean::False();
+			return dec_compare(this->_value, d) != 0 ? Boolean::True() : Boolean::False();
 		}
 		case DecRhs::kInteger: {
-			uint32_t status = 0;
-			mpd_t* b = dec_from_i64(i);
-			bool r = (mpd_qcmp(this->_value, b, &status) != 0);
-			dec_free(b);
+			MpdHandle b(dec_from_i64(i));
+			bool r = (dec_compare(this->_value, b.get()) != 0);
 			return r ? Boolean::True() : Boolean::False();
 		}
 		case DecRhs::kFloat:
-			return this->to_double() != static_cast<Float*>(other)->get_value()
+			return this->compare_double(static_cast<Float*>(other)->get_value()) != 0
 				? Boolean::True() : Boolean::False();
 		default:
 			throw TypeError("Unsupported to compare.");
@@ -465,15 +495,14 @@ Object* Decimal::__not_equal__(Object* other){
 Object* Decimal::__greater_than__(Object* other){
 	const mpd_t* d; int64_t i;
 	switch (classify_rhs(other, &d, &i)){
-		case DecRhs::kDecimal: return dec_compare(this->_value, d) > 0 ? Integer::instances[1] : Integer::instances[0];
+		case DecRhs::kDecimal: return dec_compare(this->_value, d) > 0 ? Boolean::True() : Boolean::False();
 		case DecRhs::kInteger: {
-			mpd_t* b = dec_from_i64(i);
-			bool r = dec_compare(this->_value, b) > 0;
-			dec_free(b);
+			MpdHandle b(dec_from_i64(i));
+			bool r = dec_compare(this->_value, b.get()) > 0;
 			return r ? Boolean::True() : Boolean::False();
 		}
 		case DecRhs::kFloat:
-			return this->to_double() > static_cast<Float*>(other)->get_value()
+			return this->compare_double(static_cast<Float*>(other)->get_value()) == 1
 				? Boolean::True() : Boolean::False();
 		default:
 			throw TypeError("Unsupported to compare.");
@@ -483,16 +512,20 @@ Object* Decimal::__greater_than__(Object* other){
 Object* Decimal::__greater_equal__(Object* other){
 	const mpd_t* d; int64_t i;
 	switch (classify_rhs(other, &d, &i)){
-		case DecRhs::kDecimal: return dec_compare(this->_value, d) >= 0 ? Integer::instances[1] : Integer::instances[0];
+		case DecRhs::kDecimal: {
+			const int c = dec_compare(this->_value, d);
+			return (c != DEC_CMP_UNORDERED && c >= 0) ? Boolean::True() : Boolean::False();
+		}
 		case DecRhs::kInteger: {
-			mpd_t* b = dec_from_i64(i);
-			bool r = dec_compare(this->_value, b) >= 0;
-			dec_free(b);
+			MpdHandle b(dec_from_i64(i));
+			const int c = dec_compare(this->_value, b.get());
+			bool r = (c != DEC_CMP_UNORDERED && c >= 0);
 			return r ? Boolean::True() : Boolean::False();
 		}
-		case DecRhs::kFloat:
-			return this->to_double() >= static_cast<Float*>(other)->get_value()
-				? Boolean::True() : Boolean::False();
+		case DecRhs::kFloat: {
+			const int c = this->compare_double(static_cast<Float*>(other)->get_value());
+			return (c != 2 && c >= 0) ? Boolean::True() : Boolean::False();
+		}
 		default:
 			throw TypeError("Unsupported to compare.");
 	}

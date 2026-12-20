@@ -46,6 +46,10 @@ submodule source files (`.pycp`). The manifest is itself a normal Pycp source fi
   The intended role (program vs. library) can be declared in the manifest via
   `moduletools.as_program()` / `moduletools.as_library()`; if undeclared, `-m` treats
   it as a program, `import` as a library, and AOT as a library.
+- The manifest can also declare the AOT diagnostics mode with
+  `moduletools.aot_mode("debug"|"release")`, or via the `mode=` keyword on
+  `as_program()` / `as_library()`. An explicit `pycp -m aot --mode=...` overrides
+  the manifest; the default is `release`. See [aot.md](aot.md#diagnostics-modes).
 - A package's program entry point is a top-level `func main(argv)` in the manifest;
   its return value is converted via `__integer__()` and used as the process exit code
   (`None` → `0`).

@@ -209,7 +209,7 @@ Object* BuildNameList(const std::vector<std::string>& names) {
 	std::vector<Object*> objs;
 	objs.reserve(names.size());
 	for (const std::string& n : names) {
-		objs.push_back(String::FromCString(n.c_str()));
+		objs.push_back(String::FromString(n));
 	}
 	return FixedList::New(objs);
 }
@@ -229,13 +229,13 @@ void CollectUniqueName(std::vector<Object*>& out, const std::string& name) {
 			return; // 已存在，跳过
 		}
 	}
-	out.push_back(String::FromCString(name.c_str()));
+	out.push_back(String::FromString(name));
 }
 
 Object* GetNameAttribute(Object* receiver) {
 	// 属性访问 __name__：返回该对象类型名（type_name()）对应的 String。
 	// 返回 Owned 引用（新创建 String），由调用方管理。
-	return String::FromCString(receiver->type_name().c_str());
+	return String::FromString(receiver->type_name());
 }
 
 } // namespace Pycp

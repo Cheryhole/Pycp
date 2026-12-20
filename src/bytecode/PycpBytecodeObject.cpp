@@ -21,7 +21,7 @@ namespace Pycp::BC {
 namespace {
 
 // ---- 小工具（均返回 Owned）----
-Object* Str(const std::string& s) { return String::FromCString(s.c_str()); }
+Object* Str(const std::string& s) { return String::FromString(s); }
 
 Object* StrList(const std::vector<std::string>& v) {
 	List* l = List::New();

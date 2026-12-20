@@ -15,13 +15,22 @@ and runtime exceptions such as `TypeError`, `NameError`, and `MatchError`.
 
 ## Fallback form
 
-When source text is unavailable — AOT-compiled binaries, `.cpycp` bytecode
-without source, or some native-extension paths — output falls back to a two-line
-form: location plus error text. A missing entry file is reported as:
+When source text is unavailable — `.cpycp` bytecode without source, or some
+native-extension paths — output falls back to a two-line form: location plus
+error text. A missing entry file is reported as:
 
 ```text
 FileNotFoundError: No such file or directory: './missing.pycp'
 ```
+
+## AOT diagnostics modes
+
+AOT defaults to `release`: generated programs still fail on the same errors with
+the same error type, short message, and exit status, but tracebacks omit file and
+line numbers. `--mode=debug` (or a `package.mpycp` declaration) emits the full
+Python-style traceback with `File "<path>", line <N>, in <func>`, including
+`NameError` from undeclared assignments. See
+[aot.md](aot.md#diagnostics-modes) for the mode switch and precedence rules.
 
 ## Common diagnostics
 

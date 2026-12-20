@@ -18,15 +18,15 @@ void Ellipsis::Initialize() {
 void Ellipsis::Finalize() {
 	if (instance == nullptr) return;
 	GC::RemoveRoot(instance);
-	instance->_set_gc_flags(GCFlag::NONE);
+	instance->_set_gc_flags(instance->_gc_flags() & ~GCFlag::PERMANENT);
 	Decref(instance);
 	instance = nullptr;
 }
 
 Ellipsis::Ellipsis() : Object("Ellipsis") {
 	set_type_info(PycpTypeId::Ellipsis, PycpTypeFlag::Hashable);
+	// New<String> 返回 Owned（refcount=1），直接由成员持有（见 None::None 注释）。
 	text_ = New<String>("Ellipsis");
-	Incref(text_);
 }
 
 Ellipsis::~Ellipsis() {

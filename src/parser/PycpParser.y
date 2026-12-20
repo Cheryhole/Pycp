@@ -2,6 +2,8 @@
 #include <iostream>
 #include <fstream>
 #include <cstring>
+#include <memory>
+#include <mutex>
 #include <string>
 #include <unordered_set>
 #include "parser/PycpAstNode.hpp"
@@ -29,9 +31,52 @@ extern int Pycplineno;
 extern YY_BUFFER_STATE Pycp_scan_string(const char*);
 extern void Pycp_delete_buffer(YY_BUFFER_STATE);
 
+// scan_string 分配的 buffer 必须由 RAII 释放（异常/提前返回也不泄漏）。
+struct ScanBufferGuard {
+	explicit ScanBufferGuard(YY_BUFFER_STATE b) : buffer(b) {}
+	~ScanBufferGuard() { if (buffer != nullptr) Pycp_delete_buffer(buffer); }
+	YY_BUFFER_STATE buffer;
+};
+
 // 语法错误计数（定义于本文件末尾）；解析期语义动作据此标记“已报错”，
 // 使后续 ModuleLoader 抛出空消息异常中止编译（错误内容已在此直接输出）。
 extern int Pycp_parse_error_count;
+
+// 词法器跨次解析状态复位（实现于 PycpLexer.l 第三部分）。
+extern void PycpLexerResetState();
+
+// 解析器串行保护 + 上下文保存/恢复（PARSER-002）：当前 Flex/Bison 生成物
+// 使用全局状态，进程内嵌套/并发解析会互相污染；这里用递归互斥串行化，
+// 并在异常/错误返回时恢复全局源路径、词法错误标志与行号。
+// 完整 Bison pure + Flex reentrant 迁移列为后续工作。
+namespace {
+std::recursive_mutex g_parse_mutex;
+
+struct ParseContextGuard {
+	std::string saved_path;
+	bool saved_lexer_error;
+	int saved_lineno;
+	std::unique_lock<std::recursive_mutex> lock;
+
+	ParseContextGuard(const char* new_path, int initial_line, bool reset_errors)
+	    : saved_path(g_current_source_path),
+	      saved_lexer_error(g_lexer_error),
+	      saved_lineno(Pycplineno),
+	      lock(g_parse_mutex) {
+		if (new_path != nullptr) g_current_source_path = new_path;
+		g_lexer_error = false;
+		Pycplineno = initial_line;
+		if (reset_errors) Pycp_parse_error_count = 0;
+	}
+	~ParseContextGuard() {
+		g_current_source_path = saved_path;
+		g_lexer_error = saved_lexer_error;
+		Pycplineno = saved_lineno;
+	}
+	ParseContextGuard(const ParseContextGuard&) = delete;
+	ParseContextGuard& operator=(const ParseContextGuard&) = delete;
+};
+} // anonymous namespace
 
 // 报语法错误：与 Python 一致在【解析期】报为 SyntaxError，输出
 // File "<file>", line N + 源码行 + caret + SyntaxError: <msg>，并递增错误计数
@@ -204,6 +249,7 @@ static Pycp::Ast::FunctionExpression* make_func_expr(
 	std::string* text; // for Lexer
 
 	Pycp::Ast::Node* node; // for Parser
+	Pycp::Ast::Program* program_node; // start symbol（成功返回给宿主的 AST，不设 %destructor）
 	Pycp::Ast::IfBranch* if_branch;            // single if/elif branch
 	std::vector<Pycp::Ast::IfBranch*>* if_branches; // elif branch list
 	std::vector<Pycp::Ast::Statement*>* statements;
@@ -345,7 +391,7 @@ static Pycp::Ast::FunctionExpression* make_func_expr(
 // `a | b[c]` 解析为 `a | (b[c])`。
 %left OP_DOT OP_LBRACKET
 
-%type <node> program 
+%type <program_node> program 
 %type <statements> statements
 %type <node> statement
 %type <node> return_statement
@@ -372,6 +418,7 @@ static Pycp::Ast::FunctionExpression* make_func_expr(
 %type <node> class_def_statement
 %type <node> class_expr
 %type <text> opt_inherits
+%type <text> dotted_ident
 %type <statements> class_body
 %type <statements> class_members
 %type <node> class_member
@@ -426,6 +473,155 @@ static Pycp::Ast::FunctionExpression* make_func_expr(
 %type <fstring_part> fstring_item
 
 %start program
+
+// ------------------------------------------------------------
+// 语义值析构（PARSER-001）：错误恢复/中止时释放栈上被丢弃的 owning 值。
+// 正常归约不会对已弹出的 RHS 调用 %destructor，因此不与动作内手动
+// delete / 所有权转移冲突；所有析构均做空指针保护。
+// ------------------------------------------------------------
+%destructor { delete $$; } <text>
+%destructor { delete $$; } <node>
+%destructor {
+	if ($$ != nullptr) {
+		for (auto* b : *$$) delete b;
+		delete $$;
+	}
+} <if_branches>
+%destructor {
+	if ($$ != nullptr) {
+		for (auto* s : *$$) delete s;
+		delete $$;
+	}
+} <statements>
+%destructor {
+	if ($$ != nullptr) {
+		for (auto* s : *$$) delete s;
+		delete $$;
+	}
+} <string_ptrs>
+%destructor {
+	if ($$ != nullptr) {
+		delete $$->name;
+		delete $$->default_value;
+		delete $$->type_hint;
+		delete $$;
+	}
+} <param_def_item>
+%destructor {
+	if ($$ != nullptr) {
+		for (auto* p : *$$) {
+			if (p != nullptr) {
+				delete p->name;
+				delete p->default_value;
+				delete p->type_hint;
+				delete p;
+			}
+		}
+		delete $$;
+	}
+} <param_defs>
+%destructor { delete $$; } <type_hint>
+%destructor {
+	if ($$ != nullptr) {
+		for (auto* t : *$$) delete t;
+		delete $$;
+	}
+} <type_hints>
+%destructor {
+	if ($$ != nullptr) {
+		delete $$->value;
+		delete $$->name;
+		delete $$;
+	}
+} <call_arg>
+%destructor {
+	if ($$ != nullptr) {
+		for (auto& a : *$$) {
+			delete a.value;
+			delete a.name;
+		}
+		delete $$;
+	}
+} <call_args>
+%destructor {
+	if ($$ != nullptr) {
+		for (auto* e : *$$) delete e;
+		delete $$;
+	}
+} <expressions>
+%destructor {
+	if ($$ != nullptr) {
+		for (auto& kv : *$$) {
+			delete kv.first;
+			delete kv.second;
+		}
+		delete $$;
+	}
+} <pair_list>
+%destructor {
+	if ($$ != nullptr) {
+		delete $$->first;
+		delete $$->second;
+		delete $$;
+	}
+} <key_value_pair>
+%destructor {
+	if ($$ != nullptr) {
+		for (auto* b : *$$) {
+			if (b != nullptr) {
+				if (b->constants != nullptr) {
+					for (auto* e : *b->constants) delete e;
+					delete b->constants;
+				}
+				delete b->bind_name;
+				delete b->guard;
+				delete b->rhs_expr;
+				delete b->rhs_block;
+				delete b;
+			}
+		}
+		delete $$;
+	}
+} <match_branches>
+%destructor {
+	if ($$ != nullptr) {
+		if ($$->constants != nullptr) {
+			for (auto* e : *$$->constants) delete e;
+			delete $$->constants;
+		}
+		delete $$->bind_name;
+		delete $$->guard;
+		delete $$->rhs_expr;
+		delete $$->rhs_block;
+		delete $$;
+	}
+} <match_branch>
+%destructor {
+	if ($$ != nullptr) {
+		for (auto* c : *$$) delete c;
+		delete $$;
+	}
+} <try_clauses>
+%destructor {
+	if ($$.elif_branches != nullptr) {
+		for (auto* b : *$$.elif_branches) delete b;
+		delete $$.elif_branches;
+	}
+	delete $$.else_body;
+} <if_suffix>
+%destructor {
+	if ($$.is_text) delete $$.text;
+	else delete $$.expr;
+} <fstring_part>
+%destructor {
+	if ($$ != nullptr) {
+		for (auto& part : *$$) {
+			if (part.is_text) delete part.text;
+			else delete part.expr;
+		}
+		delete $$;
+	}
+} <fstring_parts>
 
 %%
 
@@ -968,18 +1164,23 @@ class_expr: KW_CLASS opt_inherits OP_LBRACE class_body OP_RBRACE {
 ;
 
 // 可选继承子句：inherits parent，无则 nullptr。
-// parent 可为单个标识符（inherits A）或属性访问路径（inherits pycp.Object）。
+// parent 可为单个标识符（inherits A）或任意点号路径（inherits pycp.Object /
+// inherits pycp.exceptions.ValueError）。
 opt_inherits: %empty {
 			$$ = nullptr;
 		}
-		| KW_INHERITS IDENTIFIER {
+		| KW_INHERITS dotted_ident {
 			$$ = $2;
 		}
-		| KW_INHERITS IDENTIFIER OP_DOT IDENTIFIER {
-			// 属性访问路径：拼接为 "A.B"。
-			std::string* path = new std::string(*$2 + "." + *$4);
-			delete $2;
-			delete $4;
+;
+
+dotted_ident: IDENTIFIER {
+			$$ = $1;
+		}
+		| dotted_ident OP_DOT IDENTIFIER {
+			std::string* path = new std::string(*$1 + "." + *$3);
+			delete $1;
+			delete $3;
 			$$ = path;
 		}
 ;
@@ -1448,6 +1649,7 @@ match_pattern: pattern_atom_list {
 			MatchBranch* b = new MatchBranch();
 			b->kind = MatchPatternKind::BindGuard;
 			b->bind_name = new std::string(*$1);
+			delete $1;
 			b->guard = static_cast<Expression*>($3);
 			$$ = b;
 		}
@@ -2027,17 +2229,17 @@ void Pycperror(Node*& _, const char *s) {
 
 Node* parse(const std::string& text){
 	Node* _final_asttree = nullptr;
-	g_lexer_error = false;
-	Pycplineno = 1; // 每个文件独立计数，避免多文件 import 时行号累积。
+	// 串行化 + 上下文保存/恢复 + 重置错误计数/行号/词法状态。
+	ParseContextGuard ctx(nullptr, 1, true);
+	PycpLexerResetState();
 
-	YY_BUFFER_STATE buffer = Pycp_scan_string(text.c_str());
+	ScanBufferGuard buffer(Pycp_scan_string(text.c_str()));
 
 	Pycpparse(_final_asttree);
 
-	Pycp_delete_buffer(buffer);
-
-	// 词法错误已由 lexer 输出并停止扫描，此处返回 nullptr 中止解析。
-	if (g_lexer_error) {
+	// 词法或语法错误：释放部分 AST 并返回 nullptr 中止解析（避免泄漏）。
+	if (g_lexer_error || Pycp_parse_error_count > 0) {
+		delete _final_asttree;
 		return nullptr;
 	}
 
@@ -2045,7 +2247,7 @@ Node* parse(const std::string& text){
 }
 
 Node* parsef(const std::string& path){
-	g_current_source_path = path;
+	ParseContextGuard ctx(path.c_str(), 1, false);
 
 	std::ifstream file(path);
 	if (!file) {
@@ -2080,20 +2282,19 @@ Node* parsef(const std::string& path){
 // 启发式已保证 buffer 在调用本函数时是完整的单条语句单元。
 // 注意：调用方需自行在调用前重置 Pycp_parse_error_count 与
 // g_current_source_path（见 ModuleLoader::compile_statement），本函数与
-// parse() 对称地重置词法错误标志。
+// parse() 对称地重置词法错误标志与词法状态。
 Node* parse_statement(const std::string& text, int initial_line){
 	Node* _final_asttree = nullptr;
-	g_lexer_error = false;
-	Pycplineno = initial_line; // 支持 REPL 会话级连续行号：起始行由调用方（如会话计数）指定。
+	ParseContextGuard ctx(nullptr, initial_line, true);
+	PycpLexerResetState();
 
-	YY_BUFFER_STATE buffer = Pycp_scan_string(text.c_str());
+	ScanBufferGuard buffer(Pycp_scan_string(text.c_str()));
 
 	Pycpparse(_final_asttree);
 
-	Pycp_delete_buffer(buffer);
-
-	// 词法错误已由 lexer 输出并停止扫描，此处返回 nullptr 中止解析。
-	if (g_lexer_error) {
+	// 词法或语法错误：释放部分 AST 并返回 nullptr 中止解析（避免泄漏）。
+	if (g_lexer_error || Pycp_parse_error_count > 0) {
+		delete _final_asttree;
 		return nullptr;
 	}
 

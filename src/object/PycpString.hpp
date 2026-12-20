@@ -20,8 +20,13 @@ class PYCP_API String : public Object{
 
 		std::string get_value() const;
 
-		// 静态工厂：从 C 字符串构造 String（返回 Owned，refcount=1）。
+		// 静态工厂：从 C 字符串构造 String（返回 Owned，refcount=1；遇 NUL 截断，
+		// 适用于 C API / 命令行等零结尾外部边界）。
 		static Object* FromCString(const char* value);
+		// 静态工厂：长度感知构造（二进制安全，保留内嵌 NUL；内部路径统一用此）。
+		static Object* FromString(const std::string& value);
+		// 静态工厂：给定字节缓冲区 + 长度构造（供 AOT 生成含 NUL 的字符串常量）。
+		static Object* FromString(const char* data, std::size_t len);
 
 		Object* __integer__() override;
 		Object* __string__() override;

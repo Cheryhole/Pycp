@@ -42,6 +42,39 @@ if a == b {
 ### Return types (Pycp-specific)
 
 - All comparison operators return a `Boolean`, matching Python.
+- `Integer`/`Boolean` and `Float` compare **exactly** (an `Integer` is never
+  rounded to `double`), so `9007199254740993 > 9007199254740992.0`.
+- `Decimal` vs `Float` compares by converting the `Float` through a 17-significant-digit
+  decimal representation (guaranteed round-trip for `double`, but **not** the shortest
+  such representation; e.g.
+  `Decimal("0.10000000000000001") == 0.1` is true, `Decimal("0.1") == 0.1` is
+  false); NaN comparisons are unordered (`==` false, `!=` true, ordering false),
+  and `±Infinity`/`±0.0` follow numeric order.
+- Equal numeric values share a hash across `Boolean`/`Integer`/`Float`/`Decimal`
+  and therefore address the same `Map` key.
+
+### Equality contract (EQ-001–EQ-006)
+
+- Built-in numeric types, `String`, `List`, `FixedList`, `Map` and `Range` use
+  **value equality**; ordinary user instances use **identity equality** unless
+  the class defines `__equal__` / `__not_equal__`.
+- NaN follows numeric semantics before identity short-circuiting: NaN is never
+  equal to any value (including itself), `!=` is always `True`, and all ordered
+  comparisons return `False`. This applies to `Float`, `Decimal` and mixed
+  comparisons.
+- Container comparisons recurse through the same `Compare` entry used by `==`.
+  Self-referential and cyclic containers are protected by an active-pair guard
+  (co-inductive equality), so `a == b` on distinct cyclic structures terminates.
+  `in`, `index`, `count` and `remove` use the same equality protocol.
+- Custom comparison methods may return any object: the runtime interprets it
+  with Pycp truthiness and converts the result to `Boolean`. If a class defines
+  only one of `__equal__` / `__not_equal__`, the other is derived by negation.
+  With two custom instances, the left operand's protocol is used when defined;
+  otherwise the right operand's protocol is used. If both sides define a
+  protocol and disagree, the left side wins — symmetry is the user's
+  responsibility (see [magic-methods.md](magic-methods.md)).
+- Value-equal objects must have equal hashes (`a == b ⇒ hash(a) == hash(b)`).
+  For user classes with value equality, define a compatible `__hash__`.
 
 ## Logical AND / OR (`and` / `or`)
 
@@ -157,9 +190,11 @@ string stream, `<<` **appends** and returns the stream itself, which is what mak
 
 - A **negative shift count** raises `ValueError: Negative shift count is not
   supported.` (C leaves it undefined.)
-- A shift count **>= 64** saturates to Python's arbitrary-precision result truncated to
-  64 bits: `0` for a non-negative left operand, `-1` for a negative one.
-  (`1 << 64 == 0`, `-1 << 64 == -1`, `-8 >> 64 == -1`.)
+- **Left shift overflow** raises `OverflowError`: `1 << 63` does not silently wrap
+  to `INT64_MIN`; only results representable in `int64_t` are produced
+  (`-1 << 63 == -9223372036854775808` is representable, `0 << n == 0`).
+- **Right shift** truncates to 64 bits: a shift count **>= 64** yields `0` for a
+  non-negative operand and `-1` for a negative one (`-8 >> 64 == -1`).
 - A **negative left operand** is shifted as two's complement: right shift is an
   *arithmetic* shift (`-8 >> 1 == -4`, `-256 >> 4 == -16`), not a logical one.
 - No numeric promotion: `Integer << Float` raises `TypeError` (as in Python).

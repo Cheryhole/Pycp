@@ -47,9 +47,11 @@ toolchain. Examples use syntax verified by `tests/run.sh`.
 | C API / ABI | [c-api.md](c-api.md) |
 | Testing | [testing.md](testing.md) |
 | Performance notes | [performance.md](performance.md) |
+| Thread safety | [thread-safety.md](thread-safety.md) |
 
 ## Current constraints
 
+- Pycp is a single-threaded runtime; objects, GC, module imports and the C API must not be shared across threads (see [thread-safety.md](thread-safety.md)).
 - Pycp is Python-like, not a Python superset.
 - There is no `while` keyword; use `loop if` or `loop { }`.
 - Type hints are AST metadata only: no evaluation and no runtime checks.

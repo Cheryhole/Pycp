@@ -43,11 +43,76 @@ namespace GC {
 PYCP_API void Track(Object* obj);
 PYCP_API void Untrack(Object* obj);
 
-// GC root 管理（标记-清除的起始集合）
+// GC root 管理（标记-清除的起始集合）。
+// 注意：AddRoot/RemoveRoot 是**计数的非所有权保护**（不额外 Incref），
+// 调用方必须保证登记期间对象仍有有效的 Owned 引用；重复 AddRoot 需要
+// 相同次数的 RemoveRoot 才会真正移除根。需要强引用 RAII 时使用 RootHandle。
 PYCP_API void AddRoot(Object* obj);
 PYCP_API void RemoveRoot(Object* obj);
 
-// 标记-清除兜底回收（仅回收不可达对象，不影响热路径）
+// 强引用 Root 的 RAII 句柄（ROOT-001）：
+//   构造：Incref(obj) + AddRoot(obj)；析构/重置：RemoveRoot + Decref。
+// 仅可移动，不可复制；reset() 可替换或清空所持对象。
+class RootHandle {
+public:
+	explicit RootHandle(Object* obj = nullptr) : obj_(nullptr) {
+		if (obj != nullptr) {
+			Incref(obj);
+			AddRoot(obj);
+			obj_ = obj;
+		}
+	}
+	~RootHandle() { reset(); }
+	RootHandle(const RootHandle&) = delete;
+	RootHandle& operator=(const RootHandle&) = delete;
+	RootHandle(RootHandle&& o) noexcept : obj_(o.obj_) { o.obj_ = nullptr; }
+	RootHandle& operator=(RootHandle&& o) noexcept {
+		if (this != &o) {
+			reset();
+			obj_ = o.obj_;
+			o.obj_ = nullptr;
+		}
+		return *this;
+	}
+	void reset(Object* obj = nullptr) {
+		if (obj_ != nullptr) {
+			RemoveRoot(obj_);
+			Decref(obj_);
+			obj_ = nullptr;
+		}
+		if (obj != nullptr) {
+			Incref(obj);
+			AddRoot(obj);
+			obj_ = obj;
+		}
+	}
+	Object* get() const { return obj_; }
+	explicit operator bool() const { return obj_ != nullptr; }
+private:
+	Object* obj_;
+};
+
+// 单线程 GC 阶段状态（防止同一线程在析构/Finalize 期间递归进入 Collect）。
+// 这不是线程锁；运行时仍为单线程合同。
+enum class Phase { Idle, Collecting, Finalizing };
+PYCP_API bool IsIdle();
+
+// 进入某个 GC 阶段；仅当当前为 Idle 时进入（entered() == true），
+// 否则为空操作。析构时自动恢复上一阶段。
+class PYCP_API PhaseGuard {
+public:
+	explicit PhaseGuard(Phase phase);
+	~PhaseGuard();
+	bool entered() const { return entered_; }
+	PhaseGuard(const PhaseGuard&) = delete;
+	PhaseGuard& operator=(const PhaseGuard&) = delete;
+private:
+	Phase prev_;
+	bool entered_;
+};
+
+// 标记-清除兜底回收（仅回收不可达对象，不影响热路径）。
+// 若已在 Collecting/Finalizing 阶段则直接返回，避免递归清扫。
 PYCP_API void Collect();
 
 // 诊断：返回当前存活对象数量（含 root）

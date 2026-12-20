@@ -45,6 +45,13 @@ Interpretation:
   use-after-free. A `TRACKED` bit is maintained in `GC::Track`/`GC::Untrack` for
   future work but is deliberately unused in `Decref`.
 
+- `GC::Collect()` is a reference-count-assisted trial-deletion cycle collector:
+  it counts internal references between candidates and treats objects with external
+  references (`refcount > internal_refs`), explicit roots and `PERMANENT` objects
+  as roots. Explicit `GC::AddRoot` is a **counted** registration (not ownership and
+  not an `Incref`); see [thread-safety.md](thread-safety.md) for the concurrency
+  contract.
+
 No order-of-magnitude improvement is claimed. The CAPI layer adds one
 `extern "C"` hop for AOT-generated code; across a shared library the
 compiler generally cannot inline it, which offsets part of the object-model

@@ -1,0 +1,18 @@
+// 永久对象与转换构造循环的脚本侧回归（GC 内部断言在 gc_selftest.cpp）。
+import io
+import pycp
+
+// 1) 永久对象字符串化（None / Ellipsis / 小整数）
+io.print("perm", pycp.String(None), pycp.String(...), pycp.String(5))
+
+// 2) 转换构造循环（OWN-001：转换临时对象必须被释放，不得泄漏）
+let i = 0
+loop if i < 2000 {
+    let a = pycp.Integer(pycp.Float(1.5))
+    let b = pycp.Float(pycp.Integer(10))
+    let c = pycp.String(pycp.Integer(100))
+    i = i + 1
+}
+io.print("conv", pycp.Float(pycp.Integer(10)), pycp.String(pycp.Integer(100)))
+
+io.print("GC LIFECYCLE PASS")

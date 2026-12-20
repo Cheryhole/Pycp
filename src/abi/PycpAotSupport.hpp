@@ -119,11 +119,11 @@ inline bool bind_native_args_impl(::Pycp::Object* function_object,
 	if (args != nullptr) {
 		for (std::size_t i = 0; i < args->size(); ++i) pos.push_back(args->at(i));
 	}
-	::Pycp::FixedList* packed = ::Pycp::Extension::MakeArgs(pos.data(), pos.size());
+	::Pycp::Extension::OwnedArgsGuard packed(
+	    ::Pycp::Extension::MakeArgs(pos.data(), pos.size()), true);
 
 	::Pycp::Extension::BindError err;
-	const bool ok = fn->arg_table().TryBind(packed, kwargs, out.result, err);
-	::Pycp::Decref(packed);
+	const bool ok = fn->arg_table().TryBind(packed.get(), kwargs, out.result, err);
 	if (!ok) {
 		out.error = ::Pycp::Extension::FormatLanguageBindError(fn->get_name(), err);
 		return false;
@@ -561,6 +561,18 @@ public:
 		return v;
 	}
 
+	// 裸赋值检查：局部帧 / 捕获帧 / 模块命名空间中是否已存在该绑定。
+	bool has(std::string_view name) const {
+		const std::string key(name);
+		if (auto* frame = dynamic_cast<FrameContext*>(ns_)) {
+			return frame->get(key) != nullptr;
+		}
+		if (auto* mod = dynamic_cast<Module*>(ns_)) {
+			return mod->TryGetAttr(key) != nullptr;
+		}
+		return false;
+	}
+
 	void set(std::string_view name, Object* value) {
 		const std::string key(name);
 		if (auto* frame = dynamic_cast<FrameContext*>(ns_)) {
@@ -583,6 +595,28 @@ private:
 	Object* ns_;
 	std::vector<Object*> owned_;   // GetAttr(Owned) 的读取缓存
 };
+
+// 裸赋值检查（模块顶层）：名字必须已在模块命名空间中声明。
+// 位置参数在 release 传空文件 / -1，只保留错误类型与简述。
+inline void RequireModuleBinding(Object* mod, const char* name,
+                                 const char* src, int line) {
+	auto* m = dynamic_cast<Module*>(mod);
+	if (m != nullptr && m->TryGetAttr(name) != nullptr) return;
+	throw NameError(std::string(src != nullptr ? src : ""), line,
+	                std::string("name '") + name + "' is not defined");
+}
+
+// 裸赋值检查（函数体）：先确认绑定存在，再写入；位置参数在 release
+// 传空文件 / -1，只保留错误类型与简述。
+inline void AotAssignExisting(Scope& self, std::string_view name, Object* value,
+                              const char* src, int line) {
+	const std::string key(name);
+	if (!self.has(name)) {
+		throw NameError(std::string(src != nullptr ? src : ""), line,
+		                "name '" + key + "' is not defined");
+	}
+	self[name] = value;
+}
 
 // 函数内所有权池：生成代码中的值一律是 Object*，注册后统一释放。
 class OwnedScope {
@@ -758,10 +792,9 @@ inline Object* NewClosureKw(std::string_view name, PycpCFunction fn,
 // =============================================================
 namespace AotSupport {
 
-// 异常类型匹配：名字相等即命中；"Exception" 是根类型，匹配一切。
+// 异常类型匹配：沿异常类型链查找，父类型可捕获子类型；"Exception" 匹配一切。
 inline bool ExceptionNameIs(const ::Pycp::Exception& e, const char* name) {
-	const std::string want(name != nullptr ? name : "");
-	return want == "Exception" || e.error_name() == want;
+	return e.matches_type(name != nullptr ? name : "");
 }
 
 // 联合匹配：任一名字命中即可（`catch (A | B) as e`）。
@@ -800,10 +833,11 @@ inline std::vector<::Pycp::Exception::TraceFrame>& PendingFrames() {
 	return frames;
 }
 
-inline ::Pycp::Exception::TraceFrame MakeFrame(const char* file, const char* func) {
+inline ::Pycp::Exception::TraceFrame MakeFrame(const char* file, const char* func,
+                                               int line = -1) {
 	::Pycp::Exception::TraceFrame f;
 	f.file = file != nullptr ? file : "";
-	f.line = -1;   // AOT 侧不记录行号（生成代码无逐语句位置表）
+	f.line = line;   // release 保持 -1；debug 由生成代码逐语句更新
 	f.func = func != nullptr ? func : "";
 	return f;
 }
@@ -812,12 +846,15 @@ inline ::Pycp::Exception::TraceFrame MakeFrame(const char* file, const char* fun
 
 // 函数级帧守卫：生成函数体开头构造，返回/抛出处自动析构。
 // 异常展开（uncaught_exceptions > 0）时把本帧追加到「已展开帧」列表，
-// 供 try! 与顶层未捕获处理输出函数级回溯。
+// 供 try! 与顶层未捕获处理输出函数级回溯。debug 模式下生成代码会在
+// 每条语句前调用 set_line()，把源码行号同步到活跃帧。
 struct FrameGuard {
 	::Pycp::Exception::TraceFrame frame_;
+	std::size_t live_index_ = 0;
 
-	FrameGuard(const char* file, const char* func)
-			: frame_(detail::MakeFrame(file, func)) {
+	FrameGuard(const char* file, const char* func, int line = -1)
+			: frame_(detail::MakeFrame(file, func, line)) {
+		live_index_ = detail::LiveFrames().size();
 		detail::LiveFrames().push_back(frame_);
 	}
 	~FrameGuard() {
@@ -827,17 +864,32 @@ struct FrameGuard {
 			detail::PendingFrames().push_back(frame_);
 		}
 	}
+	void set_line(int line) noexcept {
+		frame_.line = line;
+		auto& live = detail::LiveFrames();
+		if (live_index_ < live.size()) live[live_index_].line = line;
+	}
 	FrameGuard(const FrameGuard&) = delete;
 	FrameGuard& operator=(const FrameGuard&) = delete;
 };
 
-// 已展开帧的格式化文本（最外层在前）；无帧时返回空串。
-inline std::string FormatPendingTraceback() {
-	const auto& frames = detail::PendingFrames();
+// 回溯帧格式化（最外层在前）；无帧时返回空串。
+// include_live=true 时把尚未展开的活跃帧（try! 所在帧）也并入，
+// 用于 fatal 路径补齐当前模块帧。release 的帧 line 为 -1，输出保持不变。
+inline std::string FormatPendingTraceback(bool include_live = false) {
+	std::vector<::Pycp::Exception::TraceFrame> frames;
+	if (include_live) {
+		const auto& live = detail::LiveFrames();
+		for (const auto& f : live) frames.push_back(f);
+	}
+	const auto& pending = detail::PendingFrames();
+	for (std::size_t i = pending.size(); i > 0; --i) frames.push_back(pending[i - 1]);
+
 	std::string out;
-	for (std::size_t i = frames.size(); i > 0; --i) {
-		const ::Pycp::Exception::TraceFrame& f = frames[i - 1];
-		out += "  File \"" + f.file + "\", in " + f.func + "\n";
+	for (const auto& f : frames) {
+		out += "  File \"" + f.file + "\"";
+		if (f.line >= 0) out += ", line " + std::to_string(f.line);
+		out += ", in " + (f.func.empty() ? std::string("<module>") : f.func) + "\n";
 	}
 	return out;
 }
@@ -849,8 +901,10 @@ inline void ClearPendingTraceback() {
 
 // `try! expr` 的兜底：打印回溯（若有）与消息后以退出码 1 终止进程。
 // 生成代码在 catch 块内调用本函数，异常不会被外层 catch 捕获。
-[[noreturn]] inline void FatalException(const ::Pycp::Exception& e) {
-	const std::string tb = FormatPendingTraceback();
+// debug 模式传 include_live=true，把 try! 所在的当前帧也列入回溯。
+[[noreturn]] inline void FatalException(const ::Pycp::Exception& e,
+                                        bool include_live = false) {
+	const std::string tb = FormatPendingTraceback(include_live);
 	if (!tb.empty()) {
 		std::cerr << "Traceback (most recent call last):\n" << tb << e.what()
 		          << std::endl;

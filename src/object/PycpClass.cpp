@@ -1,4 +1,5 @@
 #include "object/PycpClass.hpp"
+#include "abi/PycpABI.hpp"   // IsFalse（自定义比较返回值的真值归一化）
 #include "object/PycpException.hpp"
 #include "object/PycpGC.hpp"
 #include "object/PycpString.hpp"
@@ -292,7 +293,7 @@ Object* Class::__string__() {
 	// "<class \"name\">" 格式即可自然得到 <class "@anonymous">。
 	// name_ 为空时同样归一化为 @anonymous（防御性，与函数侧对称）。
 	const std::string display = name_.empty() ? ANONYMOUS_CLASS : name_;
-	return String::FromCString(("<class \"" + display + "\">").c_str());
+	return String::FromString(("<class \"" + display + "\">"));
 }
 
 Object* Class::__raw_string__() {
@@ -371,10 +372,11 @@ void Class::foreach_ref(const std::function<void(Object*)>& visit) {
 Object* Class::instantiate(Object** argv, std::size_t argc, Map* kwargs) {
 	// 数组兼容入口：打包位置实参后转调容器形态主入口（关键字实参直接透传）。
 	const bool no_args = (argv == nullptr || argc == 0);
-	FixedList* args = no_args ? Extension::EmptyArgs() : Extension::MakeArgs(argv, argc);
-	Object* r = instantiate(args, kwargs != nullptr ? kwargs : Extension::EmptyKwargs());
-	if (!no_args) Decref(args);
-	return r;
+	Extension::OwnedArgsGuard args(
+	    no_args ? Extension::EmptyArgs() : Extension::MakeArgs(argv, argc),
+	    !no_args);
+	return instantiate(args.get(),
+	                   kwargs != nullptr ? kwargs : Extension::EmptyKwargs());
 }
 
 Object* Class::instantiate(Object** argv, std::size_t argc) {
@@ -474,7 +476,7 @@ Object* Instance::__get_attribute__(const std::string& name) {
 		if (hook != nullptr && internal_access_depth() == 0 &&
 		    (hook->get_owner_class() == nullptr ||
 		     std::string(hook->get_owner_class()->get_name()) != "Object")) {
-			Object* name_s = String::FromCString(name.c_str());
+			Object* name_s = String::FromString(name);
 			Object* r = Extension::Invoke(hook, this, { name_s });
 			Decref(name_s);
 			return r; // invoke 返回 Owned，直接转交
@@ -569,7 +571,7 @@ void Instance::__set_attribute__(const std::string& name, Object* value) {
 		if (hook != nullptr && internal_access_depth() == 0 &&
 		    (hook->get_owner_class() == nullptr ||
 		     std::string(hook->get_owner_class()->get_name()) != "Object")) {
-			Object* name_s = String::FromCString(name.c_str());
+			Object* name_s = String::FromString(name);
 			Object* r = Extension::Invoke(hook, this, { name_s, value });
 			Decref(name_s);
 			if (r != nullptr) Decref(r);
@@ -625,8 +627,8 @@ Object* Instance::__string__() {
 		}
 	}
 	// 默认表示："<ClassName instance at 0xADDR>"
-	return String::FromCString(("<" + std::string(cls_ ? cls_->get_name() : "?") +
-	                          " instance at " + ptr_address(this) + ">").c_str());
+	return String::FromString(("<" + std::string(cls_ ? cls_->get_name() : "?") +
+	                          " instance at " + ptr_address(this) + ">"));
 }
 
 Object* Instance::__raw_string__() {
@@ -638,8 +640,8 @@ Object* Instance::__raw_string__() {
 	}
 	// 默认表示："<ClassName instance at 0xADDR>"（固定形态：不因用户覆写
 	// __string__ 而改变，repr 与 str 相互独立）。
-	return String::FromCString(("<" + std::string(cls_ ? cls_->get_name() : "?") +
-	                          " instance at " + ptr_address(this) + ">").c_str());
+	return String::FromString(("<" + std::string(cls_ ? cls_->get_name() : "?") +
+	                          " instance at " + ptr_address(this) + ">"));
 }
 
 Object* Instance::__integer__() {
@@ -770,34 +772,53 @@ Object* Instance::__less_equal__(Object* other) {
 	return dispatch_magic("__less_equal__", other);
 }
 
-Object* Instance::__equal__(Object* other) {
-	// 类定义了 __equal__ 时转发；否则回退 Python 的 object 默认 ——
-	// 身份语义（同一对象才相等），而不是抛 TypeError（旧行为）。
-	// 注意：与 __string__ 等一致，默认行为不参与 dispatch_magic 的
-	// 「未定义即报错」路径，使 `a == b` 对普通类也有确定语义。
-	if (cls_ != nullptr && cls_->find_method("__equal__") != nullptr) {
-		return dispatch_magic("__equal__", other);
+namespace {
+
+// 调用用户比较魔术方法并按 Pycp 真值协议归一化为 Boolean（EQ-002）：
+//   用户方法返回非空对象（Boolean/Integer/String/None 等）时统一 IsFalse
+//   判定；返回 nullptr 抛 TypeError。结果 Owned 必定 Decref，异常不泄漏。
+Object* normalize_user_comparison(Object* r, const char* method) {
+	if (r == nullptr) {
+		throw TypeError(std::string(method) + " returned null.");
 	}
+	const bool truth = !IsFalse(r);
+	Decref(r);
+	return truth ? Boolean::True() : Boolean::False();
+}
+
+} // anonymous namespace
+
+Object* Instance::__equal__(Object* other) {
+	// EQ-002/EQ-003：用户 __equal__ 的返回值统一按真值转 Boolean，保证
+	// `==` 结果类型固定且可与由它推导的 `!=` 互补。
+	if (cls_ != nullptr && cls_->find_method("__equal__") != nullptr) {
+		return normalize_user_comparison(dispatch_magic("__equal__", other),
+		                                 "__equal__");
+	}
+	// 仅定义 __not_equal__ 时，EQ 取其反。
+	if (cls_ != nullptr && cls_->find_method("__not_equal__") != nullptr) {
+		Object* r = normalize_user_comparison(
+			dispatch_magic("__not_equal__", other), "__not_equal__");
+		const bool ne = !IsFalse(r);
+		Decref(r);
+		return ne ? Boolean::False() : Boolean::True();
+	}
+	// 两者都未定义：Python 的 object 默认身份语义。
 	return (other != nullptr && this == other) ? Boolean::True()
 	                                           : Boolean::False();
 }
 
 Object* Instance::__not_equal__(Object* other) {
+	// 优先调用用户 __not_equal__，同样归一化为 Boolean。
 	if (cls_ != nullptr && cls_->find_method("__not_equal__") != nullptr) {
-		return dispatch_magic("__not_equal__", other);
+		return normalize_user_comparison(dispatch_magic("__not_equal__", other),
+		                                 "__not_equal__");
 	}
-	// Python 语义：未定义 __not_equal__ 时，!= 取 __equal__ 的否定
-	//（而非各自独立回退，避免两个钩子只定义一个时结果自相矛盾）。
-	if (cls_ != nullptr && cls_->find_method("__equal__") != nullptr) {
-		Object* r = dispatch_magic("__equal__", other);   // Owned
-		const bool eq = (dynamic_cast<Integer*>(r) != nullptr) &&
-		                (static_cast<Integer*>(r)->get_value() != 0);
-		Decref(r);
-		return eq ? Boolean::False() : Boolean::True();
-	}
-	// 两者都未定义：Python 的 object 默认 —— 身份语义。
-	return (other != nullptr && this == other) ? Boolean::False()
-	                                           : Boolean::True();
+	// 仅定义 __equal__（或两者都未定义）时，NE 取相同协议的否定。
+	Object* r = __equal__(other);
+	const bool eq = !IsFalse(r);
+	Decref(r);
+	return eq ? Boolean::False() : Boolean::True();
 }
 
 Object* Instance::__greater_than__(Object* other) {
@@ -914,7 +935,7 @@ void Instance::__delete_attribute__(const std::string& name) {
 		if (hook != nullptr &&
 		    (hook->get_owner_class() == nullptr ||
 		     std::string(hook->get_owner_class()->get_name()) != "Object")) {
-			Object* name_s = String::FromCString(name.c_str());
+			Object* name_s = String::FromString(name);
 			Object* r = Extension::Invoke(hook, this, { name_s });
 			Decref(name_s);
 			if (r != nullptr) Decref(r);

@@ -296,7 +296,7 @@ inline Owned<String> make_string(const char* s) {
 	return Owned<String>(static_cast<String*>(String::FromCString(s)));
 }
 inline Owned<String> make_string(const std::string& s) {
-	return Owned<String>(static_cast<String*>(String::FromCString(s.c_str())));
+	return Owned<String>(static_cast<String*>(String::FromString(s)));
 }
 inline Owned<Float> make_float(double d) {
 	return Owned<Float>(static_cast<Float*>(Float::FromDouble(d)));

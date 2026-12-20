@@ -62,7 +62,7 @@ public:
 
 	Object* __string__() override {
 		if (node_ == nullptr) return String::FromCString("");
-		return String::FromCString(node_->to_string().c_str());
+		return String::FromString(node_->to_string());
 	}
 	Object* __raw_string__() override { return __string__(); }
 
@@ -602,7 +602,7 @@ private:
 	}
 
 	// 小工具（均返回 Owned / 常驻单例）
-	Object* Str(const std::string& s) { return String::FromCString(s.c_str()); }
+	Object* Str(const std::string& s) { return String::FromString(s); }
 	Object* OptStr(const std::string* s) {
 		return s != nullptr ? Str(*s) : static_cast<Object*>(None::instance);
 	}

@@ -47,10 +47,9 @@ protected:
 		PycpCFunction fn = FindModuleNativeFunction(module_name, name);
 		if (fn == nullptr) return call(name, args...);
 		std::vector<Object*> items = {args...};
-		FixedList* packed = Extension::MakeArgs(items.data(), items.size());
-		Object* result = fn(module_, packed, Extension::EmptyKwargs());
-		Pycp::Decref(packed);
-		return result;
+		Extension::OwnedArgsGuard packed(
+		    Extension::MakeArgs(items.data(), items.size()), true);
+		return fn(module_, packed.get(), Extension::EmptyKwargs());
 	}
 
 	// 带关键字参数的 native 直连；未登记时回退 CAPI CallKw。
@@ -60,11 +59,10 @@ protected:
 		PycpCFunction fn = FindModuleNativeFunction(module_name, name);
 		if (fn == nullptr) return call_kw(name, kwargs, args...);
 		std::vector<Object*> items = {args...};
-		FixedList* packed = Extension::MakeArgs(items.data(), items.size());
-		Object* result = fn(module_, packed,
-		                    kwargs != nullptr ? kwargs : Extension::EmptyKwargs());
-		Pycp::Decref(packed);
-		return result;
+		Extension::OwnedArgsGuard packed(
+		    Extension::MakeArgs(items.data(), items.size()), true);
+		return fn(module_, packed.get(),
+		          kwargs != nullptr ? kwargs : Extension::EmptyKwargs());
 	}
 
 	template <typename... A>

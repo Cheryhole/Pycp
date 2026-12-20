@@ -1,0 +1,58 @@
+// Map 视图（__map__）方法回归：keys/values/items/get/has/in/__equal__ 实时同步。
+import io
+
+class Box {
+    func __initialize__(self) {
+        self.a = 1
+        self.b = "x"
+    }
+}
+
+let b = Box()
+let v = b.__map__()
+io.print("keys", "a" in v.keys(), "b" in v.keys())
+io.print("get", v.get("a"), v.get("b"), v.get("missing", "def"))
+io.print("has", v.has("a"), "a" in v, v.has("nope"))
+io.print("sizes", v.values().length() > 0, v.items().length() > 0)
+
+// 视图与材料化副本相等（方法项按数据成员比较）
+let cp = v.copy()
+io.print("eq copy", v == cp)
+
+// 实时同步：owner 修改后视图可见；视图写回 owner
+b.c = 3
+io.print("live", v.get("c"), v.has("c"), "c" in v)
+v["d"] = 4
+io.print("writeback", b.d)
+
+class Plain {
+    func __initialize__(self) {
+        self.x = 1
+        self.y = 2
+    }
+}
+let p1 = Plain()
+let p2 = Plain()
+io.print("view eq view", p1.__map__() == p2.__map__())
+p2.y = 99
+io.print("view ne", p1.__map__() == p2.__map__())
+
+// 视图 remove/update/clear 均转发到 owner，嵌套与重复视图共享同一 owner。
+let v2 = b.__map__()
+io.print("remove", v.remove("a"), v.has("a") == False, v2.has("a") == False)
+v.update({"z": 9})
+io.print("update", b.z, v2.get("z"))
+let nested = v.__map__()
+io.print("nested", nested.has("b"), nested.get("z") == 9)
+
+func make_escaped_view() -> Object {
+    let tmp = Box()
+    return tmp.__map__()
+}
+let escaped = make_escaped_view()
+io.print("owner lifetime", escaped.get("a"), escaped.get("b"))
+
+v["b"] = "y"
+io.print("replace", v.get("b") == "y", b.b == "y")
+
+io.print("MAP VIEW PASS")

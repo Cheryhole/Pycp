@@ -84,7 +84,7 @@ VM::VM(Module* module, std::map<std::string, Module*>* registry,
 					module_->runtime_consts.push_back(Integer::FromLong(c.int_value));
 					break;
 				case ConstKind::STRING:
-					module_->runtime_consts.push_back(String::FromCString(c.str_value.c_str()));
+					module_->runtime_consts.push_back(String::FromString(c.str_value));
 					break;
 				case ConstKind::FLOAT:
 					module_->runtime_consts.push_back(New<Float>(c.float_value));
@@ -239,7 +239,7 @@ Object* VM::exec_module(Module* m) {
 					m->runtime_consts.push_back(Integer::FromLong(c.int_value));
 					break;
 				case ConstKind::STRING:
-					m->runtime_consts.push_back(String::FromCString(c.str_value.c_str()));
+					m->runtime_consts.push_back(String::FromString(c.str_value));
 					break;
 				case ConstKind::FLOAT:
 					m->runtime_consts.push_back(New<Float>(c.float_value));
@@ -368,7 +368,7 @@ Pycp::Module* VM::load_from_bc_module(const std::string& name, Module* bc) {
 	// 使模块内裸名 __name__ 直接可用（refcount 1，命名空间为唯一持有者）。
 	// 包模块的 __name__ 即包限定名（如 pkg 或 pkg.sub），且【不】冻结为
 	// 只读——清单可用 `__name__ = "..."` 自定义模块名。
-	(*modobj->get_namespace())["__name__"] = Pycp::String::FromCString(name.c_str());
+	(*modobj->get_namespace())["__name__"] = Pycp::String::FromString(name);
 
 	// 包模块：启用脚本属性钩子 / 下标协议，并在其顶层执行期间成为
 	// moduletools.this() 的返回对象（退出时恢复上一个包上下文）。
@@ -396,9 +396,12 @@ Pycp::Module* VM::load_from_bc_module(const std::string& name, Module* bc) {
 	// 角色状态按包隔离：执行本包顶层前重置，退出后恢复上层状态。
 	const bool saved_declared = Pycp::IsPackageRoleDeclared();
 	const Pycp::PackageRole saved_role = Pycp::GetPackageRole();
+	const bool saved_aot_mode_declared = Pycp::IsAotModeDeclared();
+	const Pycp::AotMode saved_aot_mode = Pycp::GetAotMode();
 	if (is_pkg) {
 		Pycp::SetCurrentPackage(modobj);
 		Pycp::ResetPackageRole();
+		Pycp::ResetAotMode();
 	}
 	try {
 		if (bc->code_objects.empty()) {
@@ -414,7 +417,7 @@ Pycp::Module* VM::load_from_bc_module(const std::string& name, Module* bc) {
 						bc->runtime_consts.push_back(Integer::FromLong(c.int_value));
 						break;
 					case ConstKind::STRING:
-						bc->runtime_consts.push_back(String::FromCString(c.str_value.c_str()));
+						bc->runtime_consts.push_back(String::FromString(c.str_value));
 						break;
 					case ConstKind::FLOAT:
 						bc->runtime_consts.push_back(New<Float>(c.float_value));
@@ -444,6 +447,7 @@ Pycp::Module* VM::load_from_bc_module(const std::string& name, Module* bc) {
 		set_current_module(saved_current);
 		Pycp::SetCurrentPackage(saved_package);
 		Pycp::SetPackageRole(saved_role, saved_declared);
+		Pycp::SetAotMode(saved_aot_mode, saved_aot_mode_declared);
 		module_cache_.erase(name);
 		GC::RemoveRoot(modobj);
 		Decref(modobj);
@@ -452,6 +456,7 @@ Pycp::Module* VM::load_from_bc_module(const std::string& name, Module* bc) {
 	module_ = saved_module;
 	set_current_module(saved_current);
 	Pycp::SetCurrentPackage(saved_package);
+	Pycp::SetAotMode(saved_aot_mode, saved_aot_mode_declared);
 
 	// 角色校验：被显式声明为「程序」的包不可被 import
 	//（对齐用途约定：程序只能经 `pycp -m <pkg>` 或 AOT 编译为可执行文件运行）。
@@ -566,6 +571,37 @@ Object* VM::execute(CodeObject* co,
 		return v;
 	};
 
+	// 操作数 RAII（VM-001）：pop() 转移出来的引用由守卫持有，正常路径在
+	// 作用域末尾自动释放；若运算/调用/属性访问抛异常也会自动 Decref，
+	// 避免已弹栈操作数泄漏。需要把所有权交给其它对象时调用 release()。
+	struct OwnedArg {
+		Object* p = nullptr;
+		OwnedArg() = default;
+		explicit OwnedArg(Object* o) : p(o) {}
+		~OwnedArg() {
+			if (p != nullptr) Decref(p);
+		}
+		OwnedArg(const OwnedArg&) = delete;
+		OwnedArg& operator=(const OwnedArg&) = delete;
+		OwnedArg(OwnedArg&& o) noexcept : p(o.p) { o.p = nullptr; }
+		OwnedArg& operator=(OwnedArg&& o) noexcept {
+			if (this != &o) {
+				if (p != nullptr) Decref(p);
+				p = o.p;
+				o.p = nullptr;
+			}
+			return *this;
+		}
+		Object* get() const { return p; }
+		Object* release() { Object* r = p; p = nullptr; return r; }
+	};
+	struct RefVec {
+		std::vector<Object*> v;
+		~RefVec() {
+			for (Object* o : v) if (o != nullptr) Decref(o);
+		}
+	};
+
 	// 局部变量名表：编译期已填入 co->names（参数 + 局部名，顺序与 nlocals 对齐）
 	// 常量池运行时对象（反序列化后已 GC root）
 	const std::vector<Object*>& consts = module_->runtime_consts;
@@ -603,13 +639,9 @@ Object* VM::execute(CodeObject* co,
 				break;
 
 			case Op::LOAD_DEFAULT_OBJECT: {
-				// `let x`（省略初值）：绑定全局默认 Object 单例。
-				Object* obj = Pycp::DefaultObject();
-				if (obj == nullptr) {
-					throw VMError(cur_file(), cur_line(),
-					              "default Object singleton is not initialized.");
-				}
-				push(obj);
+				// `let x`（省略初值）：绑定 None（更符合语义）。操作码编号保留
+				// 兼容旧字节码，含义由默认 Object 调整为 None。
+				push(None::instance);
 				break;
 			}
 
@@ -647,10 +679,11 @@ Object* VM::execute(CodeObject* co,
 				if (idx >= module_->symtab.size())
 					throw VMError(cur_file(), cur_line(), "symbol index out of range.");
 				const std::string& name = module_->symtab[idx];
-				Object* value = pop(); // 所有权
+				OwnedArg value(pop()); // 所有权
 
 				// 统一经 ABI 环境接口存储（局部 -> captured 链 -> 全局）
-				Env::Store(env.get(), name, value);
+				Env::Store(env.get(), name, value.get());
+				value.release(); // 所有权已转移给作用域
 				break;
 			}
 
@@ -664,8 +697,9 @@ Object* VM::execute(CodeObject* co,
 					throw NameError(cur_file(), cur_line(),
 					                "name '" + name + "' is not defined");
 				}
-				Object* value = pop(); // 所有权
-				Env::Store(env.get(), name, value);
+				OwnedArg value(pop()); // 所有权
+				Env::Store(env.get(), name, value.get());
+				value.release(); // 所有权已转移给作用域
 				break;
 			}
 
@@ -689,18 +723,15 @@ Object* VM::execute(CodeObject* co,
 			}
 
 			case Op::MATCH_EXCEPT: {
-				// 类型匹配：异常实例的 type 与目标名相等即命中；
+				// 类型匹配：沿异常实例的类型链查找目标名，父类型可捕获子类型；
 				// "Exception" 是根类型，匹配一切（对齐 except Exception）。
 				std::size_t idx = static_cast<std::size_t>(ins.operand);
 				if (idx >= module_->symtab.size())
 					throw VMError(cur_file(), cur_line(), "symbol index out of range.");
 				const std::string& want = module_->symtab[idx];
-				Object* v = pop();
-				ExceptionInstance* ei = dynamic_cast<ExceptionInstance*>(v);
-				const bool matched = ei != nullptr &&
-				                     (want == "Exception" ||
-				                      ei->error_type() == want);
-				Decref(v);
+				OwnedArg v(pop());
+				ExceptionInstance* ei = dynamic_cast<ExceptionInstance*>(v.get());
+				const bool matched = ei != nullptr && ei->matches_type(want);
 				push(matched ? Boolean::True() : Boolean::False());
 				break;
 			}
@@ -714,8 +745,8 @@ Object* VM::execute(CodeObject* co,
 
 			case Op::FATAL: {
 				// `try! expr`：打印回溯与消息后立即终止进程（不被外层捕获）。
-				Object* v = pop();
-				ExceptionInstance* ei = dynamic_cast<ExceptionInstance*>(v);
+				OwnedArg v(pop());
+				ExceptionInstance* ei = dynamic_cast<ExceptionInstance*>(v.get());
 				std::string head;
 				std::string msg = "<unknown exception>";
 				if (ei != nullptr) {
@@ -725,7 +756,7 @@ Object* VM::execute(CodeObject* co,
 						       ei->traceback_text();
 					}
 				}
-				Decref(v);
+				v.release();
 				std::cerr << head << msg << std::endl;
 				std::exit(1);
 			}
@@ -754,96 +785,83 @@ Object* VM::execute(CodeObject* co,
 
 			// ---- 运算 ----
 			case Op::BINARY_ADD: {
-				Object* rhs = pop(); Object* lhs = pop();
-				Object* res = Add(lhs, rhs);
-				Decref(lhs); Decref(rhs);
+				OwnedArg rhs(pop()); OwnedArg lhs(pop());
+				Object* res = Add(lhs.get(), rhs.get());
 				push(res); Decref(res);
 				break;
 			}
 			case Op::BINARY_SUB: {
-				Object* rhs = pop(); Object* lhs = pop();
-				Object* res = Sub(lhs, rhs);
-				Decref(lhs); Decref(rhs);
+				OwnedArg rhs(pop()); OwnedArg lhs(pop());
+				Object* res = Sub(lhs.get(), rhs.get());
 				push(res); Decref(res);
 				break;
 			}
 			case Op::BINARY_MUL: {
-				Object* rhs = pop(); Object* lhs = pop();
-				Object* res = Mul(lhs, rhs);
-				Decref(lhs); Decref(rhs);
+				OwnedArg rhs(pop()); OwnedArg lhs(pop());
+				Object* res = Mul(lhs.get(), rhs.get());
 				push(res); Decref(res);
 				break;
 			}
 			case Op::BINARY_DIV: {
-				Object* rhs = pop(); Object* lhs = pop();
-				Object* res = Div(lhs, rhs);
-				Decref(lhs); Decref(rhs);
+				OwnedArg rhs(pop()); OwnedArg lhs(pop());
+				Object* res = Div(lhs.get(), rhs.get());
 				push(res); Decref(res);
 				break;
 			}
 			case Op::BINARY_POW: {
-				Object* rhs = pop(); Object* lhs = pop();
-				Object* res = Pow(lhs, rhs);
-				Decref(lhs); Decref(rhs);
+				OwnedArg rhs(pop()); OwnedArg lhs(pop());
+				Object* res = Pow(lhs.get(), rhs.get());
 				push(res); Decref(res);
 				break;
 			}
 			case Op::BINARY_LSHIFT: {
-				Object* rhs = pop(); Object* lhs = pop();
-				Object* res = LShift(lhs, rhs);
-				Decref(lhs); Decref(rhs);
+				OwnedArg rhs(pop()); OwnedArg lhs(pop());
+				Object* res = LShift(lhs.get(), rhs.get());
 				push(res); Decref(res);
 				break;
 			}
 			case Op::BINARY_RSHIFT: {
-				Object* rhs = pop(); Object* lhs = pop();
-				Object* res = RShift(lhs, rhs);
-				Decref(lhs); Decref(rhs);
+				OwnedArg rhs(pop()); OwnedArg lhs(pop());
+				Object* res = RShift(lhs.get(), rhs.get());
 				push(res); Decref(res);
 				break;
 			}
 			case Op::BINARY_BIT_OR: {
-				Object* rhs = pop(); Object* lhs = pop();
-				Object* res = BitOr(lhs, rhs);
-				Decref(lhs); Decref(rhs);
+				OwnedArg rhs(pop()); OwnedArg lhs(pop());
+				Object* res = BitOr(lhs.get(), rhs.get());
 				push(res); Decref(res);
 				break;
 			}
 			case Op::BINARY_BIT_XOR: {
-				Object* rhs = pop(); Object* lhs = pop();
-				Object* res = BitXor(lhs, rhs);
-				Decref(lhs); Decref(rhs);
+				OwnedArg rhs(pop()); OwnedArg lhs(pop());
+				Object* res = BitXor(lhs.get(), rhs.get());
 				push(res); Decref(res);
 				break;
 			}
 			case Op::BINARY_BIT_AND: {
-				Object* rhs = pop(); Object* lhs = pop();
-				Object* res = BitAnd(lhs, rhs);
-				Decref(lhs); Decref(rhs);
+				OwnedArg rhs(pop()); OwnedArg lhs(pop());
+				Object* res = BitAnd(lhs.get(), rhs.get());
 				push(res); Decref(res);
 				break;
 			}
 			case Op::UNARY_NEG: {
-				Object* v = pop();
-				Object* res = v->__negation__();
-				Decref(v);
+				OwnedArg v(pop());
+				Object* res = v.get()->__negation__();
 				push(res); Decref(res);
 				break;
 			}
 			case Op::UNARY_NOT: {
 				// not / !：弹值，按真值取反为 Boolean。
-				Object* v = pop();
-				Object* res = Not(v);
-				Decref(v);
+				OwnedArg v(pop());
+				Object* res = Not(v.get());
 				push(res); Decref(res);
 				break;
 			}
 
 			// ---- 比较 ----
 			case Op::COMPARE_OP: {
-				Object* rhs = pop(); Object* lhs = pop();
-				Object* res = Compare(lhs, rhs, static_cast<int>(ins.operand));
-				Decref(lhs); Decref(rhs);
+				OwnedArg rhs(pop()); OwnedArg lhs(pop());
+				Object* res = Compare(lhs.get(), rhs.get(), static_cast<int>(ins.operand));
 				push(res);
 				break;
 			}
@@ -853,10 +871,9 @@ Object* VM::execute(CodeObject* co,
 				// 栈: value container -> Boolean。
 				// container.__contains__(value)；无 __contains__ 且可迭代则遍历
 				// 回退，皆无则 Contains 抛 TypeError。
-				Object* container = pop();
-				Object* value = pop();
-				Object* res = Contains(container, value);
-				Decref(container); Decref(value);
+				OwnedArg container(pop());
+				OwnedArg value(pop());
+				Object* res = Contains(container.get(), value.get());
 				push(res); Decref(res);
 				break;
 			}
@@ -865,9 +882,8 @@ Object* VM::execute(CodeObject* co,
 			case Op::GET_ITER: {
 				// obj -> obj.__iterator__()（返回全新迭代器，Owned）。
 				// 不可迭代时 __iterator__ 抛 TypeError。
-				Object* obj = pop();
-				Object* it = obj->__iterator__();
-				Decref(obj);
+				OwnedArg obj(pop());
+				Object* it = obj.get()->__iterator__();
 				push(it); Decref(it);
 				break;
 			}
@@ -875,13 +891,11 @@ Object* VM::execute(CodeObject* co,
 				// it -> it.__next__()：成功压入下一元素；StopIteration 则按
 				// 操作数相对跳转（同 JUMP，operand = target - ins_idx）。
 				// 仅本指令捕捉 StopIteration（foreach 默认），其他异常向外传播。
-				Object* it = pop();
+				OwnedArg it(pop());
 				try {
-					Object* elem = it->__next__();
-					Decref(it);
+					Object* elem = it.get()->__next__();
 					push(elem); Decref(elem);
 				} catch (const StopIteration&) {
-					Decref(it);
 					const int64_t target = static_cast<int64_t>(pc) + static_cast<int32_t>(ins.operand);
 					if (target < 0 || static_cast<std::size_t>(target) >= pc_end)
 						throw VMError(cur_file(), cur_line(), "jump out of range.");
@@ -899,9 +913,8 @@ Object* VM::execute(CodeObject* co,
 				break;
 			}
 			case Op::JUMP_IF_FALSE: {
-				Object* cond = pop();
-				bool f = IsFalse(cond);
-				Decref(cond);
+				OwnedArg cond(pop());
+				bool f = IsFalse(cond.get());
 				if (f) {
 					const int64_t target = static_cast<int64_t>(pc) + static_cast<int32_t>(ins.operand);
 					if (target < 0 || static_cast<std::size_t>(target) >= pc_end)
@@ -911,9 +924,8 @@ Object* VM::execute(CodeObject* co,
 				break;
 			}
 			case Op::JUMP_IF_TRUE: {
-				Object* cond = pop();
-				bool f = IsFalse(cond);
-				Decref(cond);
+				OwnedArg cond(pop());
+				bool f = IsFalse(cond.get());
 				if (!f) {
 					const int64_t target = static_cast<int64_t>(pc) + static_cast<int32_t>(ins.operand);
 					if (target < 0 || static_cast<std::size_t>(target) >= pc_end)
@@ -948,6 +960,7 @@ Object* VM::execute(CodeObject* co,
 					throw VMError(cur_file(), cur_line(), "function index out of range.");
 				BytecodeFunction* fn = new BytecodeFunction(this, module_, fidx, env);
 				GC::Track(fn);
+				OwnedArg fn_guard(fn);
 				// 闭包捕获：登记该函数（含其创建的嵌套函数）引用的自由变量名，
 				// 使本帧退出时保留这些局部槽位，避免闭包持有已释放对象。
 				Pycp::Env::KeepNamesOfCodeObject(env.get(), module_, fidx);
@@ -975,8 +988,7 @@ Object* VM::execute(CodeObject* co,
 					}
 				}
 				push(fn);
-				// 函数对象所有权归栈顶，函数指针由 push 持有
-				Decref(fn); // push 已 Incref，释放"新建 Owned"这 1 份
+				// fn_guard 析构释放"新建 Owned"这份；push 已为栈保留一份
 				break;
 			}
 
@@ -990,35 +1002,45 @@ Object* VM::execute(CodeObject* co,
 
 				// 继承：查找父类，复制其成员与方法（子类同名覆盖）。
 				// 未显式 inherits 时默认自动继承 pycp.Object（对齐 Python object）。
-				// 父类引用：单标识符（全局变量）或属性访问路径（模块.类）。
+				// 父类引用：单标识符（绑定名）或任意点号路径（模块.类 / pycp.exceptions.X）。
 				std::string parent_ref = cdef.parent_name.empty()
 					? std::string("pycp.Object") : cdef.parent_name;
 				if (!parent_ref.empty()) {
-					Object* parent_obj = nullptr;
-					std::size_t dot = parent_ref.find('.');
-					if (dot == std::string::npos) {
-						parent_obj = Env::Lookup(env.get(), parent_ref);
-					} else {
-						// 路径 A.B：先查 A（模块），再从模块取属性 B。
-						std::string mod_name = parent_ref.substr(0, dot);
-						std::string attr_name = parent_ref.substr(dot + 1);
-						Object* mod_obj = Env::Lookup(env.get(), mod_name);
-						if (mod_obj == nullptr && mod_name == "pycp") {
-							// pycp 可能尚未被当前模块显式 import，经 VM 加载。
-							Pycp::Module* pm = load_module("pycp");
-							mod_obj = pm;
+					std::vector<std::string> parts;
+					std::size_t seg = 0;
+					while (true) {
+						const std::size_t dot = parent_ref.find('.', seg);
+						if (dot == std::string::npos) {
+							parts.push_back(parent_ref.substr(seg));
+							break;
 						}
-						if (mod_obj != nullptr && dynamic_cast<Pycp::Module*>(mod_obj) != nullptr) {
-							Pycp::Module* mo = static_cast<Pycp::Module*>(mod_obj);
-							parent_obj = mo->__get_attribute__(attr_name);
+						parts.push_back(parent_ref.substr(seg, dot - seg));
+						seg = dot + 1;
+					}
+					Object* parent_obj = Env::Lookup(env.get(), parts[0]);
+					if (parent_obj == nullptr && parts[0] == "pycp") {
+						// pycp 可能尚未被当前模块显式 import，经 VM 加载。
+						parent_obj = load_module("pycp");
+					}
+					std::vector<Object*> owned_attrs;
+					for (std::size_t pi = 1;
+					     pi < parts.size() && parent_obj != nullptr; ++pi) {
+						if (dynamic_cast<Pycp::Module*>(parent_obj) == nullptr &&
+						    dynamic_cast<Class*>(parent_obj) == nullptr) {
+							parent_obj = nullptr;
+							break;
 						}
-						}
-						if (parent_obj == nullptr || dynamic_cast<Class*>(parent_obj) == nullptr) {
+						Object* next = Pycp::GetAttr(parent_obj, parts[pi]);  // Owned
+						owned_attrs.push_back(next);
+						parent_obj = next;
+					}
+					if (parent_obj == nullptr || dynamic_cast<Class*>(parent_obj) == nullptr) {
 						Decref(cls);
+						for (Object* o : owned_attrs) Decref(o);
 						throw NameError(cur_file(), cur_line(),
 						                "parent class '" + parent_ref + "' is not defined");
-						}
-						Class* parent = static_cast<Class*>(parent_obj);
+					}
+					Class* parent = static_cast<Class*>(parent_obj);
 					cls->set_parent(parent);
 					// 复制父类成员（可见性 + 只读一并复制）。
 					for (const auto& mn : parent->get_member_names()) {
@@ -1032,6 +1054,7 @@ Object* VM::execute(CodeObject* co,
 							cls->add_method(mname, pfn, parent->method_is_private(mname));
 						}
 					}
+					for (Object* o : owned_attrs) Decref(o);
 				}
 
 				// 装饰器对象栈区基址：装饰器对象在 MAKE_CLASS 之前按
@@ -1160,40 +1183,37 @@ Object* VM::execute(CodeObject* co,
 				if (stack.size() < nargs + 1)
 					throw VMError(cur_file(), cur_line(), "call stack underflow.");
 
-				std::vector<Object*> args(nargs);
+				RefVec args;
+				args.v.resize(nargs);
 				for (std::size_t i = 0; i < nargs; ++i)
-					args[nargs - 1 - i] = pop();
-				Object* callee = pop();
+					args.v[nargs - 1 - i] = pop();
+				OwnedArg callee(pop());
 
 
 				Object* ret = nullptr;
-				if (callee->is_type("Function")) {
-					Function* fn = static_cast<Function*>(callee);
+				if (callee.get()->is_type("Function")) {
+					Function* fn = static_cast<Function*>(callee.get());
 					// 数组形态入口：负责打包容器，并在未绑定方法调用
 					// （Class.method(obj, ...)）时把首个实参提升为接收者。
-					ret = fn->invoke(nullptr, args.data(), nargs);
-				} else if (dynamic_cast<Class*>(callee) != nullptr) {
+					ret = fn->invoke(nullptr, args.v.data(), nargs);
+				} else if (dynamic_cast<Class*>(callee.get()) != nullptr) {
 					// 实例构造：默认创建 Instance（__init_defaults__ +
 					// __initialize__），内置类型类（BuiltinTypeClass）则直接
 					// 返回内置对象。具体行为由 instantiate 多态分派。
-					Class* cls = static_cast<Class*>(callee);
-					ret = cls->instantiate(args.data(), nargs);
-				} else if (dynamic_cast<Instance*>(callee) != nullptr) {
+					Class* cls = static_cast<Class*>(callee.get());
+					ret = cls->instantiate(args.v.data(), nargs);
+				} else if (dynamic_cast<Instance*>(callee.get()) != nullptr) {
 					// 实例可调用：转发到类定义的 __call__（对齐 Python）。
-					Instance* inst = static_cast<Instance*>(callee);
-					FixedList* call_args = (nargs == 0)
-					    ? Extension::EmptyArgs()
-					    : Extension::MakeArgs(args.data(), nargs);
-					ret = inst->invoke_call(call_args, nullptr);
-					if (nargs != 0) Decref(call_args);
+					Instance* inst = static_cast<Instance*>(callee.get());
+					Extension::OwnedArgsGuard call_args(
+					    (nargs == 0) ? Extension::EmptyArgs()
+					                 : Extension::MakeArgs(args.v.data(), nargs),
+					    nargs != 0);
+					ret = inst->invoke_call(call_args.get(), nullptr);
 				} else {
-					for (Object* a : args) Decref(a);
-					Decref(callee);
 					throw TypeError(cur_file(), cur_line(), "object is not callable.");
 				}
 
-				for (Object* a : args) Decref(a);
-				Decref(callee);
 				push(ret);
 				Decref(ret);
 				break;
@@ -1210,29 +1230,26 @@ Object* VM::execute(CodeObject* co,
 
 				// 栈布局：[callee][pos...][name0][val0]...[nameN][valN]
 				// 逆序弹出「名字 + 值」对，组装关键字实参字典。
-				Map* kwargs = Pycp::NewKwargs();   // Owned
+				OwnedArg kwargs(Pycp::NewKwargs());   // Owned
 				for (std::size_t i = 0; i < nkw; ++i) {
-					Object* val = pop();
-					Object* nms = pop();
-					Pycp::KwargsSet(kwargs, nms, val);
-					if (nms != nullptr) Decref(nms);
-					if (val != nullptr) Decref(val);
+					OwnedArg val(pop());
+					OwnedArg nms(pop());
+					Pycp::KwargsSet(static_cast<Map*>(kwargs.get()), nms.get(), val.get());
 				}
 
-				std::vector<Object*> args(npos);
+				RefVec args;
+				args.v.resize(npos);
 				for (std::size_t i = 0; i < npos; ++i)
-					args[npos - 1 - i] = pop();
-				Object* callee = pop();
+					args.v[npos - 1 - i] = pop();
+				OwnedArg callee(pop());
 
 				// 统一调用入口（与 AOT 生成代码共用 CallKw）：Function 走
 				// 容器形态 invoke（未绑定方法调用由该重载提升接收者），
 				// Class 走 instantiate（含 kwargs 透传给 __initialize__）。
 				Object* ret = Pycp::CallKw(
-				    callee, npos == 0 ? nullptr : args.data(), npos, kwargs);
+				    callee.get(), npos == 0 ? nullptr : args.v.data(), npos,
+				    static_cast<Map*>(kwargs.get()));
 
-				Decref(kwargs);
-				for (Object* a : args) Decref(a);
-				Decref(callee);
 				push(ret);
 				Decref(ret);
 				break;
@@ -1276,13 +1293,13 @@ Object* VM::execute(CodeObject* co,
 				if (idx >= module_->symtab.size())
 					throw VMError(cur_file(), cur_line(), "symbol index out of range.");
 				const std::string& attr = module_->symtab[idx];
-				Object* obj = pop(); // 模块对象
-				if (obj == nullptr || dynamic_cast<Pycp::Module*>(obj) == nullptr) {
-					if (obj != nullptr) Decref(obj);
+				OwnedArg obj(pop()); // 模块对象
+				if (obj.get() == nullptr ||
+				    dynamic_cast<Pycp::Module*>(obj.get()) == nullptr) {
 					throw TypeError(cur_file(), cur_line(), "attribute access on non-module object.");
 				}
-				Object* val = Pycp::Module::GetAttr(static_cast<Pycp::Module*>(obj), attr);
-				Decref(obj);
+				Object* val = Pycp::Module::GetAttr(
+				    static_cast<Pycp::Module*>(obj.get()), attr);
 				push(val);
 				Decref(val); // push 已 Incref，释放 Owned 这份（与 LOAD_ATTR 一致）
 				break;
@@ -1294,10 +1311,9 @@ Object* VM::execute(CodeObject* co,
 				if (idx >= module_->symtab.size())
 					throw VMError(cur_file(), cur_line(), "symbol index out of range.");
 				const std::string& attr = module_->symtab[idx];
-				Object* obj = pop(); // 被访问对象
+				OwnedArg obj(pop()); // 被访问对象
 				// GetAttr 返回 Owned（实例方法返回 BoundMethod），未找到抛 AttributeError。
-				Object* val = GetAttr(obj, attr);
-				Decref(obj);
+				Object* val = GetAttr(obj.get(), attr);
 				push(val);
 				Decref(val); // push 已 Incref，释放 Owned 这份
 				break;
@@ -1308,14 +1324,11 @@ Object* VM::execute(CodeObject* co,
 				if (idx >= module_->symtab.size())
 					throw VMError(cur_file(), cur_line(), "symbol index out of range.");
 				const std::string& attr = module_->symtab[idx];
-				Object* value = pop(); // 待写入的值（栈持有引用）
-				Object* obj = pop();   // 目标对象
-				// SetAttr -> __set_attribute__ 内部按需 Incref 存入；此处释放
-				// value 从栈 pop 带来的引用（与 STORE_VAR 的 Env::Store
-				// 接管语义一致，避免字段持有后栈引用泄漏）。
-				SetAttr(obj, attr, value);
-				Decref(value);
-				Decref(obj);
+				OwnedArg value(pop()); // 待写入的值（栈持有引用）
+				OwnedArg obj(pop());   // 目标对象
+				// SetAttr -> __set_attribute__ 内部按需 Incref 存入；守卫在本作用域
+				// 结束时释放栈 pop 出来的两份引用（异常路径同样释放）。
+				SetAttr(obj.get(), attr, value.get());
 				break;
 			}
 
@@ -1326,18 +1339,17 @@ Object* VM::execute(CodeObject* co,
 				std::size_t n = static_cast<std::size_t>(ins.operand);
 				if (stack.size() < n)
 					throw VMError(cur_file(), cur_line(), "build list stack underflow.");
-				std::vector<Object*> elems(n);
+				RefVec elems;
+				elems.v.resize(n);
 				for (std::size_t i = 0; i < n; ++i)
-					elems[n - 1 - i] = pop();
-				// 将元素所有权转交给 list（append 内部 Incref），随后释放
-				// 弹出的 n 份栈引用。
-				List* list = New<List>();
-				for (Object* e : elems) {
-					list->append(e);
-					Decref(e);
+					elems.v[n - 1 - i] = pop();
+				// 将元素所有权转交给 list（append 内部 Incref）；RefVec 在作用域
+				// 结束时释放弹出的 n 份栈引用（异常路径同样安全）。
+				OwnedArg list(New<List>());
+				for (Object* e : elems.v) {
+					static_cast<List*>(list.get())->append(e);
 				}
-				push(list);
-				Decref(list); // push 已 Incref
+				push(list.get());
 				break;
 			}
 
@@ -1348,49 +1360,44 @@ Object* VM::execute(CodeObject* co,
 				std::size_t n = static_cast<std::size_t>(ins.operand);
 				if (stack.size() < 2 * n)
 					throw VMError(cur_file(), cur_line(), "build map stack underflow.");
-				std::vector<std::pair<Object*, Object*>> pairs(n);
+				RefVec flat;
+				flat.v.resize(2 * n);
 				for (std::size_t i = 0; i < n; ++i) {
 					Object* v = pop();
 					Object* k = pop();
-					pairs[n - 1 - i] = {k, v};
+					flat.v[2 * (n - 1 - i)] = k;
+					flat.v[2 * (n - 1 - i) + 1] = v;
 				}
-				// 构造 Map 并填充：__set_item__ 内部对键/值 Incref（Map 持有），
-				// 随后释放弹出的 2n 份栈引用。
-				Map* m = Map::New();
-				for (auto& kv : pairs) {
-					m->__set_item__(kv.first, kv.second);
-					Decref(kv.first);
-					Decref(kv.second);
+				// 构造 Map 并填充：__set_item__ 内部对键/值 Incref（Map 持有）；
+				// RefVec 在作用域结束时释放 2n 份栈引用。
+				OwnedArg m(Map::New());
+				for (std::size_t i = 0; i < n; ++i) {
+					static_cast<Map*>(m.get())->__set_item__(
+					    flat.v[2 * i], flat.v[2 * i + 1]);
 				}
-				push(m);
-				Decref(m); // push 已 Incref
+				push(m.get());
 				break;
 			}
 
 			case Op::GET_ITEM: {
-				Object* key = pop();
-				Object* obj = pop();
+				OwnedArg key(pop());
+				OwnedArg obj(pop());
 				// GetItem 返回 Borrowed（list 元素由 list 持有）。
 				// push(res) 使栈持有 1 份引用（供后续 CALL 参数释放或 POP_TOP）；
 				// 故此处【不】Decref(res)，避免把 list 持有的引用也减掉。
-				Object* res = GetItem(obj, key);
+				Object* res = GetItem(obj.get(), key.get());
 				// 先 push（对 Borrowed 的 res 做 Incref 保护）再释放 obj/key：
-				// obj 释放可能连带释放其持有的元素（如 List/Map 的元素），顺序
-				// 颠倒会对已释放元素做 Incref（use-after-free，表现为段错误）。
+				// OwnedArg 在本作用域末尾释放（顺序晚于 push），避免 obj 先释放
+				// 导致对已释放元素 Incref（use-after-free）。
 				push(res);
-				Decref(obj);
-				Decref(key);
 				break;
 			}
 
 			case Op::SET_ITEM: {
-				Object* value = pop();
-				Object* key = pop();
-				Object* obj = pop();
-				Object* res = SetItem(obj, key, value);
-				Decref(obj);
-				Decref(key);
-				Decref(value);
+				OwnedArg value(pop());
+				OwnedArg key(pop());
+				OwnedArg obj(pop());
+				Object* res = SetItem(obj.get(), key.get(), value.get());
 				if (res != nullptr) {
 					Decref(res);
 				}
@@ -1447,6 +1454,7 @@ Object* VM::execute(CodeObject* co,
 		             e.file.empty() ? cur_line() : e.lineno,
 		             e.what(),
 		             e.show_location);
+		ne.type_chain = e.type_chain;
 		ne.traceback = e.traceback;
 		ne.traceback.push_back({cur_file(), cur_line(), co->name});
 		throw ne;

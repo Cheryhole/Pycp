@@ -57,16 +57,16 @@ Class* Object::get_type_class() {
 Object* Object::__string__(){
   // 默认表示："<name at 0xADDR>"（作为所有未显式定义 __string__ 的
   // 对象的兜底输出；匿名对象 name 为 @anonymous）。
-  return String::FromCString(("<" + std::string(get_name()) +
-                            " at " + ptr_address(this) + ">").c_str());
+  return String::FromString(("<" + std::string(get_name()) +
+                            " at " + ptr_address(this) + ">"));
 }
 
 Object* Object::__raw_string__(){
   // repr 兜底：固定 "<name at 0xADDR>"。
   // 注意：此处不调用虚 __string__() —— repr 与 str 相互独立，用户覆写
   // __string__ 不应改变默认 repr（与 Python 中 __repr__ 不回退到 __str__ 一致）。
-  return String::FromCString(("<" + std::string(get_name()) +
-                            " at " + ptr_address(this) + ">").c_str());
+  return String::FromString(("<" + std::string(get_name()) +
+                            " at " + ptr_address(this) + ">"));
 }
 
 Object* Object::__negation__(){

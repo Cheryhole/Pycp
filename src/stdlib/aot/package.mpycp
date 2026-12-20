@@ -140,6 +140,8 @@ func build_parser() -> argparse.ArgumentParser {
 		help = "emit direct calls for proven non-capturing module functions")
 	p.add_argument("--aot-static-import", choices = ["on", "off"], default = "on",
 		help = "use link-time module handles for statically linked builtins")
+	p.add_argument("--mode", choices = ["release", "debug"], default = "",
+		help = "AOT diagnostics mode: release (default, no detailed errors) or debug")
 	return p
 }
 
@@ -198,6 +200,7 @@ func main(argv: List) -> Integer {
 	let default_kind = pycp.String(args["compile_modules"])
 	let show_imports = args["show_imports"]
 	let static_import = (pycp.String(args["aot_static_import"]) == "on")
+	let cli_mode = pycp.String(args["mode"])
 	let overrides = {}
 	let cm = args["compile_module"]
 	if cm != None {
@@ -223,6 +226,12 @@ func main(argv: List) -> Integer {
 	let role_declared = man["role_declared"]
 	let executable_name = man["executable_name"]
 	let module_kinds = man["module_kinds"]
+	// 模式优先级：CLI 显式 > package.mpycp 声明 > release 默认。
+	let aot_mode = "release"
+	if (man["aot_mode_declared"] == True) {
+		if (man["aot_mode"] != None) { aot_mode = pycp.String(man["aot_mode"]) }
+	}
+	if (cli_mode != "") { aot_mode = cli_mode }
 
 	let is_package = list_has(pkgs, entry_name)
 	if (is_package == True) {
@@ -400,11 +409,22 @@ func main(argv: List) -> Integer {
 	for nm in names {
 		let rmod = modules_map[nm]
 		let src_path = pycp.String(rmod.source_path)
+		// debug 诊断需与解释器 import 的源码路径一致：VM 的 ModuleLoader::resolve
+		// 优先命中 cwd 候选 "./<name>.pycp"，而 AOT 的 load_set 记录的是
+		// "<name>.pycp"。仅为相对裸文件名补回 "./"，避免行号回溯因路径不同
+		// 与解释器逐字节比对失败。
+		if (aot_mode == "debug") {
+			let slash = find(src_path, "/")
+			let backslash = find(src_path, "\\")
+			if (slash == None and backslash == None) {
+				if (os.is_file(src_path)) { src_path = "./" + src_path }
+			}
+		}
 		let is_entry = (nm == entry_name)
 		let is_program = (program_entry == nm)
 		let rex = {}
 		if (map_has(reexports, nm)) { rex = reexports[nm] }
-		sources[nm] = emit_one_module(nm, src_path, parsed[nm], is_entry, is_program, names, list_has(pkgs, nm), rex)
+		sources[nm] = emit_one_module(nm, src_path, parsed[nm], is_entry, is_program, names, list_has(pkgs, nm), rex, aot_mode)
 	}
 
 	// 7) 静态内置扩展注册桩。
@@ -469,6 +489,7 @@ func main(argv: List) -> Integer {
 	spec["builtin_static_lib_paths"] = builtin_static_lib_paths
 	spec["builtin_static"] = builtin_static
 	spec["builtin_shared"] = builtin_shared
+	spec["mode"] = aot_mode
 	let cmake_txt = emit_cmake(spec)
 
 	write_all(out_dir, entry_name, sources, cmake_txt, pkgs)
@@ -483,6 +504,6 @@ func main(argv: List) -> Integer {
 		io.print("Module kinds:")
 		for mt in cmake_modules { io.print("  " + pycp.String(mt["kind"]) + "  " + pycp.String(mt["name"])) }
 	}
-	io.print("AOT: " + pycp.String(names.length()) + " module(s), entry = " + entry_name + ", runtime = " + runtime_link)
+	io.print("AOT: " + pycp.String(names.length()) + " module(s), entry = " + entry_name + ", runtime = " + runtime_link + ", mode = " + aot_mode)
 	return 0
 }

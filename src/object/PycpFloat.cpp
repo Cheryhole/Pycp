@@ -7,8 +7,10 @@
 #include "object/PycpGC.hpp"
 #include "object/PycpMagic.hpp"   // CollectUniqueName / CommonInspectNames
 #include "object/PycpFixedList.hpp"
+#include "object/PycpNumeric.hpp"
 
 #include <charconv>
+#include <cctype>
 #include <cmath>
 #include <cstdint>
 #include <limits>
@@ -45,7 +47,16 @@ static std::string float_to_string(double v){
 }
 
 // 字符串解析辅助（Float(const std::string&) 与 Float(Object*) 共用）。
+// 严格规则与 Integer 一致：不接受空串、前后/内嵌空白，整串必须被消费。
 static double parse_float_string(const std::string& value){
+	if (value.empty()){
+		throw ValueError("Invalid literal for float: \"" + value + "\"");
+	}
+	for (char c : value){
+		if (std::isspace(static_cast<unsigned char>(c))){
+			throw ValueError("Invalid literal for float: \"" + value + "\"");
+		}
+	}
 	try{
 		size_t pos = 0;
 		double v = std::stod(value, &pos);
@@ -86,8 +97,17 @@ Float::Float(Object* obj) : Object("Float"){
 		return;
 	}
 	// 其余对象经 __float__ 提升为 Float（Integer/Decimal override）。
-	Float* f = static_cast<Float*>(obj->__float__());
-	this->_value = f->get_value();
+	// 非 self 的返回值由本构造负责释放（OWN-001），self 借用不可 Decref。
+	Object* conv = obj->__float__();
+	if (conv == nullptr){
+		throw TypeError("Cannot convert object to Float.");
+	}
+	if (dynamic_cast<Float*>(conv) == nullptr){
+		if (conv != obj) Decref(conv);
+		throw TypeError("__float__ did not return a Float object.");
+	}
+	this->_value = static_cast<Float*>(conv)->get_value();
+	if (conv != obj) Decref(conv);
 }
 
 Float::~Float(){}
@@ -102,9 +122,10 @@ Object* Float::FromDouble(double value){
 
 Object* Float::__integer__(){
 	// 截断为 Integer；NaN/Inf 或超出 int64 范围时报错（对齐 Python OverflowError）。
+	// 边界用 ±2^63 判定（double 可精确表示），INT64_MAX 本身不能被 double 精确表示。
 	if (std::isnan(this->_value) || std::isinf(this->_value) ||
-	    this->_value < static_cast<double>(INT64_MIN) ||
-	    this->_value >= static_cast<double>(INT64_MAX)){
+	    this->_value < -9223372036854775808.0 ||
+	    this->_value >= 9223372036854775808.0){
 		throw ValueError("Cannot convert Float to Integer: value out of range.");
 	}
 	return Integer::FromLong(static_cast<int64_t>(this->_value));
@@ -123,11 +144,8 @@ Object* Float::__raw_string__(){
 }
 
 Object* Float::__hash__(){
-	// 哈希取整数值部分（NaN/Inf 退化为 0；仅保证同值同哈希的弱一致性）。
-	if (std::isnan(this->_value) || std::isinf(this->_value)){
-		return Integer::FromLong(0);
-	}
-	return Integer::FromLong(static_cast<int64_t>(this->_value));
+	// 统一数值哈希：整数值与 Integer/Decimal 一致，非整数按位模式混合（NUM-002）。
+	return Integer::FromLong(numeric_hash(this));
 }
 
 Object* Float::__boolean__(){
@@ -206,56 +224,77 @@ Object* Float::__power__(Object* other){
 	return New<Float>(std::pow(this->_value, r));
 }
 
-// 比较运算：仅支持数值族（Integer/Boolean/Float）。返回 Owned
+// 比较运算：仅支持数值族（Integer/Boolean/Float/Decimal）。返回 Owned
 // Boolean（True/False）。
+// 精确比较：与 Integer 比较时不能让 Integer 先转 double（会丢失 53 位以上
+// 精度，NUM-003），改走 compare_double_int64；与 Float/Decimal 仍按 double。
+// 返回值：-1/0/1 为顺序，2 表示无序（NaN），3 表示不支持的类型。
+static int compare_float_rhs(double lhs, Object* other){
+	if (other == nullptr) return 3;
+	if (Integer* i = dynamic_cast<Integer*>(other)){
+		return compare_double_int64(lhs, i->get_value());
+	}
+	if (IsExact<Float>(other)){
+		const double r = static_cast<Float*>(other)->get_value();
+		if (std::isnan(lhs) || std::isnan(r)) return 2;
+		return lhs < r ? -1 : (lhs > r ? 1 : 0);
+	}
+	if (IsExact<Decimal>(other)){
+		const int c = static_cast<Decimal*>(other)->compare_double(lhs);
+		if (c == 2) return 2;
+		return -c;
+	}
+	return 3;
+}
+
 Object* Float::__less_than__(Object* other){
-	double r;
-	if (!float_operand(other, &r)){
+	const int c = compare_float_rhs(this->_value, other);
+	if (c == 3){
 		throw TypeError("Unsupported to compare.");
 	}
-	return this->_value < r ? Boolean::True() : Boolean::False();
+	return c == -1 ? Boolean::True() : Boolean::False();
 }
 
 Object* Float::__less_equal__(Object* other){
-	double r;
-	if (!float_operand(other, &r)){
+	const int c = compare_float_rhs(this->_value, other);
+	if (c == 3){
 		throw TypeError("Unsupported to compare.");
 	}
-	return this->_value <= r ? Boolean::True() : Boolean::False();
+	return (c != 2 && c <= 0) ? Boolean::True() : Boolean::False();
 }
 
 Object* Float::__equal__(Object* other){
-	double r;
-	if (!float_operand(other, &r)){
+	const int c = compare_float_rhs(this->_value, other);
+	if (c == 3){
 		// 不同类型直接判不等（对齐 Python: 1.5 == "x" -> False）。
 		return Boolean::False();
 	}
-	return this->_value == r ? Boolean::True() : Boolean::False();
+	return c == 0 ? Boolean::True() : Boolean::False();
 }
 
 Object* Float::__not_equal__(Object* other){
-	double r;
-	if (!float_operand(other, &r)){
+	const int c = compare_float_rhs(this->_value, other);
+	if (c == 3){
 		throw TypeError("Unsupported to compare.");
 	}
 	// NE 与 __equal__ 一致返回 Boolean（旧实现返回 Integer 1/0）。
-	return this->_value != r ? Boolean::True() : Boolean::False();
+	return c != 0 ? Boolean::True() : Boolean::False();
 }
 
 Object* Float::__greater_than__(Object* other){
-	double r;
-	if (!float_operand(other, &r)){
+	const int c = compare_float_rhs(this->_value, other);
+	if (c == 3){
 		throw TypeError("Unsupported to compare.");
 	}
-	return this->_value > r ? Boolean::True() : Boolean::False();
+	return c == 1 ? Boolean::True() : Boolean::False();
 }
 
 Object* Float::__greater_equal__(Object* other){
-	double r;
-	if (!float_operand(other, &r)){
+	const int c = compare_float_rhs(this->_value, other);
+	if (c == 3){
 		throw TypeError("Unsupported to compare.");
 	}
-	return this->_value >= r ? Boolean::True() : Boolean::False();
+	return (c != 2 && c >= 0) ? Boolean::True() : Boolean::False();
 }
 
 // Float 全部方法的方法表（一元/算术/比较等魔术方法，native 为 nullptr）。

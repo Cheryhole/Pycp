@@ -40,7 +40,39 @@ constant pool, module access uses `GetAttr` + `Pycp::Call`, closures use
 - `--show-imports` — print the import/kind manifest;
 - `--aot-direct-calls=on|off`, `--aot-static-import=on|off` — compatibility
   switches;
+- `--mode=release|debug` — diagnostics mode (default `release`);
 - `-h` / `--help`.
+
+## Diagnostics modes
+
+AOT output defaults to **`release`**: it still performs every semantic check,
+raises the same error type with a short message, and exits with the same status
+as the interpreter, but it omits detailed source positions (file/line in
+tracebacks). `debug` emits full Python-style tracebacks — `File "<path>", line
+<N>, in <func>` — and the same file/line information on `NameError`. The two
+modes differ **only** in error detail; control flow, exit codes, and all
+non-diagnostic behaviour are identical.
+
+```sh
+pycp -m aot main.pycp build/main                    # release (default)
+pycp -m aot main.pycp build/main --mode=debug       # full diagnostics
+```
+
+When the entry is a package, its `package.mpycp` manifest may declare the mode:
+
+```pycp
+import moduletools
+
+moduletools.as_program()
+moduletools.aot_mode("debug")          # or as_program(mode = "debug")
+```
+
+Only `debug` and `release` are accepted; an invalid value is a manifest
+configuration error. An explicit `--mode` on the command line overrides the
+manifest declaration; when neither is present, the mode is `release`. The
+generated `CMakeLists.txt` records the chosen mode in a comment, and `debug`
+projects additionally define `PYCP_AOT_DEBUG=1` and default to a `Debug` build
+type.
 
 ## Package roles
 
@@ -132,5 +164,8 @@ future change that skips that compile step cannot silently emit a stray
 ## Validation
 
 The unified suite (`tests/run.sh`) verifies that AOT projects can be generated,
-configured, built, and run. The optional `pycp-aot-equiv` target separately
-compares interpreter and AOT output. See [testing.md](testing.md).
+configured, built, and run, including package-manifest mode declaration and CLI
+override. `pycp-aot-equiv` compares interpreter and AOT output byte for byte
+using `--mode=debug`; `pycp-aot-equiv-release` keeps the release baseline, where
+the known diagnostic-detail differences are listed as XFAIL. See
+[testing.md](testing.md).

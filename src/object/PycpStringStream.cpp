@@ -22,7 +22,7 @@ Object* _ss_str(Object* self, FixedList* args, Map* kwargs) {
 	static const Extension::ArgTable spec = Extension::CompileArgs("str", {});
 	spec.Bind(args, kwargs);
 	StringStream* ss = static_cast<StringStream*>(self);
-	return String::FromCString(ss->buffer().c_str());
+	return String::FromString(ss->buffer());
 }
 
 // clear()：清空并返回自身（Borrowed），便于 `ss.clear().str()`。
@@ -94,7 +94,7 @@ MethodTableFn StringStream::method_table() const {
 
 Object* StringStream::__string__() {
 	// 返回**新建** String（Owned）——与 String::__string__() 返回 this 不同。
-	return String::FromCString(buf_.c_str());
+	return String::FromString(buf_);
 }
 
 Object* StringStream::__raw_string__() {

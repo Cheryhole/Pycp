@@ -828,7 +828,7 @@ static void compile_stmt(Emitter& em, Statement* s, Scope& scope, bool top_level
 	switch (s->get_type()) {
 		case NodeType::LET_STATEMENT: {
 			// `let x [: T] [= v]`：声明变量。
-			// 省略初值时绑定全局默认 Object 单例；type_hint 仅作元数据，
+			// 省略初值时绑定 None；type_hint 仅作元数据，
 			// 不参与运行期校验（与函数形参 / 返回值的标注语义一致）。
 			LetStatement* ls = static_cast<LetStatement*>(s);
 			if (ls->value != nullptr) {

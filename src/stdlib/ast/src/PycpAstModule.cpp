@@ -65,7 +65,7 @@ Object* _builtin_type_of(Object*, FixedList* args, Map* kwargs) {
 	Extension::ArgResult r = spec.Bind(args, kwargs);
 	Object* node = r["node"];
 	if (node == nullptr) throw TypeError("type_of: argument 'node' is null.");
-	return String::FromCString(node->type_name().c_str());
+	return String::FromString(node->type_name());
 }
 
 // AST 节点类型名集合（与 PycpAstReflect.cpp 的 Make 名字保持一致）。

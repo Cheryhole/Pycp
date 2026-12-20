@@ -90,7 +90,7 @@ Object* _builtin_sanitize_module_name(Object*, FixedList* args, Map* kwargs) {
 	Extension::ArgResult r = spec.Bind(args, kwargs);
 	const std::string name =
 		require_string("sanitize_module_name", "name", r["name"]);
-	return String::FromCString(SanitizeModuleName(name).c_str());
+	return String::FromString(SanitizeModuleName(name));
 }
 
 // bytecode.aot_config() -> Map
@@ -102,7 +102,7 @@ Object* _builtin_aot_config(Object*, FixedList* args, Map* kwargs) {
 	Map* m = Map::New();
 	auto put = [&](const char* key, const std::string& val) {
 		Object* k = String::FromCString(key);          // Owned
-		Object* v = String::FromCString(val.c_str());  // Owned
+		Object* v = String::FromString(val);  // Owned
 		Object* old = m->__set_item__(k, v);           // 内部 Incref
 		if (old != nullptr) Decref(old);
 		Decref(k);
@@ -197,13 +197,13 @@ Object* _builtin_load_set(Object*, FixedList* args, Map* kwargs) {
 
 	List* pkg_list = List::New();
 	for (const std::string& p : pkgs) {
-		Object* s = String::FromCString(p.c_str());
+		Object* s = String::FromString(p);
 		pkg_list->append(s);
 		Decref(s);
 	}
 
 	Map* out = Map::New();
-	MapPut(out, "entry_name", String::FromCString(entry_name.c_str()));
+	MapPut(out, "entry_name", String::FromString(entry_name));
 	MapPut(out, "modules", mods);
 	MapPut(out, "package_names", pkg_list);
 	return out;
@@ -216,6 +216,7 @@ constexpr const char* kExeAttr     = "executable_name";
 constexpr const char* kKindsAttr   = "module_kinds";
 constexpr const char* kAsProgram   = "as_program";
 constexpr const char* kAsLibrary   = "as_library";
+constexpr const char* kAotMode     = "aot_mode";
 
 bool SymtabHas(const BC::Module& m, const char* name) {
 	return std::find(m.symtab.begin(), m.symtab.end(), std::string(name)) !=
@@ -248,7 +249,7 @@ Object* _builtin_eval_manifest(Object*, FixedList* args, Map* kwargs) {
 	std::vector<std::shared_ptr<BC::Module>> holders;
 	std::map<std::string, BC::Module*> all;
 	for (const std::string& name : MapStringKeys(mods_map)) {
-		Object* key = String::FromCString(name.c_str()); // Owned
+		Object* key = String::FromString(name); // Owned
 		Object* v = mods_map->__get_item__(key);         // Borrowed
 		Decref(key);
 		std::shared_ptr<BC::Module> sp = BC::UnwrapModule(v);
@@ -265,7 +266,8 @@ Object* _builtin_eval_manifest(Object*, FixedList* args, Map* kwargs) {
 
 	const bool has_codegen = SymtabHas(*manifest, kCodegenFn);
 	const bool has_role_api =
-		SymtabHas(*manifest, kAsProgram) || SymtabHas(*manifest, kAsLibrary);
+		SymtabHas(*manifest, kAsProgram) || SymtabHas(*manifest, kAsLibrary) ||
+		SymtabHas(*manifest, kAotMode);
 
 	Map* out = Map::New();
 	MapPut(out, "has_codegen", has_codegen ? static_cast<Object*>(Boolean::True())
@@ -277,6 +279,8 @@ Object* _builtin_eval_manifest(Object*, FixedList* args, Map* kwargs) {
 		MapPut(out, "role_declared", Boolean::False());
 		MapPut(out, "executable_name", String::FromCString(""));
 		MapPut(out, "module_kinds", Map::New());
+		MapPut(out, "aot_mode", String::FromCString("release"));
+		MapPut(out, "aot_mode_declared", Boolean::False());
 		return out;
 	}
 
@@ -288,6 +292,7 @@ Object* _builtin_eval_manifest(Object*, FixedList* args, Map* kwargs) {
 
 	ResetPackageRole();
 	SetPackageRole(PackageRole::kLibrary, /*declared=*/false);
+	ResetAotMode();
 
 	BC::VM vm(manifest, &registry, entry_name);
 	vm.set_package_names(pkgs);
@@ -302,6 +307,11 @@ Object* _builtin_eval_manifest(Object*, FixedList* args, Map* kwargs) {
 	MapPut(out, "role_declared",
 	       IsPackageRoleDeclared() ? static_cast<Object*>(Boolean::True())
 	                               : static_cast<Object*>(Boolean::False()));
+	MapPut(out, "aot_mode", String::FromCString(
+	       GetAotMode() == AotMode::kDebug ? "debug" : "release"));
+	MapPut(out, "aot_mode_declared",
+	       IsAotModeDeclared() ? static_cast<Object*>(Boolean::True())
+	                           : static_cast<Object*>(Boolean::False()));
 
 	std::string exe_name;
 	Map* kinds = Map::New();
@@ -358,7 +368,7 @@ Object* _builtin_eval_manifest(Object*, FixedList* args, Map* kwargs) {
 					                 "__codegen__() is not a Map.");
 				}
 				for (const std::string& name : MapStringKeys(km)) {
-					Object* key = String::FromCString(name.c_str()); // Owned
+					Object* key = String::FromString(name); // Owned
 					Object* v = km->__get_item__(key);               // Borrowed
 					Decref(key);
 					if (v == nullptr || !IsString(v)) {
@@ -379,7 +389,7 @@ Object* _builtin_eval_manifest(Object*, FixedList* args, Map* kwargs) {
 						                 "' (only static / shared are "
 						                 "accepted).");
 					}
-					MapPut(kinds, name.c_str(), String::FromCString(kind.c_str()));
+					MapPut(kinds, name.c_str(), String::FromString(kind));
 				}
 				Decref(kinds_obj);
 			}
@@ -387,7 +397,7 @@ Object* _builtin_eval_manifest(Object*, FixedList* args, Map* kwargs) {
 		Decref(proj);
 	}
 
-	MapPut(out, "executable_name", String::FromCString(exe_name.c_str()));
+	MapPut(out, "executable_name", String::FromString(exe_name));
 	MapPut(out, "module_kinds", kinds);
 	return out;
 }
@@ -423,7 +433,7 @@ Object* _builtin_code_char(Object*, FixedList* args, Map* kwargs) {
 	if (v < 0 || v > 255) {
 		throw ValueError("code_char: code out of range (0..255).");
 	}
-	return String::FromCString(std::string(1, static_cast<char>(v)).c_str());
+	return String::FromString(std::string(1, static_cast<char>(v)));
 }
 
 Module* make_bytecode_module() {

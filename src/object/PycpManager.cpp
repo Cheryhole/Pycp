@@ -66,7 +66,11 @@ void Finalize(){
 	// 对象（File 等）其方法实现位于动态库，若先 dlclose 再 GC::Collect，
 	// mark 阶段调用这些对象的虚函数（foreach_ref 等）会跳转到已卸载地址
 	// 导致段错误。故先 GC::Collect（回收常驻 root 之外的对象），后关闭扩展。
-	GC::Collect();
+	GC::Collect();           // 常规回收仍允许，需在卸载原生扩展前完成
+
+	// Finalize 期间禁止递归进入 GC（析构/扩展关闭回调可能再次调用 Collect）。
+	GC::PhaseGuard finalizing(GC::Phase::Finalizing);
+	(void)finalizing;
 
 	NativeExt_Finalize();    // 关闭所有已加载的原生扩展句柄
 	Function::Finalize();
@@ -80,7 +84,7 @@ void Finalize(){
 	// 默认 Object 单例（无子引用，顺序不敏感）。
 	if (g_default_object != nullptr) {
 		GC::RemoveRoot(g_default_object);
-		g_default_object->_set_gc_flags(GCFlag::NONE);
+		g_default_object->_set_gc_flags(g_default_object->_gc_flags() & ~GCFlag::PERMANENT);
 		Decref(g_default_object);
 		g_default_object = nullptr;
 	}

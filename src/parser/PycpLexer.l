@@ -592,3 +592,21 @@ throw    { brk_expr_ctx = 1; return KW_THROW; }
 
 %%
 
+// 重置词法分析器的跨次解析状态（PARSER-002）：错误恢复/异常中止后，
+// start condition 与括号/f-string 状态必须回到干净初值。
+void PycpLexerResetState() {
+	BEGIN(INITIAL);
+	_string_buffer.clear();
+	_comment_return_state = 0;
+	_line_directive_line = 0;
+	_line_directive_lineno = 0;
+	_line_directive_has_num = 0;
+	_line_directive_has_file = 0;
+	_line_ret_state = 0;
+	brk_depth = 0;
+	brk_expr_ctx = 0;
+	brace_kinds.clear();
+	_fstr_interp = 0;
+	_fstr_base = 0;
+	_fstr_string = 0;
+}

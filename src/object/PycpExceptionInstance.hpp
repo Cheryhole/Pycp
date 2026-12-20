@@ -25,10 +25,15 @@ class PYCP_API ExceptionInstance : public Object {
 		// file/line: 抛出位置（未知时为空 / -1）
 		ExceptionInstance(const std::string& type, const std::string& message,
 		                  const std::string& file = "", int line = -1,
-		                  const std::string& traceback_text = "");
+		                  const std::string& traceback_text = "",
+		                  std::vector<std::string> type_chain = {});
 
 		const std::string& error_type() const { return error_type_; }
 		const std::string& message() const { return message_; }
+		const std::vector<std::string>& type_chain() const { return type_chain_; }
+		bool matches_type(const std::string& want) const {
+			return ExceptionChainMatches(type_chain_, want);
+		}
 		// 已格式化的回溯帧文本（每帧一行 "  File ..."，最外层在前）；
 		// 空表示无回溯信息（`try!` 输出时不打印 Traceback 标题）。
 		const std::string& traceback_text() const { return traceback_text_; }
@@ -41,6 +46,7 @@ class PYCP_API ExceptionInstance : public Object {
 		std::string error_type_;
 		std::string message_;
 		std::string traceback_text_;
+		std::vector<std::string> type_chain_;
 };
 
 // 由 C++ 异常构造脚本侧实例（Owned：调用方负责 Decref）。

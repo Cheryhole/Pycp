@@ -7,16 +7,16 @@ keyword and accepts four forms:
 
 | Form | Meaning |
 | --- | --- |
-| `let x` | declare `x`, bound to the shared default `Object` instance |
-| `let x: T` | declare `x` bound to the default `Object`; `T` is an annotation only |
+| `let x` | declare `x`, bound to `None` |
+| `let x: T` | declare `x` bound to `None`; `T` is an annotation only |
 | `let x = value` | declare `x` and initialise it with `value` |
 | `let x: T = value` | declare `x = value`; `T` is an annotation only |
 
 ```pycp
 let counter = 0
 let name: String = "pycp"
-let pending                  // bound to the default Object instance
-let ratio: Float             // annotation only, same default Object value
+let pending                  // bound to None
+let ratio: Float             // annotation only, also bound to None
 ```
 
 - `let` creates the binding; re-declaring an existing writable name simply rebinds
@@ -24,10 +24,9 @@ let ratio: Float             // annotation only, same default Object value
   (`AttributeError: cannot reassign read-only binding ...`).
 - The type annotation is stored in the AST and **never** checked or evaluated at
   runtime — see [type-hints.md](type-hints.md).
-- `let x` (and `let x: T`) binds the process-wide **default `Object` instance**.
-  It is a single shared singleton, so `let a` and `let b` refer to the *same*
-  object: mutating `a.field` is visible through `b.field`. Use `let a = {}` /
-  `let a = pycp.Object()` when you need an independent value.
+- `let x` (and `let x: T`) binds the `None` singleton. Therefore `let a` and
+  `let b` both refer to `None`, and `a == b` follows `None == None` (True).
+  Use `let a = {}` / `let a = pycp.Object()` when you need an independent value.
 
 ## Assigning to a declared variable
 

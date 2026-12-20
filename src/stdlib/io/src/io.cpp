@@ -107,7 +107,7 @@ Object* _builtin_print(Object*, FixedList* args, Map* kwargs) {
 	}
 	out += end;
 
-	Object* content = String::FromCString(out.c_str());   // Owned
+	Object* content = String::FromString(out);   // Owned
 	if (IsExact<File>(file)) {
 		// 快速路径：io.File 走「不自动 flush 的写入」，按 flush 参数刷出。
 		File* f = static_cast<File*>(file);

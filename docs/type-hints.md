@@ -10,7 +10,7 @@ Pycp supports Python-style type annotations, but they are **comments only**:
 ```pycp
 let x: Integer = 1
 let name: "MyClass" = MyClass()
-let unused: Integer     // bound to the default Object instance
+let unused: Integer     // bound to None
 
 func add(a: Integer, b: Integer = 2) -> Integer {
     return a + b

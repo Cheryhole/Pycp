@@ -1,0 +1,103 @@
+// VM-001 回归：魔术方法抛异常时操作数不泄漏（循环执行 + VM/AOT 一致）。
+import io
+import pycp
+
+class Boom {
+    func __initialize__(self) {
+        self.v = 0
+    }
+    func __addition__(self, other) -> Integer {
+        throw pycp.exceptions.ValueError("add boom")
+    }
+    func __subtraction__(self, other) -> Integer {
+        throw pycp.exceptions.ValueError("sub boom")
+    }
+    func __equal__(self, other) -> Boolean {
+        throw pycp.exceptions.ValueError("eq boom")
+    }
+    func __contains__(self, value) -> Boolean {
+        throw pycp.exceptions.ValueError("contains boom")
+    }
+    func __get_item__(self, key) -> Integer {
+        throw pycp.exceptions.ValueError("getitem boom")
+    }
+    func __set_item__(self, key, value) -> Integer {
+        throw pycp.exceptions.ValueError("setitem boom")
+    }
+    func __iterator__(self) -> Object {
+        throw pycp.exceptions.ValueError("iter boom")
+    }
+}
+
+let b = Boom()
+let caught = 0
+let i = 0
+loop if i < 500 {
+    try {
+        let x = b + 1
+    } catch {
+        caught = caught + 1
+    }
+    try {
+        let x = b - 1
+    } catch {
+        caught = caught + 1
+    }
+    try {
+        let x = b == 1
+    } catch {
+        caught = caught + 1
+    }
+    try {
+        let x = 1 in b
+    } catch {
+        caught = caught + 1
+    }
+    try {
+        let x = b[0]
+    } catch {
+        caught = caught + 1
+    }
+    try {
+        b[0] = 1
+    } catch {
+        caught = caught + 1
+    }
+    try {
+        let x = b.missing_attr
+    } catch {
+        caught = caught + 1
+    }
+    try {
+        for x in b {
+            io.print(x)
+        }
+    } catch {
+        caught = caught + 1
+    }
+    i = i + 1
+}
+// invoke_call 抛异常时 call_args 的 RAII 释放（空/非空参数路径）。
+class CallableBoom {
+    func __call__(self, value: Object = None) -> Integer {
+        throw pycp.exceptions.ValueError("call boom")
+    }
+}
+let cb = CallableBoom()
+let i = 0
+loop if i < 500 {
+    try {
+        cb()
+    } catch {
+        caught = caught + 1
+    }
+    try {
+        cb(1)
+    } catch {
+        caught = caught + 1
+    }
+    i = i + 1
+}
+io.print("caught", caught)
+
+io.print("EXCEPTION SAFETY PASS")

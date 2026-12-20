@@ -129,7 +129,7 @@ Object* _builtin_listdir(Object*, FixedList* args, Map* kwargs) {
 	}
 	List* out = List::New();
 	for (const fs::directory_entry& entry : fs::directory_iterator(path, ec)) {
-		Object* name = String::FromCString(entry.path().filename().string().c_str());
+		Object* name = String::FromString(entry.path().filename().string());
 		out->append(name);
 		Decref(name);
 	}
@@ -152,7 +152,7 @@ Object* _builtin_join(Object*, FixedList* args, Map* kwargs) {
 		if (!IsString(e)) throw TypeError("join: all parts must be strings.");
 		p /= AsString(e);
 	}
-	return String::FromCString(p.generic_string().c_str());
+	return String::FromString(p.generic_string());
 }
 
 // basename(path) -> String
@@ -162,7 +162,7 @@ Object* _builtin_basename(Object*, FixedList* args, Map* kwargs) {
 	});
 	Extension::ArgResult r = spec.Bind(args, kwargs);
 	const std::string path = require_string("basename", "path", r["path"]);
-	return String::FromCString(fs::path(path).filename().string().c_str());
+	return String::FromString(fs::path(path).filename().string());
 }
 
 // dirname(path) -> String（无父目录时返回 "."）
@@ -174,7 +174,7 @@ Object* _builtin_dirname(Object*, FixedList* args, Map* kwargs) {
 	const std::string path = require_string("dirname", "path", r["path"]);
 	std::string parent = fs::path(path).parent_path().generic_string();
 	if (parent.empty()) parent = ".";
-	return String::FromCString(parent.c_str());
+	return String::FromString(parent);
 }
 
 // exists / is_file / is_dir
@@ -231,7 +231,7 @@ Object* _builtin_getcwd(Object*, FixedList* args, Map* kwargs) {
 	static const Extension::ArgTable spec = Extension::CompileArgs("getcwd", {});
 	spec.Bind(args, kwargs);
 	std::error_code ec;
-	return String::FromCString(fs::current_path(ec).generic_string().c_str());
+	return String::FromString(fs::current_path(ec).generic_string());
 }
 
 // chdir(path) -> None
@@ -254,13 +254,13 @@ Object* _builtin_chdir(Object*, FixedList* args, Map* kwargs) {
 Object* _builtin_exe_dir(Object*, FixedList* args, Map* kwargs) {
 	static const Extension::ArgTable spec = Extension::CompileArgs("exe_dir", {});
 	spec.Bind(args, kwargs);
-	return String::FromCString(GetExeDir().c_str());
+	return String::FromString(GetExeDir());
 }
 
 Object* _builtin_stdlib_dir(Object*, FixedList* args, Map* kwargs) {
 	static const Extension::ArgTable spec = Extension::CompileArgs("stdlib_dir", {});
 	spec.Bind(args, kwargs);
-	return String::FromCString(GetStdlibDir().c_str());
+	return String::FromString(GetStdlibDir());
 }
 
 // ---------------------------------------------------------------------
@@ -732,8 +732,8 @@ int run_argv_capture(const std::vector<std::string>& argv,
 Object* make_run_result(int code, const std::string& out, const std::string& err) {
 	Map* m = Map::New();
 	map_put(m, "code", Integer::FromLong(static_cast<long long>(code)));
-	map_put(m, "stdout", String::FromCString(out.c_str()));
-	map_put(m, "stderr", String::FromCString(err.c_str()));
+	map_put(m, "stdout", String::FromString(out));
+	map_put(m, "stderr", String::FromString(err));
 	return m;
 }
 

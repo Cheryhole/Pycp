@@ -40,6 +40,9 @@ class PYCP_API Decimal : public Object{
 		const mpd_t* get_value() const;
 		// 转双精度浮点（有精度损失，供 Float 提升使用）。
 		double to_double() const;
+		// 精确比较 Decimal 与 double（DEC-003）：把 double 按其 17 位最短往返
+		// 十进制表示转为 Decimal 后比较；返回 -1/0/1，2 表示无序（任一为 NaN）。
+		int compare_double(double d) const;
 		// 科学计数法字符串（mpd_to_sci）。
 		std::string to_string() const;
 

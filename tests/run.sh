@@ -36,10 +36,18 @@ run_vm "loop 表达式值语义" loop_value.pycp "LOOP VALUE PASS"
 run_vm "f-string 插值" fstring.pycp "FSTRING PASS"
 run_vm "FixedList 字面量" fixedlist.pycp "FIXEDLIST PASS"
 run_vm "pycp 作用域与 eval/exec" pycp_scope.pycp "SCOPE PASS"
+run_vm "字符串 NUL 与字节语义" string_nul.pycp "STRING NUL PASS"
+run_vm "Integer/Float 严格解析" integer_parse.pycp "INTEGER PARSE PASS"
+run_vm "VM 异常安全" exception_safety.pycp "EXCEPTION SAFETY PASS"
+run_vm "数值语义（跨类型/精确比较/溢出/位移）" numeric_semantics.pycp "NUMERIC SEMANTICS PASS"
+run_vm "Map 视图方法" map_view.pycp "MAP VIEW PASS"
+run_vm "GC 生命周期（脚本侧）" gc_lifecycle.pycp "GC LIFECYCLE PASS"
+run_vm "相等语义（EQ-001~EQ-006）" equality_semantics.pycp "EQUALITY SEMANTICS PASS"
 run_vm "运算符与优先级" operators.pycp "OPERATORS PASS"
 run_vm "函数/类/装饰器/TypeHint" objects.pycp "OBJECTS PASS"
 run_vm "模块与标准库" modules_stdlib.pycp "MODULES PASS"
 run_vm "异常处理" exceptions.pycp "EXCEPTIONS PASS"
+run_vm "异常继承链匹配" exception_inheritance.pycp "EXCEPTION INHERITANCE PASS"
 run_vm "time 标准库" time_stdlib.pycp "TIME PASS"
 run_vm "os.run 超时" os_timeout.pycp "OS TIMEOUT PASS"
 run_vm "裸 return" bare_return.pycp "BARE RETURN PASS"
@@ -171,6 +179,42 @@ else
 	bad "CAPI" "编译失败" "$(cat "$WORK/capi_build.log")"
 fi
 
+echo "== 6b) GC / ownership selftest (C++) =="
+if c++ -std=c++17 -Wall -Wextra \
+	-I "$DIST/include" "$CASES/gc_selftest.cpp" \
+	-L "$DIST/lib" -lPycpRuntime -Wl,-rpath,"$DIST/lib" \
+	-o "$WORK/gc_selftest" >"$WORK/gc_build.log" 2>&1; then
+	gc_out="$("$WORK/gc_selftest" 2>&1)"; gc_rc=$?
+	if [[ $gc_rc -eq 0 && "$gc_out" == *"GC SELFTEST PASS"* ]]; then ok "GC / 所有权自测"
+	else bad "GC / 所有权自测" "rc=$gc_rc" "$gc_out"; fi
+else
+	bad "GC / 所有权自测" "编译失败" "$(cat "$WORK/gc_build.log")"
+fi
+
+echo "== 6c) Bytecode / parser selftest (C++) =="
+if c++ -std=c++17 -Wall -Wextra \
+	-I "$DIST/include" "$CASES/bytecode_selftest.cpp" \
+	-L "$DIST/lib" -lPycpRuntime -Wl,-rpath,"$DIST/lib" \
+	-o "$WORK/bytecode_selftest" >"$WORK/bc_build.log" 2>&1; then
+	bc_out="$("$WORK/bytecode_selftest" 2>&1)"; bc_rc=$?
+	if [[ $bc_rc -eq 0 && "$bc_out" == *"BYTECODE SELFTEST PASS"* ]]; then ok "字节码/解析自测"
+	else bad "字节码/解析自测" "rc=$bc_rc" "$bc_out"; fi
+else
+	bad "字节码/解析自测" "编译失败" "$(cat "$WORK/bc_build.log")"
+fi
+
+echo "== 6d) Equality semantics selftest (C++) =="
+if c++ -std=c++17 -Wall -Wextra \
+	-I "$DIST/include" "$CASES/equality_selftest.cpp" \
+	-L "$DIST/lib" -lPycpRuntime -Wl,-rpath,"$DIST/lib" \
+	-o "$WORK/equality_selftest" >"$WORK/eq_build.log" 2>&1; then
+	eq_out="$("$WORK/equality_selftest" 2>&1)"; eq_rc=$?
+	if [[ $eq_rc -eq 0 && "$eq_out" == *"EQUALITY SELFTEST PASS"* ]]; then ok "相等语义自测"
+	else bad "相等语义自测" "rc=$eq_rc" "$eq_out"; fi
+else
+	bad "相等语义自测" "编译失败" "$(cat "$WORK/eq_build.log")"
+fi
+
 echo "== 6) Package roles =="
 pkg_dir="$CASES/packages"
 lib_out="$(cd "$pkg_dir" && "$PYCP" "$CASES/import_lib.pycp" 2>&1)"; lib_rc=$?
@@ -201,15 +245,45 @@ build_aot() {
 	else bad "AOT $name 运行" "rc=$rc" "$run_out"; fi
 }
 
+build_aot_expect_fail() {
+	local entry="$1" out="$2" name="$3" expected="$4"
+	local extra="${5:-}"
+	if ! (cd "$CASES" && "$PYCP" -m aot "$entry" "$out" $extra >"$WORK/${name}_aot.log" 2>&1); then
+		bad "AOT $name 生成" "$(cat "$WORK/${name}_aot.log")"; return
+	fi
+	if ! cmake -S "$out" -B "$out/bld" -DPYCP_DIST="$DIST" >"$WORK/${name}_cfg.log" 2>&1 ||
+	   ! cmake --build "$out/bld" -j8 >"$WORK/${name}_build.log" 2>&1; then
+		bad "AOT $name 构建" "$(cat "$WORK/${name}_build.log" 2>/dev/null)"; return
+	fi
+	local run_out rc
+	run_out="$(cd "$out/bld" && ./$name 2>&1)"; rc=$?
+	if [[ $rc -ne 0 && "$run_out" == *"$expected"* ]]; then ok "AOT $name 运行（预期失败：未声明赋值）"
+	else bad "AOT $name 运行（预期失败）" "rc=$rc" "$run_out"; fi
+}
+
 echo "== 7) AOT: 生成/构建/运行即可，不比对 VM 输出 =="
-if "$PYCP" -m aot --help 2>&1 | grep -Fq "usage: pycp -m aot"; then ok "AOT --help"
-else bad "AOT --help" "missing usage"; fi
+if "$PYCP" -m aot --help 2>&1 | grep -Fq "usage: pycp -m aot" &&
+   "$PYCP" -m aot --help 2>&1 | grep -Fq -- "--mode"; then ok "AOT --help"
+else bad "AOT --help" "missing usage or --mode"; fi
 build_aot "aot_entry.pycp" "$WORK/aot_entry" "aot_entry" "AOT PASS" "--show-imports"
-build_aot "project/main.pycp" "$WORK/aot_project" "main" "AOT PROJECT PASS" "--compile-modules=static"
+# stats.pycp 的裸赋值 `s = 0` 未声明：解释器与 AOT 都必须以 NameError 失败。
+build_aot_expect_fail "project/main.pycp" "$WORK/aot_project" "main" "name 's' is not defined" "--compile-modules=static"
 build_aot "aot_exceptions.pycp" "$WORK/aot_exceptions" "aot_exceptions" "AOT EXCEPTIONS PASS"
+build_aot "exception_inheritance.pycp" "$WORK/aot_exception_inheritance" "exception_inheritance" "EXCEPTION INHERITANCE PASS"
 build_aot "aot_issue_fixes.pycp" "$WORK/aot_issue_fixes" "aot_issue_fixes" "AOT ISSUES PASS"
 build_aot "aot_module_state.pycp" "$WORK/aot_module_state" "aot_module_state" "MODULE STATE PASS"
 build_aot "aot_pkg/main.pycp" "$WORK/aot_pkg" "main" "AOT PKG PASS"
+
+# 包清单声明 debug；CLI --mode=release 覆盖清单声明，默认仍为 release。
+build_aot "aot_mode_pkg" "$WORK/aot_mode_pkg" "aot_mode_pkg" "AOT MODE PASS"
+build_aot "aot_mode_pkg" "$WORK/aot_mode_pkg_release" "aot_mode_pkg" "AOT MODE PASS" "--mode=release"
+if grep -Fq "# AOT mode     : debug" "$WORK/aot_mode_pkg/CMakeLists.txt" &&
+   grep -Fq "# AOT mode     : release" "$WORK/aot_mode_pkg_release/CMakeLists.txt"; then
+	ok "AOT 模式：包清单 debug + CLI release 覆盖"
+else
+	bad "AOT 模式：包清单 debug + CLI release 覆盖" \
+	    "$(grep 'AOT mode' "$WORK/aot_mode_pkg/CMakeLists.txt" "$WORK/aot_mode_pkg_release/CMakeLists.txt" 2>/dev/null)"
+fi
 
 echo ""
 echo "RESULT: pass=$pass fail=$fail"

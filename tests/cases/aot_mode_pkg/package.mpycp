@@ -1,0 +1,10 @@
+import moduletools
+import io
+
+moduletools.as_program()
+moduletools.aot_mode("debug")
+
+func main(argv) {
+    io.print("AOT MODE PASS")
+    return 0
+}

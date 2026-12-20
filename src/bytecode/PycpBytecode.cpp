@@ -65,6 +65,14 @@ inline void put_bytes(std::vector<uint8_t>& out, const uint8_t* p, std::size_t n
 	out.insert(out.end(), p, p + n);
 }
 
+
+inline int64_t bits_to_int64(uint64_t bits) {
+	if (bits <= static_cast<uint64_t>(INT64_MAX)) {
+		return static_cast<int64_t>(bits);
+	}
+	return -static_cast<int64_t>(~bits) - 1;
+}
+
 } // anonymous namespace
 
 // =============================================================
@@ -82,46 +90,65 @@ void WriteULEB128(std::vector<uint8_t>& out, uint64_t value) {
 
 uint64_t ReadULEB128(const uint8_t* data, std::size_t size, std::size_t& offset) {
 	uint64_t result = 0;
-	unsigned shift = 0;
-	for (;;) {
+	for (unsigned i = 0; i < 10; ++i) {
 		if (offset >= size) throw BytecodeError("truncated LEB128.");
-		uint8_t byte = data[offset++];
-		if (shift >= 64) throw BytecodeError("LEB128 overflow.");
-		result |= static_cast<uint64_t>(byte & 0x7F) << shift;
-		if ((byte & 0x80) == 0) break;
-		shift += 7;
+		const uint8_t byte = data[offset++];
+		const uint8_t payload = static_cast<uint8_t>(byte & 0x7F);
+		if (i == 9) {
+			if ((byte & 0x80) != 0) throw BytecodeError("LEB128 overflow.");
+			if (payload > 1) throw BytecodeError("LEB128 overflow.");
+			result |= static_cast<uint64_t>(payload) << 63;
+			return result;
+		}
+		result |= static_cast<uint64_t>(payload) << (7 * i);
+		if ((byte & 0x80) == 0) return result;
 	}
-	return result;
+	throw BytecodeError("LEB128 overflow.");
 }
 
 void WriteSLEB128(std::vector<uint8_t>& out, int64_t value) {
+	// 以 uint64_t 逻辑右移 + 显式符号填充实现，避免负数有符号右移的实现定义行为。
+	const bool negative = value < 0;
+	uint64_t v = static_cast<uint64_t>(value);
 	bool more = true;
 	while (more) {
-		uint8_t byte = static_cast<uint8_t>(value & 0x7F);
-		value >>= 7; // 算术右移（有符号）
-		bool sign = (byte & 0x40) != 0;
-		more = !((value == 0 && !sign) || (value == -1 && sign));
+		uint8_t byte = static_cast<uint8_t>(v & 0x7F);
+		v = (v >> 7) | (negative ? (~uint64_t(0) << 57) : 0);
+		const bool sign = (byte & 0x40) != 0;
+		more = !((v == 0 && !sign) ||
+		         (v == ~uint64_t(0) && sign));
 		if (more) byte |= 0x80;
 		out.push_back(byte);
 	}
 }
 
 int64_t ReadSLEB128(const uint8_t* data, std::size_t size, std::size_t& offset) {
-	int64_t result = 0;
-	unsigned shift = 0;
-	uint8_t byte;
-	do {
+	uint64_t result = 0;
+	uint8_t byte = 0;
+	for (unsigned i = 0; i < 10; ++i) {
 		if (offset >= size) throw BytecodeError("truncated SLEB128.");
 		byte = data[offset++];
-		if (shift >= 64) throw BytecodeError("SLEB128 overflow.");
-		result |= static_cast<int64_t>(byte & 0x7F) << shift;
-		shift += 7;
-	} while ((byte & 0x80) != 0);
-	// 符号扩展
-	if (shift < 64 && (byte & 0x40) != 0) {
-		result |= -(static_cast<int64_t>(1) << shift);
+		const uint8_t payload = static_cast<uint8_t>(byte & 0x7F);
+		if (i == 9) {
+			// 第 10 字节只承载 bit63 与符号扩展位：正数 0x00、负数 0x7F；
+			// 其余位组合属于溢出/非法编码，且不得继续带 continuation 位。
+			if ((byte & 0x80) != 0) throw BytecodeError("SLEB128 overflow.");
+			if (payload != 0x00 && payload != 0x7F) {
+				throw BytecodeError("SLEB128 overflow.");
+			}
+			result |= static_cast<uint64_t>(payload & 0x01) << 63;
+			return bits_to_int64(result);
+		}
+		result |= static_cast<uint64_t>(payload) << (7 * i);
+		if ((byte & 0x80) == 0) {
+			const unsigned shift = 7 * (i + 1);
+			if ((byte & 0x40) != 0 && shift < 64) {
+				result |= (~uint64_t(0)) << shift;
+			}
+			return bits_to_int64(result);
+		}
 	}
-	return result;
+	throw BytecodeError("SLEB128 overflow.");
 }
 
 // =============================================================
@@ -387,6 +414,248 @@ void ComputeFreeNames(Module& module) {
 // 反序列化
 // =============================================================
 
+namespace {
+
+uint16_t narrow_u16(uint64_t v, const char* what) {
+	if (v > 0xFFFFu) throw BytecodeError(std::string(what) + " out of range.");
+	return static_cast<uint16_t>(v);
+}
+uint32_t narrow_u32(uint64_t v, const char* what) {
+	if (v > 0xFFFFFFFFu) throw BytecodeError(std::string(what) + " out of range.");
+	return static_cast<uint32_t>(v);
+}
+int32_t narrow_i32(int64_t v, const char* what) {
+	if (v < INT32_MIN || v > INT32_MAX) {
+		throw BytecodeError(std::string(what) + " out of range.");
+	}
+	return static_cast<int32_t>(v);
+}
+int narrow_int(int64_t v, const char* what) {
+	if (v < INT_MIN || v > INT_MAX) {
+		throw BytecodeError(std::string(what) + " out of range.");
+	}
+	return static_cast<int>(v);
+}
+
+// 绑定到单个 section [begin, end) 的读取器（BC-001）：所有读取均检查段边界。
+class SectionReader {
+public:
+	SectionReader(const uint8_t* data, std::size_t begin, std::size_t end)
+	    : data_(data), pos_(begin), end_(end) {}
+
+	std::size_t pos() const { return pos_; }
+	std::size_t end() const { return end_; }
+	std::size_t remaining() const { return end_ - pos_; }
+
+	uint8_t u8(const char* what) {
+		if (pos_ >= end_) throw BytecodeError(std::string(what) + " truncated.");
+		return data_[pos_++];
+	}
+	uint16_t u16(const char* what) {
+		if (remaining() < 2) throw BytecodeError(std::string(what) + " truncated.");
+		uint16_t v = static_cast<uint16_t>(data_[pos_] |
+		                                   (data_[pos_ + 1] << 8));
+		pos_ += 2;
+		return v;
+	}
+	uint32_t u32(const char* what) {
+		if (remaining() < 4) throw BytecodeError(std::string(what) + " truncated.");
+		uint32_t v = static_cast<uint32_t>(data_[pos_]) |
+		             (static_cast<uint32_t>(data_[pos_ + 1]) << 8) |
+		             (static_cast<uint32_t>(data_[pos_ + 2]) << 16) |
+		             (static_cast<uint32_t>(data_[pos_ + 3]) << 24);
+		pos_ += 4;
+		return v;
+	}
+	uint64_t u64(const char* what) {
+		if (remaining() < 8) throw BytecodeError(std::string(what) + " truncated.");
+		uint64_t v = 0;
+		for (int b = 0; b < 8; ++b) {
+			v |= static_cast<uint64_t>(data_[pos_ + b]) << (8 * b);
+		}
+		pos_ += 8;
+		return v;
+	}
+	uint64_t uleb() { return ReadULEB128(data_, end_, pos_); }
+	int64_t sleb() { return ReadSLEB128(data_, end_, pos_); }
+	std::string str(const char* what) {
+		const uint64_t len = uleb();
+		if (len > remaining()) throw BytecodeError(std::string(what) + " truncated.");
+		std::string s(reinterpret_cast<const char*>(data_ + pos_),
+		              static_cast<std::size_t>(len));
+		pos_ += static_cast<std::size_t>(len);
+		return s;
+	}
+	void check_count(uint64_t count, const char* what) const {
+		// 每个元素至少占 1 字节；count 超过段剩余字节说明必损坏/恶意。
+		if (count > remaining()) {
+			throw BytecodeError(std::string(what) + " count exceeds section size.");
+		}
+	}
+	void require_end(const char* what) const {
+		if (pos_ != end_) throw BytecodeError(std::string(what) + " has trailing bytes.");
+	}
+private:
+	const uint8_t* data_;
+	std::size_t pos_;
+	std::size_t end_;
+};
+
+bool is_known_op(Op op) {
+	switch (op) {
+		case Op::LOAD_CONST: case Op::LOAD_VAR: case Op::STORE_VAR:
+		case Op::LOAD_NONE: case Op::POP_TOP: case Op::DUP_TOP:
+		case Op::LOAD_TRUE: case Op::LOAD_FALSE:
+		case Op::BINARY_ADD: case Op::BINARY_SUB: case Op::BINARY_MUL:
+		case Op::BINARY_DIV: case Op::BINARY_POW: case Op::UNARY_NEG:
+		case Op::UNARY_NOT: case Op::COMPARE_OP: case Op::CONTAINS_OP:
+		case Op::JUMP: case Op::JUMP_IF_FALSE: case Op::JUMP_IF_TRUE:
+		case Op::BREAK: case Op::GET_ITER: case Op::FOR_ITER:
+		case Op::MAKE_FUNCTION: case Op::CALL: case Op::RETURN:
+		case Op::RETURN_NONE: case Op::LOAD_MODULE: case Op::GET_ATTR:
+		case Op::MAKE_CLASS: case Op::LOAD_ATTR: case Op::STORE_ATTR:
+		case Op::BUILD_LIST: case Op::GET_ITEM: case Op::SET_ITEM:
+		case Op::BUILD_MAP: case Op::MARK_BINDING: case Op::CALL_KW:
+		case Op::HALT: case Op::MATCH_ERROR: case Op::BINARY_LSHIFT:
+		case Op::BINARY_RSHIFT: case Op::CONTINUE: case Op::BINARY_BIT_OR:
+		case Op::BINARY_BIT_XOR: case Op::BINARY_BIT_AND:
+		case Op::LOAD_DEFAULT_OBJECT: case Op::STORE_VAR_ASSIGN:
+		case Op::PUSH_HANDLER: case Op::POP_HANDLER: case Op::MATCH_EXCEPT:
+		case Op::THROW: case Op::FATAL:
+			return true;
+		default:
+			return false;
+	}
+}
+
+// 反序列化后的结构校验（BC-001）：在重建运行时常量前拒绝畸形模块。
+void ValidateModule(const Module& module) {
+	for (std::size_t i = 0; i < module.const_pool.size(); ++i) {
+		const uint8_t k = static_cast<uint8_t>(module.const_pool[i].kind);
+		if (k < 1 || k > 5) throw BytecodeError("unknown constant kind.");
+	}
+	for (std::size_t ci = 0; ci < module.code_objects.size(); ++ci) {
+		const CodeObject& co = module.code_objects[ci];
+		if (co.default_count > co.nparams) {
+			throw BytecodeError("default count exceeds parameter count.");
+		}
+		if (co.param_kinds.size() != co.nparams) {
+			throw BytecodeError("parameter kinds size mismatch.");
+		}
+		for (uint8_t k : co.param_kinds) {
+			if (k > static_cast<uint8_t>(ParamKindCode::BareStar)) {
+				throw BytecodeError("invalid parameter kind.");
+			}
+		}
+		if (!co.linenos.empty() && co.linenos.size() != co.code.size()) {
+			throw BytecodeError("line number table size mismatch.");
+		}
+		for (std::size_t pc = 0; pc < co.code.size(); ++pc) {
+			const Instruction& ins = co.code[pc];
+			if (!is_known_op(ins.op)) {
+				throw BytecodeError("invalid opcode.");
+			}
+			auto check_index = [&](std::size_t limit, const char* what) {
+				if (ins.operand < 0 ||
+				    static_cast<uint64_t>(ins.operand) >= limit) {
+					throw BytecodeError(std::string("invalid ") + what + " index.");
+				}
+			};
+			auto check_jump = [&]() {
+				const int64_t target = static_cast<int64_t>(pc) + ins.operand;
+				if (target < 0 || target >= static_cast<int64_t>(co.code.size())) {
+					throw BytecodeError("invalid jump target.");
+				}
+			};
+			switch (ins.op) {
+				case Op::LOAD_CONST:
+					check_index(module.const_pool.size(), "constant");
+					break;
+				case Op::LOAD_VAR:
+				case Op::STORE_VAR:
+				case Op::STORE_VAR_ASSIGN:
+				case Op::GET_ATTR:
+				case Op::LOAD_ATTR:
+				case Op::STORE_ATTR:
+				case Op::MATCH_EXCEPT:
+				case Op::MARK_BINDING:
+					check_index(module.symtab.size(), "symbol");
+					break;
+				case Op::LOAD_MODULE:
+					check_index(module.imports.size(), "import");
+					break;
+				case Op::MAKE_FUNCTION:
+					check_index(module.code_objects.size(), "code object");
+					break;
+				case Op::MAKE_CLASS:
+					check_index(module.classes.size(), "class");
+					break;
+				case Op::COMPARE_OP:
+					if (ins.operand < 0 || ins.operand > 5) {
+						throw BytecodeError("invalid compare operator.");
+					}
+					break;
+				case Op::JUMP:
+				case Op::JUMP_IF_FALSE:
+				case Op::JUMP_IF_TRUE:
+				case Op::BREAK:
+				case Op::CONTINUE:
+				case Op::FOR_ITER:
+				case Op::PUSH_HANDLER:
+					check_jump();
+					break;
+				case Op::CALL:
+				case Op::BUILD_LIST:
+				case Op::BUILD_MAP:
+					if (ins.operand < 0) {
+						throw BytecodeError("negative instruction operand.");
+					}
+					break;
+				default:
+					break;
+			}
+		}
+	}
+	for (std::size_t i = 0; i < module.classes.size(); ++i) {
+		const ClassDef& cd = module.classes[i];
+		if (!cd.member_decorators.empty() &&
+		    cd.member_decorators.size() != cd.member_names.size()) {
+			throw BytecodeError("member decorator table size mismatch.");
+		}
+		if (!cd.method_decorators.empty() &&
+		    cd.method_decorators.size() != cd.methods.size()) {
+			throw BytecodeError("method decorator table size mismatch.");
+		}
+		uint64_t slot_count = 0;
+		for (const auto& group : cd.member_decorators) slot_count += group.size();
+		for (const auto& group : cd.method_decorators) slot_count += group.size();
+		if (slot_count != cd.decorator_count) {
+			throw BytecodeError("decorator count mismatch.");
+		}
+		for (const auto& group : cd.member_decorators) {
+			for (uint32_t slot : group) {
+				if (slot >= cd.decorator_count) {
+					throw BytecodeError("invalid decorator slot index.");
+				}
+			}
+		}
+		for (const auto& group : cd.method_decorators) {
+			for (uint32_t slot : group) {
+				if (slot >= cd.decorator_count) {
+					throw BytecodeError("invalid decorator slot index.");
+				}
+			}
+		}
+		for (const auto& m : cd.methods) {
+			if (m.second >= module.code_objects.size()) {
+				throw BytecodeError("invalid method code object index.");
+			}
+		}
+	}
+}
+
+} // anonymous namespace
+
 Module Deserialize(const uint8_t* data, std::size_t size) {
 	if (data == nullptr || size < 12) {
 		throw BytecodeError("file too small.");
@@ -400,267 +669,276 @@ Module Deserialize(const uint8_t* data, std::size_t size) {
 			throw BytecodeError("bad magic (not a .cpycp file).");
 		}
 	}
-	uint16_t major = get_u16(data, size, off);
-	uint16_t minor = get_u16(data, size, off);
+	const uint16_t major = get_u16(data, size, off);
+	const uint16_t minor = get_u16(data, size, off);
 	if (major != FORMAT_VERSION_MAJOR) {
 		throw BytecodeError("unsupported version " +
 		                std::to_string(major) + "." + std::to_string(minor) +
 		                " (expected " + std::to_string(FORMAT_VERSION_MAJOR) + ").");
 	}
-	// format minor >= 1 的代码对象记录含 default_count 字段。
+	if (minor > FORMAT_VERSION_MINOR) {
+		throw BytecodeError("unsupported minor version " +
+		                std::to_string(major) + "." + std::to_string(minor) +
+		                " (max supported " + std::to_string(FORMAT_VERSION_MINOR) + ").");
+	}
 	const bool has_default_count = (minor >= 1);
-	// format minor >= 2 的 ClassDef 成员/方法装饰器按「槽位数 + 槽位」分组编码
-	// （支持叠加装饰器）；minor < 2 为旧的「每成员单槽位，UINT32_MAX 表示无」。
 	const bool has_grouped_decorators = (minor >= 2);
-	// format minor >= 3 的代码对象记录含 param_kinds（形参种类表）。
 	const bool has_param_kinds = (minor >= 3);
 	(void)get_u32(data, size, off); // flags 预留
+
+	auto read_section = [&](const char* what) -> SectionReader {
+		const uint32_t seg_len = get_u32(data, size, off);
+		if (seg_len > size - off) {
+			throw BytecodeError(std::string(what) + " truncated.");
+		}
+		const std::size_t begin = off;
+		off += seg_len;
+		return SectionReader(data, begin, off);
+	};
 
 	Module module;
 
 	// ---- 源文件路径段 ----
 	{
-		uint32_t seg_len = get_u32(data, size, off);
-		std::size_t seg_end = off + seg_len;
-		if (seg_end > size) throw BytecodeError("source path truncated.");
-		uint64_t len = ReadULEB128(data, size, off);
-		if (off + len > size) throw BytecodeError("source path truncated.");
-		module.source_path.assign(reinterpret_cast<const char*>(data + off), len);
-		off = seg_end;
+		SectionReader r = read_section("source path");
+		module.source_path = r.str("source path");
+		r.require_end("source path segment");
 	}
 
 	// ---- 常量池段 ----
 	{
-		uint32_t seg_len = get_u32(data, size, off);
-		std::size_t seg_end = off + seg_len;
-		if (seg_end > size) throw BytecodeError("constant pool truncated.");
-		uint64_t count = ReadULEB128(data, size, off);
-		module.const_pool.reserve(count);
+		SectionReader r = read_section("constant pool");
+		const uint64_t count = r.uleb();
+		r.check_count(count, "constant pool");
+		module.const_pool.reserve(static_cast<std::size_t>(count));
 		for (uint64_t i = 0; i < count; ++i) {
 			Constant c;
-			c.kind = static_cast<ConstKind>(get_u8(data, size, off));
-			if (c.kind == ConstKind::INTEGER) {
-				c.int_value = ReadSLEB128(data, size, off);
-			} else if (c.kind == ConstKind::STRING) {
-				uint64_t len = ReadULEB128(data, size, off);
-				if (off + len > size) throw BytecodeError("string constant truncated.");
-				c.str_value.assign(reinterpret_cast<const char*>(data + off), len);
-				off += len;
-			} else if (c.kind == ConstKind::FLOAT) {
-				if (off + 8 > size) throw BytecodeError("float constant truncated.");
-				uint64_t bits = 0;
-				for (int b = 0; b < 8; ++b) {
-					bits |= static_cast<uint64_t>(data[off + b]) << (8 * b);
+			const uint8_t kind = r.u8("constant kind");
+			if (kind < 1 || kind > 5) throw BytecodeError("unknown constant kind.");
+			c.kind = static_cast<ConstKind>(kind);
+			switch (c.kind) {
+				case ConstKind::INTEGER:
+					c.int_value = r.sleb();
+					break;
+				case ConstKind::STRING:
+					c.str_value = r.str("string constant");
+					break;
+				case ConstKind::FLOAT: {
+					const uint64_t bits = r.u64("float constant");
+					std::memcpy(&c.float_value, &bits, sizeof(c.float_value));
+					break;
 				}
-				off += 8;
-				std::memcpy(&c.float_value, &bits, sizeof(c.float_value));
-			} else if (c.kind == ConstKind::DECIMAL) {
-				uint64_t len = ReadULEB128(data, size, off);
-				if (off + len > size) throw BytecodeError("decimal constant truncated.");
-				c.str_value.assign(reinterpret_cast<const char*>(data + off), len);
-				off += len;
+				case ConstKind::DECIMAL:
+					c.str_value = r.str("decimal constant");
+					break;
+				case ConstKind::NONE:
+					break;
 			}
-			// NONE 无附加
 			module.const_pool.push_back(std::move(c));
 		}
-		off = seg_end;
+		r.require_end("constant pool segment");
 	}
 
 	// ---- 符号表段 ----
 	{
-		uint32_t seg_len = get_u32(data, size, off);
-		std::size_t seg_end = off + seg_len;
-		if (seg_end > size) throw BytecodeError("symbol table truncated.");
-		uint64_t count = ReadULEB128(data, size, off);
-		module.symtab.reserve(count);
+		SectionReader r = read_section("symbol table");
+		const uint64_t count = r.uleb();
+		r.check_count(count, "symbol table");
+		module.symtab.reserve(static_cast<std::size_t>(count));
 		for (uint64_t i = 0; i < count; ++i) {
-			uint64_t len = ReadULEB128(data, size, off);
-			if (off + len > size) throw BytecodeError("symbol truncated.");
-			module.symtab.emplace_back(reinterpret_cast<const char*>(data + off), len);
-			off += len;
+			module.symtab.push_back(r.str("symbol"));
 		}
-		off = seg_end;
+		r.require_end("symbol table segment");
 	}
 
-	// ---- 导入表段（imports）----
+	// ---- 导入表段 ----
 	{
-		uint32_t seg_len = get_u32(data, size, off);
-		std::size_t seg_end = off + seg_len;
-		if (seg_end > size) throw BytecodeError("imports truncated.");
-		uint64_t count = ReadULEB128(data, size, off);
-		module.imports.reserve(count);
-		module.import_linenos.reserve(count);
+		SectionReader r = read_section("imports");
+		const uint64_t count = r.uleb();
+		r.check_count(count, "imports");
+		module.imports.reserve(static_cast<std::size_t>(count));
+		module.import_linenos.reserve(static_cast<std::size_t>(count));
 		for (uint64_t i = 0; i < count; ++i) {
-			uint64_t len = ReadULEB128(data, size, off);
-			if (off + len > size) throw BytecodeError("import name truncated.");
-			module.imports.emplace_back(reinterpret_cast<const char*>(data + off), len);
-			off += len;
-			module.import_linenos.push_back(static_cast<int>(ReadSLEB128(data, size, off)));
+			module.imports.push_back(r.str("import name"));
+			module.import_linenos.push_back(narrow_int(r.sleb(), "import line number"));
 		}
-		off = seg_end;
+		r.require_end("imports segment");
 	}
 
 	// ---- 代码对象表段 ----
 	{
-		uint32_t seg_len = get_u32(data, size, off);
-		std::size_t seg_end = off + seg_len;
-		if (seg_end > size) throw BytecodeError("code objects truncated.");
-		uint64_t count = ReadULEB128(data, size, off);
-		module.code_objects.reserve(count);
+		SectionReader r = read_section("code objects");
+		const uint64_t count = r.uleb();
+		r.check_count(count, "code objects");
+		module.code_objects.reserve(static_cast<std::size_t>(count));
 		for (uint64_t i = 0; i < count; ++i) {
 			CodeObject co;
-			uint64_t name_idx = ReadULEB128(data, size, off);
+			const uint64_t name_idx = r.uleb();
 			if (name_idx >= module.symtab.size())
 				throw BytecodeError("invalid symbol index.");
-			co.name = module.symtab[name_idx];
-			co.nparams = static_cast<uint16_t>(ReadULEB128(data, size, off));
+			co.name = module.symtab[static_cast<std::size_t>(name_idx)];
+			co.nparams = narrow_u16(r.uleb(), "parameter count");
 			if (has_default_count) {
-				co.default_count =
-					static_cast<uint16_t>(ReadULEB128(data, size, off));
+				co.default_count = narrow_u16(r.uleb(), "default count");
 			}
-			// 形参种类表（format minor >= 3）：声明顺序、每形参 1 字节。
-			// 旧产物（minor < 3）没有该字段，按「前段必填 + 后段带默认值」合成
-			// 等价的纯位置形态；长度损坏（与 nparams 不符）时同样退回该合成结果。
 			if (has_param_kinds) {
-				const uint64_t kcount = ReadULEB128(data, size, off);
+				const uint64_t kcount = r.uleb();
+				r.check_count(kcount, "parameter kinds");
+				if (kcount != co.nparams) {
+					throw BytecodeError("parameter kinds size mismatch.");
+				}
 				co.param_kinds.reserve(static_cast<std::size_t>(kcount));
 				for (uint64_t k = 0; k < kcount; ++k) {
-					co.param_kinds.push_back(get_u8(data, size, off));
+					const uint8_t kind = r.u8("parameter kind");
+					if (kind > static_cast<uint8_t>(ParamKindCode::BareStar)) {
+						throw BytecodeError("invalid parameter kind.");
+					}
+					co.param_kinds.push_back(kind);
 				}
+			} else {
+				co.param_kinds = SynthesizeParamKinds(co.nparams, co.default_count);
 			}
-			if (co.param_kinds.size() != co.nparams) {
-				const std::size_t ndef =
-					std::min<std::size_t>(co.default_count, co.nparams);
-				co.param_kinds.assign(
-					co.nparams, static_cast<uint8_t>(ParamKindCode::Required));
-				for (std::size_t k = co.nparams - ndef; k < co.nparams; ++k) {
-					co.param_kinds[k] = static_cast<uint8_t>(ParamKindCode::Optional);
-				}
-			}
-			co.nlocals = static_cast<uint16_t>(ReadULEB128(data, size, off));
+			co.nlocals = narrow_u16(r.uleb(), "local count");
 
-			// 局部变量名表（符号索引序列）
-			uint64_t ncount = ReadULEB128(data, size, off);
-			co.names.reserve(ncount);
+			const uint64_t ncount = r.uleb();
+			r.check_count(ncount, "local names");
+			co.names.reserve(static_cast<std::size_t>(ncount));
 			for (uint64_t k = 0; k < ncount; ++k) {
-				uint64_t nidx = ReadULEB128(data, size, off);
+				const uint64_t nidx = r.uleb();
 				if (nidx >= module.symtab.size())
 					throw BytecodeError("invalid local name index.");
-				co.names.push_back(module.symtab[nidx]);
+				co.names.push_back(module.symtab[static_cast<std::size_t>(nidx)]);
 			}
 
-			uint64_t icount = ReadULEB128(data, size, off);
-			co.code.reserve(icount);
+			const uint64_t icount = r.uleb();
+			r.check_count(icount, "instructions");
+			co.code.reserve(static_cast<std::size_t>(icount));
 			for (uint64_t k = 0; k < icount; ++k) {
 				Instruction ins;
-				ins.op = static_cast<Op>(get_u8(data, size, off));
-				ins.operand = static_cast<int32_t>(ReadSLEB128(data, size, off));
+				ins.op = static_cast<Op>(r.u8("instruction opcode"));
+				if (!is_known_op(ins.op)) throw BytecodeError("invalid opcode.");
+				ins.operand = narrow_i32(r.sleb(), "instruction operand");
 				co.code.push_back(ins);
 			}
 
-			// 行号表
-			uint64_t lcount = ReadULEB128(data, size, off);
-			co.linenos.reserve(lcount);
+			const uint64_t lcount = r.uleb();
+			r.check_count(lcount, "line numbers");
+			co.linenos.reserve(static_cast<std::size_t>(lcount));
 			for (uint64_t k = 0; k < lcount; ++k) {
-				co.linenos.push_back(static_cast<int>(ReadSLEB128(data, size, off)));
+				co.linenos.push_back(narrow_int(r.sleb(), "line number"));
+			}
+			if (co.linenos.size() != co.code.size()) {
+				throw BytecodeError("line number table size mismatch.");
 			}
 			module.code_objects.push_back(std::move(co));
 		}
-		off = seg_end;
+		r.require_end("code objects segment");
 	}
 
 	// ---- 类定义表段 ----
 	{
-		uint32_t seg_len = get_u32(data, size, off);
-		std::size_t seg_end = off + seg_len;
-		if (seg_end > size) throw BytecodeError("classes truncated.");
-		uint64_t count = ReadULEB128(data, size, off);
-		module.classes.reserve(count);
+		SectionReader r = read_section("classes");
+		const uint64_t count = r.uleb();
+		r.check_count(count, "classes");
+		module.classes.reserve(static_cast<std::size_t>(count));
 		for (uint64_t i = 0; i < count; ++i) {
 			ClassDef cd;
-			uint64_t name_idx = ReadULEB128(data, size, off);
+			const uint64_t name_idx = r.uleb();
 			if (name_idx >= module.symtab.size())
 				throw BytecodeError("invalid class name index.");
-			cd.name = module.symtab[name_idx];
+			cd.name = module.symtab[static_cast<std::size_t>(name_idx)];
 
-			// 父类名（符号索引，0 表示无父类）
-			uint64_t pidx = ReadULEB128(data, size, off);
+			const uint64_t pidx = r.uleb();
 			if (pidx == 0) {
 				cd.parent_name.clear();
 			} else {
 				if (pidx - 1 >= module.symtab.size())
 					throw BytecodeError("invalid parent name index.");
-				cd.parent_name = module.symtab[pidx - 1];
+				cd.parent_name = module.symtab[static_cast<std::size_t>(pidx - 1)];
 			}
 
-			// 成员变量名表（符号索引序列）
-			uint64_t mcount = ReadULEB128(data, size, off);
-			cd.member_names.reserve(mcount);
+			const uint64_t mcount = r.uleb();
+			r.check_count(mcount, "member names");
+			cd.member_names.reserve(static_cast<std::size_t>(mcount));
 			for (uint64_t k = 0; k < mcount; ++k) {
-				uint64_t nidx = ReadULEB128(data, size, off);
+				const uint64_t nidx = r.uleb();
 				if (nidx >= module.symtab.size())
 					throw BytecodeError("invalid member name index.");
-				cd.member_names.push_back(module.symtab[nidx]);
+				cd.member_names.push_back(module.symtab[static_cast<std::size_t>(nidx)]);
 			}
 
-			// 成员装饰器栈槽序号分组（与 member_names 对齐；空组 = 无装饰器）
-			uint64_t mvcount = ReadULEB128(data, size, off);
-			cd.member_decorators.reserve(mvcount);
+			const uint64_t mvcount = r.uleb();
+			r.check_count(mvcount, "member decorators");
+			if (mvcount != cd.member_names.size()) {
+				throw BytecodeError("member decorator table size mismatch.");
+			}
+			cd.member_decorators.reserve(static_cast<std::size_t>(mvcount));
 			for (uint64_t k = 0; k < mvcount; ++k) {
 				std::vector<uint32_t> slots;
 				if (has_grouped_decorators) {
-					uint64_t n = ReadULEB128(data, size, off);
-					slots.reserve(n);
+					const uint64_t n = r.uleb();
+					r.check_count(n, "decorator group");
+					slots.reserve(static_cast<std::size_t>(n));
 					for (uint64_t j = 0; j < n; ++j) {
-						slots.push_back(
-							static_cast<uint32_t>(ReadULEB128(data, size, off)));
+						slots.push_back(narrow_u32(r.uleb(), "decorator slot"));
 					}
 				} else {
-					// 旧格式：单槽位，0xFFFFFFFF 表示无装饰器。
-					uint32_t d = static_cast<uint32_t>(ReadULEB128(data, size, off));
+					const uint32_t d = narrow_u32(r.uleb(), "decorator slot");
 					if (d != 0xFFFFFFFFu) slots.push_back(d);
 				}
 				cd.member_decorators.push_back(std::move(slots));
 			}
 
-			// 方法表：方法名（符号索引）+ 方法代码对象索引
-			uint64_t mtd_count = ReadULEB128(data, size, off);
-			cd.methods.reserve(mtd_count);
+			const uint64_t mtd_count = r.uleb();
+			r.check_count(mtd_count, "methods");
+			cd.methods.reserve(static_cast<std::size_t>(mtd_count));
 			for (uint64_t k = 0; k < mtd_count; ++k) {
-				uint64_t nidx = ReadULEB128(data, size, off);
+				const uint64_t nidx = r.uleb();
 				if (nidx >= module.symtab.size())
 					throw BytecodeError("invalid method name index.");
-				uint64_t co_idx = ReadULEB128(data, size, off);
-				cd.methods.emplace_back(module.symtab[nidx], static_cast<uint32_t>(co_idx));
+				const uint64_t co_idx = r.uleb();
+				if (co_idx >= module.code_objects.size()) {
+					throw BytecodeError("invalid method code object index.");
+				}
+				cd.methods.emplace_back(
+					module.symtab[static_cast<std::size_t>(nidx)],
+					narrow_u32(co_idx, "method code object index"));
 			}
 
-			// 方法装饰器栈槽序号分组（与 methods 对齐；空组 = 无装饰器）
-			uint64_t mtvcount = ReadULEB128(data, size, off);
-			cd.method_decorators.reserve(mtvcount);
+			const uint64_t mtvcount = r.uleb();
+			r.check_count(mtvcount, "method decorators");
+			if (mtvcount != cd.methods.size()) {
+				throw BytecodeError("method decorator table size mismatch.");
+			}
+			cd.method_decorators.reserve(static_cast<std::size_t>(mtvcount));
 			for (uint64_t k = 0; k < mtvcount; ++k) {
 				std::vector<uint32_t> slots;
 				if (has_grouped_decorators) {
-					uint64_t n = ReadULEB128(data, size, off);
-					slots.reserve(n);
+					const uint64_t n = r.uleb();
+					r.check_count(n, "decorator group");
+					slots.reserve(static_cast<std::size_t>(n));
 					for (uint64_t j = 0; j < n; ++j) {
-						slots.push_back(
-							static_cast<uint32_t>(ReadULEB128(data, size, off)));
+						slots.push_back(narrow_u32(r.uleb(), "decorator slot"));
 					}
 				} else {
-					// 旧格式：单槽位，0xFFFFFFFF 表示无装饰器。
-					uint32_t d = static_cast<uint32_t>(ReadULEB128(data, size, off));
+					const uint32_t d = narrow_u32(r.uleb(), "decorator slot");
 					if (d != 0xFFFFFFFFu) slots.push_back(d);
 				}
 				cd.method_decorators.push_back(std::move(slots));
 			}
 
-			// 装饰器对象总数
-			cd.decorator_count = static_cast<uint32_t>(ReadULEB128(data, size, off));
-
+			cd.decorator_count = narrow_u32(r.uleb(), "decorator count");
 			module.classes.push_back(std::move(cd));
 		}
-		off = seg_end;
+		r.require_end("classes segment");
 	}
+
+	// 所有 section 必须正好消费输入，拒绝尾随垃圾数据。
+	if (off != size) {
+		throw BytecodeError("trailing data after module.");
+	}
+
+	ValidateModule(module);
 
 	// ---- 重建运行时常量对象（GC root 保护）----
 	module.runtime_consts.reserve(module.const_pool.size());
@@ -670,7 +948,7 @@ Module Deserialize(const uint8_t* data, std::size_t size) {
 				module.runtime_consts.push_back(Integer::FromLong(c.int_value));
 				break;
 			case ConstKind::STRING:
-				module.runtime_consts.push_back(String::FromCString(c.str_value.c_str()));
+				module.runtime_consts.push_back(String::FromString(c.str_value));
 				break;
 			case ConstKind::FLOAT:
 				module.runtime_consts.push_back(New<Float>(c.float_value));
@@ -698,5 +976,4 @@ Module Deserialize(const uint8_t* data, std::size_t size) {
 
 	return module;
 }
-
 } // namespace Pycp::BC

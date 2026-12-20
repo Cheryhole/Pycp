@@ -137,10 +137,8 @@ Object* Invoke(Function* fn, Object* self,
 	if (args.size() == 0) {
 		return fn->invoke(self, EmptyArgs(), kwargs);
 	}
-	FixedList* a = MakeArgs(args);
-	Object* r = fn->invoke(self, a, kwargs);
-	Decref(a);
-	return r;
+	OwnedArgsGuard a(MakeArgs(args), true);
+	return fn->invoke(self, a.get(), kwargs);
 }
 
 // =============================================================

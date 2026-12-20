@@ -41,7 +41,10 @@ thunk table). See [magic-methods.md](magic-methods.md).
 
 ## Inheritance & `super`
 
-- A class may inherit from exactly one parent (`inherits Parent`).
+- A class may inherit from exactly one parent (`inherits Parent`). The parent can
+  be a bound name or a dotted path such as `pycp.exceptions.ValueError`; built-in
+  exception names are classes, so user exception classes can inherit from them
+  and be caught by their parent type (see [exceptions.md](exceptions.md)).
 - Override a method by redefining it in the subclass.
 - Call a superclass method with `classtools.super` (note: `super` is a module
   function, **not** a keyword):

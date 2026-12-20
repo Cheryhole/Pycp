@@ -324,7 +324,7 @@ Object* FixedList::__string__() {
 	}
 	if (size_ == 1) oss << ",";
 	oss << "]";
-	return String::FromCString(oss.str().c_str());
+	return String::FromString(oss.str());
 }
 
 Object* FixedList::__raw_string__() {

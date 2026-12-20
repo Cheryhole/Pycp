@@ -31,8 +31,17 @@ String::String(Object* obj) : Object("String"){
 	if (obj == nullptr){
 		throw TypeError("Cannot construct String from null object.");
 	}
-	String* s = static_cast<String*>(obj->__string__());
-	this->_value = s->get_value();
+	Object* conv = obj->__string__();
+	if (conv == nullptr){
+		throw TypeError("Cannot convert object to String.");
+	}
+	// 非 self 的返回值由本构造负责释放（OWN-001），self 借用不可 Decref。
+	if (!IsString(conv)){
+		if (conv != obj) Decref(conv);
+		throw TypeError("__string__ did not return a String object.");
+	}
+	this->_value = static_cast<String*>(conv)->get_value();
+	if (conv != obj) Decref(conv);
 }
 
 String::~String(){}
@@ -45,15 +54,19 @@ Object* String::FromCString(const char* value){
 	return New<String>(std::string(value));
 }
 
-Object* String::__integer__(){
-	try{
-		int64_t i = std::stoll(this->_value);
-		return New<Integer>(i);
-	} catch (const std::invalid_argument&){
-		throw ValueError("Invalid literal for integer: \"" + this->_value + "\"");
-	} catch (const std::out_of_range&){
-		throw ValueError("Integer literal out of range: \"" + this->_value + "\"");
+Object* String::FromString(const std::string& value){
+	return New<String>(value);
+}
+
+Object* String::FromString(const char* data, std::size_t len){
+	if (data == nullptr && len != 0){
+		throw TypeError("String::FromString: null data with non-zero length.");
 	}
+	return New<String>(std::string(data != nullptr ? data : "", len));
+}
+
+Object* String::__integer__(){
+	return New<Integer>(ParseIntegerStrict(this->_value));
 }
 
 Object* String::__string__(){
@@ -62,7 +75,7 @@ Object* String::__string__(){
 
 Object* String::__raw_string__(){
 	// repr（对应 Python）：双引号包裹 + 完整转义，返回新的 String（Owned）。
-	return String::FromCString(EscapeForRepr(this->_value).c_str());
+	return String::FromString(EscapeForRepr(this->_value));
 }
 
 Object* String::__boolean__(){
@@ -109,7 +122,7 @@ Object* String::__get_item__(Object* key) {
 		throw IndexError("string index out of range.");
 	}
 	std::string one(1, _value[static_cast<std::size_t>(i)]);
-	return String::FromCString(one.c_str());
+	return String::FromString(one);
 }
 
 Object* String::__equal__(Object* other) {
@@ -167,7 +180,7 @@ Object* String::__list__() {
 	List* lst = Pycp::New<List>();
 	for (char ch : _value) {
 		std::string one(1, ch);
-		lst->append(String::FromCString(one.c_str()));
+		lst->append(String::FromString(one));
 	}
 	return lst;
 }
@@ -247,7 +260,7 @@ Object* _str_upper(Object* self, FixedList* args, Map* kwargs) {
 	for (char& c : v) {
 		c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
 	}
-	return String::FromCString(v.c_str());
+	return String::FromString(v);
 }
 
 Object* _str_lower(Object* self, FixedList* args, Map* kwargs) {
@@ -257,7 +270,7 @@ Object* _str_lower(Object* self, FixedList* args, Map* kwargs) {
 	for (char& c : v) {
 		c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
 	}
-	return String::FromCString(v.c_str());
+	return String::FromString(v);
 }
 
 Object* _str_strip(Object* self, FixedList* args, Map* kwargs) {
@@ -266,8 +279,8 @@ Object* _str_strip(Object* self, FixedList* args, Map* kwargs) {
 	Extension::ArgResult r = spec.Bind(args, kwargs);
 	std::string set;
 	bool has = _opt_str("strip", "chars", r["chars"], &set);
-	return String::FromCString(_strip_core(
-		static_cast<String*>(self)->get_value(), set, has, 0).c_str());
+	return String::FromString(_strip_core(
+		static_cast<String*>(self)->get_value(), set, has, 0));
 }
 
 Object* _str_lstrip(Object* self, FixedList* args, Map* kwargs) {
@@ -276,8 +289,8 @@ Object* _str_lstrip(Object* self, FixedList* args, Map* kwargs) {
 	Extension::ArgResult r = spec.Bind(args, kwargs);
 	std::string set;
 	bool has = _opt_str("lstrip", "chars", r["chars"], &set);
-	return String::FromCString(_strip_core(
-		static_cast<String*>(self)->get_value(), set, has, 1).c_str());
+	return String::FromString(_strip_core(
+		static_cast<String*>(self)->get_value(), set, has, 1));
 }
 
 Object* _str_rstrip(Object* self, FixedList* args, Map* kwargs) {
@@ -286,8 +299,8 @@ Object* _str_rstrip(Object* self, FixedList* args, Map* kwargs) {
 	Extension::ArgResult r = spec.Bind(args, kwargs);
 	std::string set;
 	bool has = _opt_str("rstrip", "chars", r["chars"], &set);
-	return String::FromCString(_strip_core(
-		static_cast<String*>(self)->get_value(), set, has, 2).c_str());
+	return String::FromString(_strip_core(
+		static_cast<String*>(self)->get_value(), set, has, 2));
 }
 
 Object* _str_split(Object* self, FixedList* args, Map* kwargs) {
@@ -311,7 +324,7 @@ Object* _str_split(Object* self, FixedList* args, Map* kwargs) {
 	}
 	List* out = Pycp::New<List>();
 	auto push = [&](const std::string& part) {
-		Object* s = String::FromCString(part.c_str());
+		Object* s = String::FromString(part);
 		out->append(s);   // append 内部 Incref（Borrowed 语义）
 		Decref(s);        // 释放本处 Owned
 	};
@@ -372,7 +385,7 @@ Object* _str_join(Object* self, FixedList* args, Map* kwargs) {
 		if (i > 0) out += sep;
 		out += _arg_str("join", "element", elem);
 	}
-	return String::FromCString(out.c_str());
+	return String::FromString(out);
 }
 
 Object* _str_replace(Object* self, FixedList* args, Map* kwargs) {
@@ -400,7 +413,7 @@ Object* _str_replace(Object* self, FixedList* args, Map* kwargs) {
 			res += c;
 			res += new_s;
 		}
-		return String::FromCString(res.c_str());
+		return String::FromString(res);
 	}
 	std::size_t i = 0;
 	long long cnt = 0;
@@ -419,7 +432,7 @@ Object* _str_replace(Object* self, FixedList* args, Map* kwargs) {
 		i = p + old_s.size();
 		++cnt;
 	}
-	return String::FromCString(res.c_str());
+	return String::FromString(res);
 }
 
 Object* _str_find(Object* self, FixedList* args, Map* kwargs) {
@@ -526,8 +539,8 @@ Object* _str_substr(Object* self, FixedList* args, Map* kwargs) {
 	if (stop < 0) stop = 0;
 	if (stop > n) stop = n;
 	if (stop < start) stop = start;
-	return String::FromCString(v.substr(static_cast<std::size_t>(start),
-	                                   static_cast<std::size_t>(stop - start)).c_str());
+	return String::FromString(v.substr(static_cast<std::size_t>(start),
+	                                   static_cast<std::size_t>(stop - start)));
 }
 
 Object* _str_isdigit(Object* self, FixedList* args, Map* kwargs) {
@@ -698,11 +711,11 @@ std::string AsString(Object* obj){
 	}
 	Object* sobj = obj->__string__();
 	if (sobj == nullptr || !sobj->is_type("String")){
+		if (sobj != nullptr && sobj != obj) Decref(sobj);
 		throw TypeError("__string__ did not return a String object.");
 	}
-	Incref(sobj);
 	std::string cppstr = static_cast<String*>(sobj)->get_value();
-	Decref(sobj);
+	if (sobj != obj) Decref(sobj); // 非 self 返回值为 Owned（Integer 等新对象）
 	return cppstr;
 }
 
@@ -713,11 +726,11 @@ std::string AsRawString(Object* obj){
 	}
 	Object* sobj = obj->__raw_string__();
 	if (sobj == nullptr || !sobj->is_type("String")){
+		if (sobj != nullptr && sobj != obj) Decref(sobj);
 		throw TypeError("__raw_string__ did not return a String object.");
 	}
-	Incref(sobj);
 	std::string cppstr = static_cast<String*>(sobj)->get_value();
-	Decref(sobj);
+	if (sobj != obj) Decref(sobj);
 	return cppstr;
 }
 

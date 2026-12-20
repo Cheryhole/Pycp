@@ -48,6 +48,10 @@ endif()
 if(NOT MODES)
 	set(MODES "shared")
 endif()
+# AOT 生成模式：release（默认，无详细位置信息）/ debug（完整诊断）。
+if(NOT AOT_MODE)
+	set(AOT_MODE "release")
+endif()
 if(NOT WORK_DIR)
 	set(WORK_DIR "${CMAKE_CURRENT_BINARY_DIR}/aot-equiv")
 endif()
@@ -199,7 +203,7 @@ foreach(_case IN LISTS _cases)
 		endif()
 
 		math(EXPR _total "${_total} + 1")
-		set(_proj "${WORK_DIR}/${_case_name}_${_mode}")
+		set(_proj "${WORK_DIR}/${_case_name}_${_mode}_${AOT_MODE}")
 
 		# 2a) 生成 AOT 项目
 		# 先清空项目目录：上一轮遗留的 CMakeCache.txt 会锁定生成器，
@@ -212,6 +216,7 @@ foreach(_case IN LISTS _cases)
 		else()
 			set(_emit_args --compile-runtime=shared)
 		endif()
+		list(APPEND _emit_args --mode=${AOT_MODE})
 		execute_process(
 			COMMAND "${PYCP}" -m aot "${_case_abs}" "${_proj}" ${_emit_args}
 			WORKING_DIRECTORY "${_case_dir}"
@@ -222,7 +227,7 @@ foreach(_case IN LISTS _cases)
 		if(NOT _emit_rc EQUAL 0)
 			math(EXPR _skipped "${_skipped} + 1")
 			string(APPEND _failure_report
-				"[SKIP] ${_case_name} [${_mode}]: -m aot 失败 (rc=${_emit_rc})\n"
+				"[SKIP] ${_case_name} [${_mode}/${AOT_MODE}]: -m aot 失败 (rc=${_emit_rc})\n"
 				"       ${_emit_err}\n")
 			continue()
 		endif()
@@ -235,7 +240,7 @@ foreach(_case IN LISTS _cases)
 		if(NOT _cfg_RC EQUAL 0)
 			math(EXPR _skipped "${_skipped} + 1")
 			string(APPEND _failure_report
-				"[SKIP] ${_case_name} [${_mode}]: cmake 配置失败 (rc=${_cfg_RC})\n"
+				"[SKIP] ${_case_name} [${_mode}/${AOT_MODE}]: cmake 配置失败 (rc=${_cfg_RC})\n"
 				"       ${_cfg_ERR}\n")
 			continue()
 		endif()
@@ -244,7 +249,7 @@ foreach(_case IN LISTS _cases)
 		if(NOT _bld_RC EQUAL 0)
 			math(EXPR _skipped "${_skipped} + 1")
 			string(APPEND _failure_report
-				"[SKIP] ${_case_name} [${_mode}]: 构建失败 (rc=${_bld_RC})\n"
+				"[SKIP] ${_case_name} [${_mode}/${AOT_MODE}]: 构建失败 (rc=${_bld_RC})\n"
 				"       ${_bld_ERR}\n")
 			continue()
 		endif()
@@ -258,7 +263,7 @@ foreach(_case IN LISTS _cases)
 				if(NOT EXISTS "${_exe}")
 					math(EXPR _skipped "${_skipped} + 1")
 					string(APPEND _failure_report
-						"[SKIP] ${_case_name} [${_mode}]: artifact not found ${_exe}(.exe)\n")
+						"[SKIP] ${_case_name} [${_mode}/${AOT_MODE}]: artifact not found ${_exe}(.exe)\n")
 					continue()
 				endif()
 			else()
@@ -304,11 +309,11 @@ foreach(_case IN LISTS _cases)
 			if(_is_xfail)
 				math(EXPR _xfail "${_xfail} + 1")
 				string(APPEND _failure_report
-					"[XFAIL] ${_case_name} [${_mode}]（已知缺陷，预期不一致）\n${_diffs}")
+					"[XFAIL] ${_case_name} [${_mode}/${AOT_MODE}]（已知缺陷，预期不一致）\n${_diffs}")
 			else()
 				math(EXPR _failed "${_failed} + 1")
 				string(APPEND _failure_report
-					"[FAIL] ${_case_name} [${_mode}]\n${_diffs}")
+					"[FAIL] ${_case_name} [${_mode}/${AOT_MODE}]\n${_diffs}")
 			endif()
 		endif()
 	endforeach()
@@ -360,6 +365,7 @@ if(JOBS GREATER 1)
 				"\"-DPYCP=${PYCP}\""
 				"\"-DCASES=${_cases_pipe}\""
 				"\"-DMODES=${_modes_pipe}\""
+				"\"-DAOT_MODE=${AOT_MODE}\""
 				"\"-DWORK_DIR=${WORK_DIR}\""
 				"\"-DGENERATOR=${GENERATOR}\""
 				"\"-DXFAIL=${_xfail_pipe}\""
@@ -400,6 +406,7 @@ if(JOBS GREATER 1)
 				"\"-DPYCP=${PYCP}\""
 				"\"-DCASES=${_cases_pipe}\""
 				"\"-DMODES=${_modes_pipe}\""
+				"\"-DAOT_MODE=${AOT_MODE}\""
 				"\"-DWORK_DIR=${WORK_DIR}\""
 				"\"-DGENERATOR=${GENERATOR}\""
 				"\"-DXFAIL=${_xfail_pipe}\""

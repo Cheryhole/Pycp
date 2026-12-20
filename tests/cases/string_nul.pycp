@@ -1,0 +1,20 @@
+// STR-001/STR-002 回归：字符串内嵌 NUL 与字节语义（docs/strings.md）。
+import io
+import pycp
+
+// 1) NUL 在字面量/拼接/长度/下标/切片/查找/替换/分割中保留
+let s = "a\0b"
+io.print("nul", s.length(), s[1] == "\0", s.substr(1, 2).length(),
+         s.find("\0"), "\0" in s)
+let t = "x" + "\x00" + "y"
+io.print("nul2", t.length(), t.find("\x00"), t.replace("\x00", "-"))
+let parts = "p\0q\0r".split("\0")
+io.print("nul3", parts.length(), parts[0], parts[2])
+io.print("nul4", ("a\0b").__raw_string__().length() > 0)
+
+// 2) UTF-8 按字节计（不是码点）
+io.print("utf8", "你好".length(), "\u4f60".length(), "\u4f60" == "你")
+io.print("utf8b", "你好"[0] == "\xE4", "你好".substr(0, 3) == "你")
+io.print("utf8c", "你好".find("\u597d"))
+
+io.print("STRING NUL PASS")

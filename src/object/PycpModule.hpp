@@ -223,6 +223,21 @@ PYCP_API bool IsPackageRoleDeclared();
 // 避免同一进程内跨包或跨趟求值互相污染。
 PYCP_API void ResetPackageRole();
 
+// AOT 生成模式：release（默认，省略详细位置信息）/ debug（完整诊断）。
+// 与包角色一样是进程级状态，由 package.mpycp 的 moduletools.aot_mode()
+// 或 as_program(mode=...) / as_library(mode=...) 声明，AOT 入口读回。
+enum class AotMode {
+	kRelease,
+	kDebug,
+};
+
+// declared=true 表示来自包清单的显式声明（覆盖宿主默认值）。
+PYCP_API void SetAotMode(AotMode mode, bool declared);
+PYCP_API AotMode GetAotMode();
+PYCP_API bool IsAotModeDeclared();
+// 重置为「release + 未声明」。
+PYCP_API void ResetAotMode();
+
 // 当前包模块对象（moduletools.this() 的来源）：由 VM 在执行包清单顶层
 // （及其属性钩子、main 调用）期间设置，退出时恢复。
 PYCP_API void SetCurrentPackage(Module* pkg);

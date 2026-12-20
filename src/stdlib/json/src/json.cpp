@@ -228,7 +228,7 @@ private:
 				out.push_back(c);
 			}
 		}
-		return String::FromCString(out.c_str());
+		return String::FromString(out);
 	}
 
 	uint32_t parse_hex4() {
@@ -658,7 +658,7 @@ Object* _json_dump(Object*, FixedList* args, Map* kwargs) {
 	std::string out;
 	serialize(obj, 0, opt, out);
 	Decref(obj);
-	return String::FromCString(out.c_str());
+	return String::FromString(out);
 }
 
 // =============================================================

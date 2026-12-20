@@ -82,7 +82,7 @@ FixedList* Scope::__inspect__() {
 
 Object* Scope::__string__() {
 	const std::string text = std::string("<scope: ") + label() + ">";
-	return String::FromCString(text.c_str());
+	return String::FromString(text);
 }
 
 Object* Scope::__raw_string__() {

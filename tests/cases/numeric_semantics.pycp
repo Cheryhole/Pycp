@@ -1,0 +1,97 @@
+// features.md 数值语义回归：跨类型相等/哈希、精确比较、溢出、位移。
+import io
+import pycp
+
+// 1) 跨类型数值相等
+io.print("eq", 1 == True, True == 1, 1 == 1.0, 1.0 == 1, 1 == pycp.Decimal("1"), pycp.Decimal("1.00") == pycp.Decimal("1.0"))
+
+// 2) 精确 Integer/Float 比较（不转 double）
+io.print("prec", 9007199254740993 == 9007199254740992.0)
+io.print("prec2", 9007199254740993 > 9007199254740992.0)
+io.print("prec3", 9007199254740992 == 9007199254740992.0)
+io.print("prec4", -9007199254740993 < -9007199254740992.0)
+
+// 3) Map 数值键：Integer/Boolean/Float/Decimal 同一数值键
+let m = {}
+m[1] = "int"
+m[True] = "bool"
+m[1.0] = "float"
+m[pycp.Decimal("1.0")] = "dec"
+io.print("map", m.length(), m[pycp.Decimal("1.00")], m[1], m[True], m[1.0])
+
+let d = {}
+d[pycp.Decimal("1.0")] = "a"
+io.print("dec", d[pycp.Decimal("1.00")])
+io.print("dec-typeof", pycp.typeof(pycp.Decimal("1") < pycp.Decimal("2")))
+
+// 4) 整数溢出抛 OverflowError
+try {
+    let x = 9223372036854775807 + 1
+    io.print("add overflow NOT caught", x)
+} catch OverflowError as e {
+    io.print("add overflow", e)
+}
+let mn = -9223372036854775807 - 1
+try {
+    let x = mn - 1
+    io.print("sub overflow NOT caught", x)
+} catch OverflowError as e {
+    io.print("sub overflow", e)
+}
+try {
+    let x = 9223372036854775807 * 2
+    io.print("mul overflow NOT caught", x)
+} catch OverflowError as e {
+    io.print("mul overflow", e)
+}
+try {
+    let x = -mn
+    io.print("neg overflow NOT caught", x)
+} catch OverflowError as e {
+    io.print("neg overflow", e)
+}
+try {
+    let x = mn / -1
+    io.print("div overflow NOT caught", x)
+} catch OverflowError as e {
+    io.print("div overflow", e)
+}
+try {
+    let x = 2 ** 63
+    io.print("pow overflow NOT caught", x)
+} catch OverflowError as e {
+    io.print("pow overflow", e)
+}
+
+// 5) 位移语义与优先级
+io.print("shift", 1 << 4, 16 >> 2, -8 >> 1, -8 >> 100, 8 << 2 + 1, 1 + 2 << 3)
+try {
+    let x = 1 << 63
+    io.print("shl overflow NOT caught", x)
+} catch OverflowError as e {
+    io.print("shl overflow", e)
+}
+try {
+    let x = 1 << -1
+    io.print("neg shift NOT caught", x)
+} catch ValueError as e {
+    io.print("neg shift", e)
+}
+
+// 6) Decimal / Float 混合比较（DEC-003）：按 double 的最短往返十进制表示精确比较
+io.print("decfloat", pycp.Decimal("0.1") == 0.1,
+         pycp.Decimal("0.10000000000000001") == 0.1)
+io.print("decfloat2", pycp.Decimal("1.5") == 1.5,
+         pycp.Decimal("1.5") < 2.0, 2.0 > pycp.Decimal("1.5"),
+         pycp.Decimal("2") >= 2.0)
+let nanf = pycp.Float("nan")
+let inff = pycp.Float("inf")
+let ninff = pycp.Float("-inf")
+io.print("decfloat3", pycp.Decimal("1") != nanf, pycp.Decimal("1") < nanf,
+         1.0 < inff, pycp.Decimal("1") < inff, pycp.Decimal("1") > ninff)
+io.print("decfloat4", pycp.Decimal("NaN") != 1.0, pycp.Decimal("NaN") < 1.0)
+let zm = {}
+zm[0.0] = "z"
+io.print("zero-key", zm[-0.0], pycp.Float("-0.0") == 0.0)
+
+io.print("NUMERIC SEMANTICS PASS")

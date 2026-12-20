@@ -70,7 +70,7 @@ Object* StringIterator::__next__() {
 	// 单字符 String：用 std::string 临时承接，避免 c_str 悬垂。
 	std::string one(1, s[index_]);
 	++index_;
-	return String::FromCString(one.c_str());
+	return String::FromString(one);
 }
 
 Object* StringIterator::__inspect__() {

@@ -109,7 +109,7 @@ public:
 
 	// 写回形态表：kind 为 "static" / "shared"。
 	void set_kind(const char* kind) {
-		Object* key = String::FromCString(module_name_.c_str()); // Owned
+		Object* key = String::FromString(module_name_); // Owned
 		Object* val = String::FromCString(kind);                 // Owned
 		// Map::__set_item__ 内部 Incref 键值，故此处释放本地引用。
 		Object* r = project_->kinds()->__set_item__(key, val);
@@ -119,7 +119,7 @@ public:
 	}
 
 	Object* __string__() override {
-		return String::FromCString(("<moduletools.ModuleSpec " + module_name_ + ">").c_str());
+		return String::FromString(("<moduletools.ModuleSpec " + module_name_ + ">"));
 	}
 
 	void foreach_ref(const std::function<void(Object*)>& visit) override {
@@ -197,18 +197,49 @@ Object* _moduletools_this(Object*, FixedList* args, Map* kwargs) {
 }
 
 // =============================================================
+// AOT 生成模式（package.mpycp 声明）
+// =============================================================
+AotMode parse_aot_mode(Object* value, const char* fn) {
+	if (value == nullptr || !IsString(value)) {
+		throw TypeError(std::string(fn) + "() expects a string mode ('debug' or 'release').");
+	}
+	const std::string mode = AsString(value);
+	if (mode == "debug") return AotMode::kDebug;
+	if (mode == "release") return AotMode::kRelease;
+	throw ValueError(std::string(fn) + "(): invalid mode '" + mode +
+	                 "' (only debug / release are accepted).");
+}
+
+void apply_mode_kwarg(const char* fn, Object* value) {
+	if (value == nullptr || value->is_type("None")) return;
+	SetAotMode(parse_aot_mode(value, fn), /*declared=*/true);
+}
+
+Object* _aot_mode(Object*, FixedList* args, Map* kwargs) {
+	static const Extension::ArgTable spec = Extension::CompileArgs(
+		"aot_mode", { Extension::Arg::Required("mode") });
+	Extension::ArgResult r = spec.Bind(args, kwargs);
+	SetAotMode(parse_aot_mode(r["mode"], "aot_mode"), /*declared=*/true);
+	return None::instance;
+}
+
+// =============================================================
 // 角色声明与查询
 // =============================================================
 Object* _as_program(Object*, FixedList* args, Map* kwargs) {
-	static const Extension::ArgTable spec = Extension::CompileArgs("as_program", {});
-	spec.Bind(args, kwargs);
+	static const Extension::ArgTable spec = Extension::CompileArgs(
+		"as_program", { Extension::Arg::Optional("mode") });
+	Extension::ArgResult r = spec.Bind(args, kwargs);
+	apply_mode_kwarg("as_program", r["mode"]);
 	SetPackageRole(PackageRole::kProgram, /*declared=*/true);
 	return None::instance;
 }
 
 Object* _as_library(Object*, FixedList* args, Map* kwargs) {
-	static const Extension::ArgTable spec = Extension::CompileArgs("as_library", {});
-	spec.Bind(args, kwargs);
+	static const Extension::ArgTable spec = Extension::CompileArgs(
+		"as_library", { Extension::Arg::Optional("mode") });
+	Extension::ArgResult r = spec.Bind(args, kwargs);
+	apply_mode_kwarg("as_library", r["mode"]);
 	SetPackageRole(PackageRole::kLibrary, /*declared=*/true);
 	return None::instance;
 }
@@ -243,6 +274,9 @@ Module* make_moduletools_module() {
 	// 当前包模块对象。
 	mod->set_function("this", _moduletools_this);
 
+	// AOT 生成模式声明（包清单专用）。
+	mod->set_function("aot_mode",   _aot_mode);
+
 	// 角色声明 / 查询。
 	mod->set_function("as_program", _as_program);
 	mod->set_function("as_library", _as_library);
@@ -256,7 +290,8 @@ Module* make_moduletools_module() {
 	              /*table=*/nullptr);
 
 	RegisterModuleNativeFunctions(MODULE_NAME, {
-	    {"this", _moduletools_this}, {"as_program", _as_program},
+	    {"this", _moduletools_this}, {"aot_mode", _aot_mode},
+	    {"as_program", _as_program},
 	    {"as_library", _as_library}, {"role", _role},
 	    {"is_program", _is_program}, {"is_library", _is_library},
 	});

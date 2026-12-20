@@ -36,6 +36,22 @@ implementation iterates the object (if it has `__iterator__`) and compares eleme
 with `==`, raising `TypeError` if the object is not iterable. See
 [containers.md](containers.md) and [operators.md](operators.md).
 
+### Comparison method contract
+
+- `__equal__` / `__not_equal__` may return any object; the runtime applies the
+  normal Pycp truthiness protocol (`None`, `0`, `""` are false) and converts the
+  result to a `Boolean`. Returning `null` from the method raises `TypeError`.
+- If only `__equal__` is defined, `!=` is the negation of the normalized `==`
+  result; if only `__not_equal__` is defined, `==` is its negation; if neither
+  is defined, instances compare by identity.
+- For `a == b` / `a != b`, the left operand's comparison protocol is used when
+  its class defines one. If it does not, the right operand's protocol is tried
+  with operands swapped. When both define a protocol, the left operand wins;
+  users defining contradictory comparisons are responsible for symmetry.
+- There is currently no `NotImplemented` object or separate reflected method:
+  ordering comparisons (`<`, `<=`, `>`, `>=`) still dispatch only to the left
+  operand's method.
+
 ## Indexing & attributes
 
 | Method | Trigger | Parameters |

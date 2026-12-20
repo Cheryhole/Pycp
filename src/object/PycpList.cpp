@@ -533,7 +533,7 @@ Object* List::__string__() {
 		}
 	}
 	oss << "]";
-	return String::FromCString(oss.str().c_str());
+	return String::FromString(oss.str());
 }
 
 Object* List::__raw_string__() {

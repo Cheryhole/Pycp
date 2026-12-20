@@ -44,8 +44,8 @@ io.print(CONST, add(1), r["opts"]["mode"], make(3)(4), c.name(), c + 2)
 
 let x: Integer | None = None
 let y: pycp.String = "s"
-// `let name` 省略初值：绑定全局默认 Object 单例，非 None。
+// `let name` 省略初值：绑定 None。
 let bare
-io.print(x, y, ... == pycp.Ellipsis, bare != None)
+io.print(x, y, ... == pycp.Ellipsis, bare == None)
 io.print(ast.dump(ast.parse("let x: Integer = 1\n", "t.pycp")))
 io.print("OBJECTS PASS")

@@ -107,7 +107,7 @@ struct State {
 		List* out = List::New();
 		std::unordered_set<std::string> seen;
 		auto add = [&](const std::string& n) {
-			if (seen.insert(n).second) out->append(String::FromCString(n.c_str()));
+			if (seen.insert(n).second) out->append(String::FromString(n));
 		};
 		switch (kind) {
 			case Kind::VMLocal: {

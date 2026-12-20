@@ -56,7 +56,7 @@ public:
 	List* keys() const {
 		List* out = List::New();
 		for (const auto& kv : slots_) {
-			out->append(String::FromCString(kv.first.c_str()));
+			out->append(String::FromString(kv.first));
 		}
 		return out;
 	}

@@ -46,9 +46,11 @@ try {
 | `catch (ValueError | IndexError) as e { }` | match any listed type |
 | `catch { }` | bare catch: match everything, must be the **last** clause |
 
-- Matching is **by type name** (`Pycp::Exception::error_name()`), so
-  `catch pycp.exceptions.ValueError` and `catch ValueError` are equivalent — only the last
-  dotted segment is used.
+- Matching follows the exception's **type chain**: a parent type catches its
+  descendants. The chain starts with the actual type name and ends with
+  `Exception`, so `catch ValueError` also catches `MyError inherits ValueError`.
+- `catch pycp.exceptions.ValueError` and `catch ValueError` are equivalent —
+  only the last dotted segment is used as the match target.
 - `catch Exception` is the root catch and matches every Pycp exception.
 - A typed clause placed after a bare `catch` is unreachable, so it is rejected at
   parse time: `bare catch must be the last clause`.
@@ -89,10 +91,14 @@ All built-in exception constructors live in the **`pycp.exceptions`** submodule
 (they are *not* available directly on `pycp`; `pycp.ValueError` raises
 `AttributeError`):
 
-`Exception`, `TypeError`, `ValueError`, `NameError`, `IndexError`, `KeyError`,
-`AttributeError`, `RuntimeError`, `ImportError`, `IOError`, `FileNotFoundError`,
-`MatchError`, `VMError`, `StopIteration`, `BytecodeError`,
+`Exception`, `TypeError`, `ValueError`, `OverflowError`, `NameError`, `IndexError`,
+`KeyError`, `AttributeError`, `RuntimeError`, `ImportError`, `IOError`,
+`FileNotFoundError`, `MatchError`, `VMError`, `StopIteration`, `BytecodeError`,
 `NativeExtensionError`, `TimeoutError`.
+
+`OverflowError` is raised by 64-bit `Integer` arithmetic (`+ - *`, unary `-`,
+`//`, `**`, `<<`) when the exact result does not fit in `int64_t` (for example
+`9223372036854775807 + 1` or `1 << 63`).
 
 Each takes an optional `message` (`pycp.exceptions.ValueError()` is valid). `catch`
 accepts any of these names, plus any name you throw yourself — matching never
@@ -111,8 +117,48 @@ from pycp.exceptions import ValueError     // binds `ValueError` directly
 throw ValueError("c")
 ```
 
+Built-in exception names are type classes: they can be called to construct an
+exception and can also be used as an `inherits` parent.
+
 > `for` loops consume `StopIteration` internally; `catch StopIteration` therefore
 > only sees exceptions you throw explicitly.
+
+## Exception inheritance
+
+Built-in exceptions form this hierarchy:
+
+- `FileNotFoundError` and `TimeoutError` → `IOError` → `Exception`
+- `ValueError`, `TypeError`, `NameError`, `IndexError`, `KeyError`,
+  `AttributeError`, `RuntimeError`, `ImportError`, `StopIteration`,
+  `MatchError`, `OverflowError`, `BytecodeError`, `VMError`,
+  `NativeExtensionError` → `Exception`
+
+User-defined exception classes inherit with the same `inherits` keyword as
+ordinary classes. Both a bound name and a dotted path work as the parent:
+
+```pycp
+from pycp.exceptions import ValueError
+
+class MyError inherits ValueError {
+    func __initialize__(self, message: String) {
+        self.message = message
+    }
+}
+
+class DottedError inherits pycp.exceptions.ValueError { /* ... */ }
+
+try {
+    throw MyError("bad")
+} catch ValueError as e {
+    io.print(e.type, e.message)   // MyError bad
+}
+```
+
+`e.type` is always the actual thrown type (`MyError`), while matching uses the
+full chain (`MyError` → `ValueError` → `Exception`). The `message` field is
+preferred for user exception instances; otherwise `__string__()` is used when
+the class overrides it. A bare `throw` inside a `catch` preserves the full chain
+so an outer parent clause can still match.
 
 ## Call-site forms
 
@@ -165,8 +211,7 @@ ValueError: deep
 
 - `finally` blocks — use `catch { cleanup(); throw }` (and `else` for the
   no-exception path).
-- Exception class hierarchies / `except (A, B)` tuples — only the flat type names
-  above and `|` unions.
+- `except (A, B)` tuples — use `catch (A | B)` unions instead.
 - `raise ... from ...` / re-throwing a different exception with an explicit cause.
 
 See [control-flow.md](control-flow.md) for `match`, and

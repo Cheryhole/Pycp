@@ -170,12 +170,76 @@ MethodTableFn Map::method_table() const {
 
 std::vector<std::pair<Object*, Object*>> Map::entries() const {
 	std::vector<std::pair<Object*, Object*>> out;
+	if (is_view_ && owner_ != nullptr) {
+		// 嵌套视图：owner 本身也是 Map 视图时直接转发其 entries()。
+		if (Map* om = dynamic_cast<Map*>(owner_)) return om->entries();
+		// 释放上一次调用缓存，重新按 owner 成员解析（含方法名 -> 绑定方法）。
+		for (Object* o : view_cache_) {
+			if (o != nullptr) Decref(o);
+		}
+		view_cache_.clear();
+		const auto pairs = owner_->member_pairs();
+		out.reserve(pairs.size());
+		for (const auto& kv : pairs) {
+			Object* k = String::FromString(kv.first); // Owned
+			Object* v = kv.second;
+			if (v == nullptr) {
+				// 方法名项：经 GetAttr 取真实对象（Owned）。
+				try {
+					v = GetAttr(owner_, kv.first);
+				} catch (const Exception&) {
+					v = nullptr;
+				}
+				if (v == nullptr) {
+					Decref(k);
+					continue;
+				}
+				view_cache_.push_back(v);
+			} else {
+				Incref(v);
+				view_cache_.push_back(v);
+			}
+			view_cache_.push_back(k);
+			out.emplace_back(k, v);
+		}
+		return out;
+	}
 	out.reserve(items_.size());
 	for (const auto& kv : items_) out.emplace_back(kv.first, kv.second);
 	return out;
 }
 
 Object* Map::lookup(Object* key, bool* found) const {
+	if (is_view_ && owner_ != nullptr) {
+		if (Map* om = dynamic_cast<Map*>(owner_)) return om->lookup(key, found);
+		if (found != nullptr) *found = false;
+		if (key == nullptr || !key->is_type("String")) return nullptr;
+		const std::string name = AsString(key);
+		for (Object* o : view_cache_) {
+			if (o != nullptr) Decref(o);
+		}
+		view_cache_.clear();
+		const auto pairs = owner_->member_pairs();
+		for (const auto& kv : pairs) {
+			if (kv.first != name) continue;
+			Object* v = kv.second;
+			if (v == nullptr) {
+				try {
+					v = GetAttr(owner_, name);
+				} catch (const Exception&) {
+					v = nullptr;
+				}
+				if (v == nullptr) return nullptr;
+				view_cache_.push_back(v);
+			} else {
+				Incref(v);
+				view_cache_.push_back(v);
+			}
+			if (found != nullptr) *found = true;
+			return v;
+		}
+		return nullptr;
+	}
 	auto it = items_.find(key);
 	if (it == items_.end()) {
 		if (found != nullptr) *found = false;
@@ -185,7 +249,27 @@ Object* Map::lookup(Object* key, bool* found) const {
 	return it->second;
 }
 
+// 将视图键转换为字符串属性名（仅支持 String 键）。
+static std::string _view_key_name(Object* key) {
+	if (key == nullptr) {
+		throw TypeError("map view key must be a String.");
+	}
+	if (key->is_type("String")) {
+		return AsString(key);
+	}
+	throw TypeError("map view only supports String keys.");
+}
+
 Object* Map::remove_item(Object* key) {
+	if (is_view_ && owner_ != nullptr) {
+		if (Map* om = dynamic_cast<Map*>(owner_)) return om->remove_item(key);
+		// 视图删：先取当前值（Owned），再转发删除到 owner。
+		const std::string name = _view_key_name(key);
+		Object* v = owner_->__get_attribute__(name);
+		if (v == nullptr) return nullptr;
+		owner_->__delete_attribute__(name);
+		return v;
+	}
 	auto it = items_.find(key);
 	if (it == items_.end()) return nullptr;
 	Object* k = it->first;
@@ -196,6 +280,15 @@ Object* Map::remove_item(Object* key) {
 }
 
 void Map::clear_items() {
+	if (is_view_ && owner_ != nullptr) {
+		if (Map* om = dynamic_cast<Map*>(owner_)) { om->clear_items(); return; }
+		FixedList* ks = keys(); // Owned
+		for (std::size_t i = 0; i < ks->size(); ++i) {
+			owner_->__delete_attribute__(_view_key_name(ks->at(i)));
+		}
+		Decref(ks);
+		return;
+	}
 	for (auto& kv : items_) {
 		if (kv.first != nullptr) Decref(kv.first);
 		if (kv.second != nullptr) Decref(kv.second);
@@ -206,6 +299,11 @@ void Map::clear_items() {
 void Map::put_item(Object* key, Object* value) {
 	if (key == nullptr || value == nullptr) {
 		throw TypeError("cannot use null key/value in Map.");
+	}
+	if (is_view_ && owner_ != nullptr) {
+		if (Map* om = dynamic_cast<Map*>(owner_)) { om->put_item(key, value); return; }
+		owner_->__set_attribute__(_view_key_name(key), value);
+		return;
 	}
 	auto it = items_.find(key);
 	if (it == items_.end()) {
@@ -236,6 +334,10 @@ Map::Map() : Object("Map") {
 }
 
 Map::~Map() {
+	for (Object* o : view_cache_) {
+		if (o != nullptr) Decref(o);
+	}
+	view_cache_.clear();
 	if (length_fn_ != nullptr) Decref(length_fn_);
 	length_fn_ = nullptr;
 	if (keys_fn_ != nullptr) Decref(keys_fn_);
@@ -249,22 +351,12 @@ Map::~Map() {
 	owner_ = nullptr;
 }
 
-// 将视图键转换为字符串属性名（仅支持 String 键）。
-static std::string _view_key_name(Object* key) {
-	if (key == nullptr) {
-		throw TypeError("map view key must be a String.");
-	}
-	if (key->is_type("String")) {
-		return AsString(key);
-	}
-	throw TypeError("map view only supports String keys.");
-}
-
 Object* Map::__set_item__(Object* key, Object* value) {
 	if (value == nullptr) {
 		throw TypeError("cannot assign null to map value.");
 	}
 	if (is_view_) {
+		if (Map* om = dynamic_cast<Map*>(owner_)) return om->__set_item__(key, value);
 		// 视图写：转发到 owner 的属性系统（实时同步）。
 		owner_->__set_attribute__(_view_key_name(key), value);
 		return None::instance;
@@ -290,6 +382,7 @@ Object* Map::__set_item__(Object* key, Object* value) {
 
 Object* Map::__get_item__(Object* key) {
 	if (is_view_) {
+		if (Map* om = dynamic_cast<Map*>(owner_)) return om->__get_item__(key);
 		// 视图读：转发到 owner 的属性系统。
 		return owner_->__get_attribute__(_view_key_name(key));
 	}
@@ -305,6 +398,7 @@ Object* Map::__get_item__(Object* key) {
 
 Object* Map::__delete_item__(Object* key) {
 	if (is_view_) {
+		if (Map* om = dynamic_cast<Map*>(owner_)) return om->__delete_item__(key);
 		// 视图删：转发到 owner 的 __delete_attribute__。
 		owner_->__delete_attribute__(_view_key_name(key));
 		return None::instance;
@@ -333,8 +427,9 @@ FixedList* Map::keys() const {
 	// 元素引用转移给结果（自有键先 Incref；FromCString 返回的 Owned 直接传入）。
 	std::vector<Object*> keys;
 	if (is_view_ && owner_ != nullptr) {
+		if (Map* om = dynamic_cast<Map*>(owner_)) return om->keys();
 		for (const auto& kv : owner_->member_pairs()) {
-			keys.push_back(String::FromCString(kv.first.c_str()));
+			keys.push_back(String::FromString(kv.first));
 		}
 	} else {
 		for (const auto& kv : items_) {
@@ -352,7 +447,7 @@ Map* Map::copy_shallow() const {
 	if (is_view_ && owner_ != nullptr) {
 		// 视图材料化：按 owner 成员逐个写入独立 Map，此后不再与 owner 同步。
 		for (const auto& kv : owner_->member_pairs()) {
-			Object* k = String::FromCString(kv.first.c_str()); // Owned
+			Object* k = String::FromString(kv.first); // Owned
 			Object* v = kv.second;
 			if (v == nullptr) {
 				// 方法名项：经 __get_attribute__ 取真实可调用对象后按借用
@@ -431,6 +526,12 @@ Object* Map::__equal__(Object* other) {
 		bool found = false;
 		Object* v = rhs->lookup(kv.first, &found);
 		if (!found) return Boolean::False();
+		// 视图中的方法项每次解析都会产生新的绑定方法对象（不同实例/不同次
+		// 调用不满足身份相等），故视图比较时跳过可调用方法项，只比较数据成员。
+		if ((is_view_ || rhs->is_view_) && kv.second != nullptr &&
+		    dynamic_cast<Function*>(kv.second) != nullptr) {
+			continue;
+		}
 		if (!_map_value_eq(kv.second, v)) return Boolean::False();
 	}
 	return Boolean::True();
@@ -489,7 +590,7 @@ Object* Map::__string__() {
 		}
 	}
 	oss << "}";
-	return String::FromCString(oss.str().c_str());
+	return String::FromString(oss.str());
 }
 
 Object* Map::__raw_string__() {

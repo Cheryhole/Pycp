@@ -23,6 +23,8 @@
 #include "object/PycpClass.hpp"     // RegisterObjectClass / 类型对象注册（Module::set_type）
 #include "abi/PycpNativeExt.hpp" // SetArgv/GetArgv：构建 pycp.argv 的宿主注入来源
 #include "object/PycpExtension.hpp" // 扩展唯一对外头（导出宏 + set_* + 参数规范框架）
+
+#include <map>
 #include "object/PycpModuleNativeRegistry.hpp"
 #include "bytecode/PycpBytecode.hpp"       // BC::Module（exec 的模块对象入参）
 #include "bytecode/PycpBytecodeObject.hpp" // BC::IsModuleRef / UnwrapModule
@@ -399,6 +401,7 @@ Object* _builtin_typeof(Object*, FixedList* args, Map* kwargs) {
 PYCP_DEFINE_EXCEPTION_CTOR(_exc_Exception, "Exception")
 PYCP_DEFINE_EXCEPTION_CTOR(_exc_TypeError, "TypeError")
 PYCP_DEFINE_EXCEPTION_CTOR(_exc_ValueError, "ValueError")
+PYCP_DEFINE_EXCEPTION_CTOR(_exc_OverflowError, "OverflowError")
 PYCP_DEFINE_EXCEPTION_CTOR(_exc_NameError, "NameError")
 PYCP_DEFINE_EXCEPTION_CTOR(_exc_IndexError, "IndexError")
 PYCP_DEFINE_EXCEPTION_CTOR(_exc_KeyError, "KeyError")
@@ -426,6 +429,7 @@ const ExceptionCtorEntry kExceptionCtors[] = {
     {"Exception", _exc_Exception},
     {"TypeError", _exc_TypeError},
     {"ValueError", _exc_ValueError},
+    {"OverflowError", _exc_OverflowError},
     {"NameError", _exc_NameError},
     {"IndexError", _exc_IndexError},
     {"KeyError", _exc_KeyError},
@@ -457,9 +461,21 @@ Module* make_exceptions_module() {
 	static const char* kExceptionsModule = "pycp.exceptions";
 	Module* ex = Module::New(kExceptionsModule);
 	ModuleNativeFunctionTable native_table;
+	std::map<std::string, Class*> classes;
+	// 异常名以 BuiltinTypeClass 暴露：调用仍返回 ExceptionInstance，
+	// 同时可作为 `inherits` 的父类参与用户异常继承。
 	for (const ExceptionCtorEntry& e : kExceptionCtors) {
-		ex->set_function(e.name, e.fn, /*with_keywords=*/true);
+		Class* cls = ex->set_type(e.name, e.fn, nullptr, nullptr);
+		classes[e.name] = cls;
 		native_table.push_back({e.name, e.fn});
+	}
+	// 内置层级：FileNotFoundError/TimeoutError -> IOError -> Exception，
+	// 其余异常直接继承 Exception。
+	for (const ExceptionCtorEntry& e : kExceptionCtors) {
+		const std::string parent = BuiltinExceptionParent(e.name);
+		if (parent.empty()) continue;
+		auto it = classes.find(parent);
+		if (it != classes.end()) classes[e.name]->set_parent(it->second);
 	}
 	RegisterModuleNativeFunctions(kExceptionsModule, native_table);
 	return ex;
@@ -793,7 +809,7 @@ Module* make_pycp_module() {
 	{
 		List* argv_list = List::New();
 		for (const auto& a : Pycp::GetArgv()) {
-			argv_list->append(String::FromCString(a.c_str()));
+			argv_list->append(String::FromString(a));
 		}
 		mod->set_variable("argv", argv_list);
 	}

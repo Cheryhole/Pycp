@@ -18,6 +18,11 @@
 //
 //   - role() / is_program() / is_library()：查询当前角色。
 //
+//   - aot_mode("debug"|"release")：声明本包 AOT 生成模式；也可写作
+//     as_program(mode="debug") / as_library(mode="debug")。CLI 的
+//     `pycp -m aot ... --mode=...` 显式指定时优先；未指定时读清单声明，
+//     两者都未提供则默认 release。
+//
 //   - Project()：__codegen__() 返回的项目描述对象，用于向 AOT 声明
 //     子模块链接形态与可执行文件名：
 //         proj = moduletools.Project()

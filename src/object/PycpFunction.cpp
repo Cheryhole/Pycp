@@ -57,8 +57,8 @@ Object* Function::__string__(){
 	const bool anon = name.empty() || name == ANONYMOUS_FUNCTION;
 	const std::string display = anon ? ANONYMOUS_FUNCTION : name;
 	// 普通函数："<function \"name\" at 0xADDR>"。
-	return String::FromCString(("<function \"" + display +
-	                          "\" at " + ptr_address(this) + ">").c_str());
+	return String::FromString(("<function \"" + display +
+	                          "\" at " + ptr_address(this) + ">"));
 }
 
 Object* Function::__raw_string__(){
@@ -119,25 +119,25 @@ Object* Function::invoke(Object* self, FixedList* args, Map* kwargs){
 // 接收者——语义与旧实现中 BoundMethod 之外的手工 argv[0] 约定一致。
 Object* Function::invoke(Object* self, Object** argv, std::size_t argc, Map* kwargs){
 	const bool no_args = (argv == nullptr || argc == 0);
-	FixedList* args = no_args ? Extension::EmptyArgs()
-	                          : Extension::MakeArgs(argv, argc);
+	Extension::OwnedArgsGuard args(
+	    no_args ? Extension::EmptyArgs() : Extension::MakeArgs(argv, argc),
+	    !no_args);
 	FixedList* tail = nullptr;
 
-	if (self == nullptr && owner_class_ != nullptr && args->size() > 0) {
-		self = args->at(0);
+	if (self == nullptr && owner_class_ != nullptr && args.get()->size() > 0) {
+		self = args.get()->at(0);
 		std::vector<Object*> rest;
-		rest.reserve(args->size() - 1);
-		for (std::size_t i = 1; i < args->size(); ++i) {
-			Incref(args->at(i));   // FixedList 接管引用（不 Incref）
-			rest.push_back(args->at(i));
+		rest.reserve(args.get()->size() - 1);
+		for (std::size_t i = 1; i < args.get()->size(); ++i) {
+			Incref(args.get()->at(i));   // FixedList 接管引用（不 Incref）
+			rest.push_back(args.get()->at(i));
 		}
 		tail = FixedList::New(rest);
 	}
 
-	Object* result = invoke(self, tail != nullptr ? tail : args,
+	Extension::OwnedArgsGuard tail_guard(tail, tail != nullptr);
+	Object* result = invoke(self, tail != nullptr ? tail : args.get(),
 	                        kwargs != nullptr ? kwargs : Extension::EmptyKwargs());
-	if (tail != nullptr) Decref(tail);
-	if (!no_args) Decref(args);
 	return result;
 }
 

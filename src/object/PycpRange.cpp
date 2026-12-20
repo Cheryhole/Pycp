@@ -178,7 +178,7 @@ Object* Range::__string__() {
 	std::string s = "range(" + std::to_string(start_) + ", " + std::to_string(stop_);
 	if (step_ != 1) s += ", " + std::to_string(step_);
 	s += ")";
-	return String::FromCString(s.c_str());
+	return String::FromString(s);
 }
 
 Object* Range::__raw_string__() {
