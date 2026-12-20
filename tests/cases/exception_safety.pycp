@@ -1,6 +1,13 @@
 // VM-001 回归：魔术方法抛异常时操作数不泄漏（循环执行 + VM/AOT 一致）。
 import io
 import pycp
+from pycp.exceptions import RuntimeError
+
+func check(cond: Boolean, name: String) -> None {
+    if (cond == False) {
+        throw RuntimeError("TEST FAILED: " + name)
+    }
+}
 
 class Boom {
     func __initialize__(self) {
@@ -98,6 +105,28 @@ loop if i < 500 {
     }
     i = i + 1
 }
-io.print("caught", caught)
 
+// 实参求值中途抛异常：前面的实参已入栈，跨帧异常退出必须清理栈与帧。
+func _arg_ok(v: String) -> String {
+    return v
+}
+func _arg_boom() -> String {
+    throw pycp.exceptions.ValueError("arg boom")
+}
+func _combine(a: String, b: String, c: String) -> Integer {
+    return 1
+}
+func _partial_args() -> Integer {
+    return _combine(_arg_ok("first"), _arg_boom(), "third")
+}
+i = 0
+loop if i < 500 {
+    try {
+        _partial_args()
+    } catch {
+        caught = caught + 1
+    }
+    i = i + 1
+}
+check(caught == 5500, "exception counts")
 io.print("EXCEPTION SAFETY PASS")

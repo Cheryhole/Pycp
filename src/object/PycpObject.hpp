@@ -380,6 +380,36 @@ class Class;
 
 // 引用计数操作（C-ABI 别名 PYCP_Incref/PYCP_Decref），声明于 PycpGC.hpp。
 void Decref(Object* obj);
+
+// 通用 Owned 对象 RAII：构造时接管一个 Owned 引用，析构自动 Decref。
+// 用于异常路径上的临时对象（属性钩子参数、视图读取结果等）。
+class PYCP_API OwnedObject {
+	public:
+		explicit OwnedObject(Object* obj = nullptr) : obj_(obj) {}
+		~OwnedObject() { if (obj_ != nullptr) Decref(obj_); }
+		OwnedObject(const OwnedObject&) = delete;
+		OwnedObject& operator=(const OwnedObject&) = delete;
+		OwnedObject(OwnedObject&& other) noexcept : obj_(other.obj_) {
+			other.obj_ = nullptr;
+		}
+		OwnedObject& operator=(OwnedObject&& other) noexcept {
+			if (this != &other) {
+				if (obj_ != nullptr) Decref(obj_);
+				obj_ = other.obj_;
+				other.obj_ = nullptr;
+			}
+			return *this;
+		}
+		Object* get() const { return obj_; }
+		Object* operator->() const { return obj_; }
+		Object* release() {
+			Object* p = obj_;
+			obj_ = nullptr;
+			return p;
+		}
+	private:
+		Object* obj_;
+};
 // 对象相等判定辅助：调用 a->__equal__(b)，读取返回 Boolean 后释放临时结果。
 // 完整内联定义见 PycpInteger.hpp（依赖 Integer 完整类型）。
 bool object_equal(Object* a, Object* b);

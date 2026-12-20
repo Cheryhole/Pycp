@@ -70,7 +70,12 @@ void Finalize(){
 
 	// Finalize 期间禁止递归进入 GC（析构/扩展关闭回调可能再次调用 Collect）。
 	GC::PhaseGuard finalizing(GC::Phase::Finalizing);
-	(void)finalizing;
+	if (!finalizing.entered()) {
+		// 当前处于 GC Collecting/Finalizing 等非 Idle 阶段：拒绝卸载原生扩展等
+		// 资源，并恢复初始化标志，待阶段结束后可安全重试。
+		g_initialized.store(true);
+		return;
+	}
 
 	NativeExt_Finalize();    // 关闭所有已加载的原生扩展句柄
 	Function::Finalize();

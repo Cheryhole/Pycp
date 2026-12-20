@@ -1,6 +1,14 @@
 // INT-002 严格整数/浮点字符串解析回归。
+// 使用 check() 断言，失败抛 RuntimeError 使进程非 0。
 import io
 import pycp
+from pycp.exceptions import RuntimeError
+
+func check(cond: Boolean, name: String) -> None {
+    if (cond == False) {
+        throw RuntimeError("TEST FAILED: " + name)
+    }
+}
 
 func bad_int(s: String) -> Boolean {
     try {
@@ -19,13 +27,14 @@ func bad_float(s: String) -> Boolean {
     }
 }
 
-io.print("int-ok", pycp.Integer("+12"), pycp.Integer("-0"),
-         pycp.Integer("-9223372036854775808"), "12".is_int())
-io.print("int-bad", bad_int("123abc"), bad_int(" 12"), bad_int("12 "),
-         bad_int(""), bad_int("+"), bad_int("-"), bad_int("0x10"),
-         bad_int("99999999999999999999"))
-io.print("float-ok", pycp.Float("1.5"), pycp.Float("-2e2"))
-io.print("float-bad", bad_float("1.0x"), bad_float(" 1.0"),
-         bad_float("1.0 "), bad_float(""), bad_float("abc"))
+check(pycp.Integer("+12") == 12 and pycp.Integer("-0") == 0, "int signs")
+check(pycp.Integer("-9223372036854775808") == -9223372036854775807 - 1, "int min")
+check("12".is_int(), "is_int")
+check(bad_int("123abc") and bad_int(" 12") and bad_int("12 "), "int bad spaces")
+check(bad_int("") and bad_int("+") and bad_int("-"), "int empty/sign")
+check(bad_int("0x10") and bad_int("99999999999999999999"), "int base/overflow")
+check(pycp.Float("1.5") == 1.5 and pycp.Float("-2e2") == -200.0, "float ok")
+check(bad_float("1.0x") and bad_float(" 1.0") and bad_float("1.0 "), "float bad spaces")
+check(bad_float("") and bad_float("abc"), "float bad text")
 
 io.print("INTEGER PARSE PASS")

@@ -364,6 +364,8 @@ std::vector<std::pair<std::string, Object*>> Class::member_pairs() const {
 }
 
 void Class::foreach_ref(const std::function<void(Object*)>& visit) {
+	Object::foreach_ref(visit);
+	if (parent_ != nullptr) visit(parent_);
 	for (auto& kv : methods_) {
 		if (kv.second != nullptr) visit(kv.second);
 	}
@@ -462,9 +464,11 @@ Object* Instance::__get_attribute__(const std::string& name) {
 	if (name == "__name__") {
 		return GetNameAttribute(this);
 	}
-	// 0.1) 只读 __class__：返回所属类对象 cls_。
+	// 0.1) 只读 __class__：返回所属类对象 cls_（Owned）。
 	if (name == "__class__") {
-		return get_type_class(); // Borrowed（所属类由实例持引用）
+		Class* c = get_type_class();
+		Incref(c);
+		return c;
 	}
 	// 0.5) 用户 override 的属性访问钩子 __get_attribute__(self, name)。
 	//      Object 提供的默认实现（owner_class 为 Object）不触发，走 C++
@@ -476,9 +480,8 @@ Object* Instance::__get_attribute__(const std::string& name) {
 		if (hook != nullptr && internal_access_depth() == 0 &&
 		    (hook->get_owner_class() == nullptr ||
 		     std::string(hook->get_owner_class()->get_name()) != "Object")) {
-			Object* name_s = String::FromString(name);
-			Object* r = Extension::Invoke(hook, this, { name_s });
-			Decref(name_s);
+			OwnedObject name_s(String::FromString(name));
+			Object* r = Extension::Invoke(hook, this, { name_s.get() });
 			return r; // invoke 返回 Owned，直接转交
 		}
 	}
@@ -499,13 +502,15 @@ Object* Instance::__get_attribute__(const std::string& name) {
 			throw AttributeError("'" + name + "' is private in class '" +
 			                     cls_->get_name() + "'");
 		}
+		Incref(it->second);
 		return it->second;
 	}
 	if (Object* bm = get_bound_method(name)) {
-		return bm;
+		return bm; // Owned BoundMethod
 	}
 	// 3) 魔术方法：回退到通用分派（转发到类同名魔术方法）。
 	if (Object* magic = GetMagicMethodFunction(name)) {
+		Incref(magic);
 		return magic;
 	}
 	return nullptr;
@@ -571,9 +576,8 @@ void Instance::__set_attribute__(const std::string& name, Object* value) {
 		if (hook != nullptr && internal_access_depth() == 0 &&
 		    (hook->get_owner_class() == nullptr ||
 		     std::string(hook->get_owner_class()->get_name()) != "Object")) {
-			Object* name_s = String::FromString(name);
-			Object* r = Extension::Invoke(hook, this, { name_s, value });
-			Decref(name_s);
+			OwnedObject name_s(String::FromString(name));
+			Object* r = Extension::Invoke(hook, this, { name_s.get(), value });
 			if (r != nullptr) Decref(r);
 			return; // 钩子接管赋值（存储/丢弃由钩子负责）
 		}
@@ -935,9 +939,8 @@ void Instance::__delete_attribute__(const std::string& name) {
 		if (hook != nullptr &&
 		    (hook->get_owner_class() == nullptr ||
 		     std::string(hook->get_owner_class()->get_name()) != "Object")) {
-			Object* name_s = String::FromString(name);
-			Object* r = Extension::Invoke(hook, this, { name_s });
-			Decref(name_s);
+			OwnedObject name_s(String::FromString(name));
+			Object* r = Extension::Invoke(hook, this, { name_s.get() });
 			if (r != nullptr) Decref(r);
 			return;
 		}
@@ -978,6 +981,7 @@ Object* Instance::__delete_item__(Object* key) {
 }
 
 void Instance::foreach_ref(const std::function<void(Object*)>& visit) {
+	Object::foreach_ref(visit);
 	if (cls_ != nullptr) visit(cls_);
 	for (auto& kv : fields_) {
 		if (kv.second != nullptr) visit(kv.second);
@@ -1015,6 +1019,7 @@ Object* BoundMethod::invoke(Object* self, FixedList* args, Map* kwargs) {
 }
 
 void BoundMethod::foreach_ref(const std::function<void(Object*)>& visit) {
+	Object::foreach_ref(visit);
 	if (instance_ != nullptr) visit(instance_);
 	if (method_ != nullptr) visit(method_);
 }

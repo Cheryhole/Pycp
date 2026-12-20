@@ -16,6 +16,7 @@
 
 #include "object/PycpObject.hpp"
 
+#include <functional>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -47,6 +48,14 @@ struct Environment {
 			if (v != nullptr) Decref(v);
 		}
 		locals.clear();
+	}
+
+	// GC 子引用遍历：当前帧与捕获链上的局部槽均为强引用。
+	void foreach_ref(const std::function<void(Object*)>& visit) const {
+		for (Object* v : locals) {
+			if (v != nullptr) visit(v);
+		}
+		if (captured) captured->foreach_ref(visit);
 	}
 
 	// 在局部作用域查找变量，返回槽索引（-1 未找到）

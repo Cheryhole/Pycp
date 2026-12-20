@@ -421,6 +421,7 @@ Object* Module::__boolean__(){
 }
 
 void Module::foreach_ref(const std::function<void(Object*)>& visit) {
+	Object::foreach_ref(visit);
 	for (auto& kv : namespace_) {
 		if (kv.second != nullptr) visit(kv.second);
 	}

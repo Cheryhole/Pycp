@@ -1,0 +1,10 @@
+// Benchmark fixture: integer boxing and arithmetic dispatch.
+import io
+let i = 0
+let sum = 0
+loop if i < 200000 {
+    sum = sum + i * 3
+    sum = sum - i // 2
+    i = i + 1
+}
+io.print(sum)

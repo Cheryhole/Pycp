@@ -12,6 +12,7 @@
 #include "object/PycpGC.hpp"
 #include "object/PycpInteger.hpp"
 #include "object/PycpList.hpp"
+#include "object/PycpMap.hpp"
 #include "object/PycpManager.hpp"
 #include "object/PycpObject.hpp"
 #include "object/PycpString.hpp"
@@ -82,6 +83,38 @@ int main() {
 		Decref(c);
 		GC::Collect();
 		check(GC::LiveCount() == before, "self and multi-object cycles collected");
+	}
+
+	// 3c) 动态属性自环：members_ 中的强引用也必须计入内部引用图
+	{
+		const std::size_t before = GC::LiveCount();
+		List* self = List::New();
+		self->__set_attribute__("self", self);
+		Decref(self); // 仅剩 members_["self"] 自引用
+		GC::Collect();
+		check(GC::LiveCount() == before, "dynamic attribute self-cycle collected");
+	}
+
+	// 3d) Map view 缓存环：view.owner_ / view_cache_ BoundMethod / owner.members_
+	{
+		// 预热：首次 __inspect__/__class__ 访问会惰性创建类型类与共享方法函数，
+		// 它们由运行时全局表持有，不属于本次待回收环。
+		List* warm = List::New();
+		Map* wv = Map::NewView(warm);
+		(void)wv->entries();
+		Decref(wv);
+		Decref(warm);
+		GC::Collect();
+
+		const std::size_t before = GC::LiveCount();
+		List* owner = List::New();
+		Map* view = Map::NewView(owner);
+		owner->__set_attribute__("v", view); // owner -> view
+		(void)view->entries();               // view_cache_ 缓存 BoundMethod（持有 owner）
+		Decref(owner);
+		Decref(view);
+		GC::Collect();
+		check(GC::LiveCount() == before, "Map view cache cycle collected");
 	}
 
 	// 4) GC-004：同一对象重复 AddRoot，单次 RemoveRoot 不撤销保护
@@ -161,6 +194,17 @@ int main() {
 		check(!GC::IsIdle(), "reentrant Collect skipped");
 	}
 	check(GC::IsIdle(), "PhaseGuard restores idle state");
+
+	// 5b4) Finalize 重入：GC Collecting 期间拒绝卸载并保持运行时可重试
+	{
+		GC::PhaseGuard phase(GC::Phase::Collecting);
+		Finalize();
+		check(!GC::IsIdle(), "reentrant Finalize skipped");
+		Object* s = String::FromCString("still-alive");
+		check(s != nullptr && s->is_type("String"), "runtime usable after rejected Finalize");
+		if (s != nullptr) Decref(s);
+	}
+	check(GC::IsIdle(), "Finalize reentrancy leaves phase idle");
 
 	// 5c) DEC-002：mpdecimal 异常路径（除零等）不崩溃/不泄漏结果
 	{

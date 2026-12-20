@@ -31,15 +31,17 @@ Object* GetAttr(Object* obj, const std::string& name){
 		// 包装——否则每次实例方法调用 self 会被注入两次，带参方法将错位。
 		Object* field = inst->__get_attribute__(name);
 		if (field != nullptr) {
-			// 已绑定方法直接返回（Owned）；其余 Function 包装为绑定方法；
-			// 普通字段（非 Function）转 Owned 返回。
+			// __get_attribute__ 统一返回 Owned：BoundMethod 直接返回；
+			// 其余 Function 包装为 BoundMethod（新对象 Incref 方法后释放原 Owned）；
+			// 普通字段直接转交 Owned 引用。
 			if (dynamic_cast<BoundMethod*>(field) != nullptr) {
 				return field;
 			}
 			if (field->is_type("Function")) {
-				return New<BoundMethod>(obj, static_cast<Function*>(field));
+				BoundMethod* bm = New<BoundMethod>(obj, static_cast<Function*>(field));
+				Decref(field);
+				return bm;
 			}
-			Incref(field);
 			return field;
 		}
 		// 字段不存在时，尝试方法。
@@ -84,14 +86,15 @@ Object* GetAttr(Object* obj, const std::string& name){
 		if (v != nullptr) Incref(v); // 返回 Borrowed，转 Owned
 		return v;
 	}
-	// 其他实例类型（list/string/file 等）：__get_attribute__ 返回 Borrowed。
-	// 若返回的是 Function（如 list 的 length 方法），包装为绑定方法，
-	// 使调用时 self 自动绑定到接收者对象（与 File 分支一致）。
+	// 其他类型（list/map/string 等）：__get_attribute__ 统一返回 Owned。
+	// 若返回的是 Function（如 list 的 length 方法），包装为绑定方法并释放
+	// 原 Owned 引用，使调用时 self 自动绑定到接收者对象。
 	Object* v = obj->__get_attribute__(name);
 	if (v != nullptr && v->is_type("Function")) {
-		return New<BoundMethod>(obj, static_cast<Function*>(v));
+		BoundMethod* bm = New<BoundMethod>(obj, static_cast<Function*>(v));
+		Decref(v);
+		return bm;
 	}
-	if (v != nullptr) Incref(v);
 	return v;
 }
 

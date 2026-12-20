@@ -546,9 +546,11 @@ Object* List::__get_attribute__(const std::string& name) {
 	if (name == "__name__") {
 		return GetNameAttribute(this);
 	}
-	// 0.1) 只读 __class__：返回类型类对象（Borrowed，注册表持有）。
+	// 0.1) 只读 __class__：返回类型类对象（Owned）。
 	if (name == "__class__") {
-		return get_type_class();
+		Class* c = get_type_class();
+		Incref(c);
+		return c;
 	}
 	// 1) 先从成员字典中查找（支持动态 set attribute）。
 	auto it = members_.find(name);
@@ -557,31 +559,36 @@ Object* List::__get_attribute__(const std::string& name) {
 		return it->second;
 	}
 	// 2) 暴露方法（length / append）与支持的魔术方法（__iterator__ 等）。
-	// 方法返回 Borrowed 的 Function，由 GetAttr 统一包装成 BoundMethod。
+	// 方法与魔术方法以 Owned 返回；GetAttr 负责包装成 BoundMethod。
 	if (name == "length") {
 		if (length_fn_ == nullptr) {
 			length_fn_ = Pycp::New<Function>("length", _list_length);
 		}
+		Incref(length_fn_);
 		return length_fn_;
 	}
 	if (name == "append") {
 		if (append_fn_ == nullptr) {
 			append_fn_ = Pycp::New<Function>("append", _list_append);
 		}
+		Incref(append_fn_);
 		return append_fn_;
 	}
 	// 2.1) 方法表分派：本类型的公开方法（native != nullptr）→ 共享缓存 Function。
 	if (Object* method = GetTableMethodFunction(List_method_table(), name)) {
+		Incref(method);
 		return method;
 	}
 	// 3) 魔术方法：回退到通用分派（可调用 C++ 虚方法）。
 	if (Object* magic = GetMagicMethodFunction(name)) {
+		Incref(magic);
 		return magic;
 	}
 	throw AttributeError("list has no attribute '" + name + "'");
 }
 
 void List::foreach_ref(const std::function<void(Object*)>& visit) {
+	Object::foreach_ref(visit);
 	if (length_fn_ != nullptr) visit(length_fn_);
 	if (append_fn_ != nullptr) visit(append_fn_);
 	for (Object* o : items_) {

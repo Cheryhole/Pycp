@@ -67,6 +67,7 @@ Object* Ellipsis::__inspect__() {
 }
 
 void Ellipsis::foreach_ref(const std::function<void(Object*)>& visit) {
+	Object::foreach_ref(visit);
 	if (text_ != nullptr) visit(text_);
 }
 

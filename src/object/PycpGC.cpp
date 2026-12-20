@@ -24,27 +24,29 @@ std::unordered_map<Object*, std::size_t> g_roots;
 // 单线程阶段状态；析构/Finalize 期间再次调用 Collect 时直接跳过。
 GC::Phase g_phase = GC::Phase::Idle;
 
-// 标记阶段辅助：递归标记从 obj 出发可达的对象
-void mark_reachable(Object* obj){
-	if (obj == nullptr) return;
-	// 防御：对象必须仍被登记（未被 delete）。若不在 g_tracked 中则为悬空指针。
-	// 必须在解引用 obj（访问 _gc_flags / foreach_ref）之前检查。
-	if (g_tracked.find(obj) == g_tracked.end()) {
-		// 悬空指针（已被 delete）：跳过，避免访问已释放内存。
-		return;
+// 标记阶段辅助：迭代标记从 root 出发可达的对象（避免深对象图递归过深）。
+void mark_reachable(Object* root){
+	if (root == nullptr) return;
+	std::vector<Object*> work;
+	work.push_back(root);
+	while (!work.empty()) {
+		Object* obj = work.back();
+		work.pop_back();
+		if (obj == nullptr) continue;
+		// 防御：对象必须仍被登记（未被 delete）。若不在 g_tracked 中则为悬空指针。
+		// 必须在解引用 obj（访问 _gc_flags / foreach_ref）之前检查。
+		if (g_tracked.find(obj) == g_tracked.end()) continue;
+		if ((obj->_gc_flags() & GCFlag::MARKED) == GCFlag::MARKED) continue;
+		// 注意：PERMANENT 对象同样需要标记并遍历其子引用——「永久」只表示
+		// 自身不被回收，不代表它持有的子对象永久可达（GC-001）。
+		obj->_set_gc_flags(obj->_gc_flags() | GCFlag::MARKED);
+		obj->foreach_ref([&](Object* child) {
+			if (child == nullptr) return;
+			if (g_tracked.find(child) == g_tracked.end()) return;
+			if ((child->_gc_flags() & GCFlag::MARKED) == GCFlag::MARKED) return;
+			work.push_back(child);
+		});
 	}
-	if ((obj->_gc_flags() & GCFlag::MARKED) == GCFlag::MARKED) return;
-	// 注意：PERMANENT 对象同样需要标记并递归遍历其子引用——「永久」只
-	// 表示自身不被回收，不代表它持有的子对象永久可达，否则永久对象所
-	// 持有的普通对象会在清除阶段被误回收（GC-001）。
-
-	obj->_set_gc_flags(obj->_gc_flags() | GCFlag::MARKED);
-
-	// 经虚函数枚举子引用（各子类 override foreach_ref），替代旧 Type 枚举
-	// 的 switch 分发。递归标记可达对象。
-	obj->foreach_ref([&](Object* child) {
-		mark_reachable(child);
-	});
 }
 
 } // anonymous namespace

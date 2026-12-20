@@ -114,4 +114,17 @@ scripts.
 | AOT release/debug modes | `aot_mode_pkg/`, `pycp-aot-equiv`, `pycp-aot-equiv-release` |
 | AOT 模块状态（顶层属性/下标赋值、成员默认值、类 + 闭包） | `aot_module_state.pycp` |
 
-No benchmark suite is retained in the unified tests.
+No benchmark suite is retained in the unified tests (see
+[performance.md](performance.md) for the standalone benchmark).
+
+## Assertion-based script tests
+
+Script tests use a local `check(cond, name)` helper that throws `RuntimeError`
+on mismatch so the process exits non-zero; the final `PASS` marker is only
+printed after all checks succeed.
+
+## CI
+
+`.github/workflows/ci.yml` builds Linux Debug and Release configurations, runs
+`tests/run.sh`, runs `pycp-aot-equiv` with debug diagnostics, and runs a
+separate ASan/UBSan/LSan job.

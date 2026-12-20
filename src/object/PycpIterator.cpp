@@ -45,6 +45,7 @@ Object* ListIterator::__inspect__() {
 }
 
 void ListIterator::foreach_ref(const std::function<void(Object*)>& visit) {
+	Object::foreach_ref(visit);
 	if (source_ != nullptr) visit(source_);
 }
 
@@ -86,6 +87,7 @@ Object* StringIterator::__inspect__() {
 }
 
 void StringIterator::foreach_ref(const std::function<void(Object*)>& visit) {
+	Object::foreach_ref(visit);
 	if (source_ != nullptr) visit(source_);
 }
 
@@ -126,6 +128,7 @@ Object* FixedListIterator::__inspect__() {
 }
 
 void FixedListIterator::foreach_ref(const std::function<void(Object*)>& visit) {
+	Object::foreach_ref(visit);
 	if (source_ != nullptr) visit(source_);
 }
 

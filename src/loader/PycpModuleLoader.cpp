@@ -7,6 +7,7 @@
 #include "abi/PycpNativeExt.hpp"
 
 #include <fstream>
+#include <memory>
 #include <sstream>
 #include <vector>
 
@@ -55,18 +56,16 @@ std::string base_name_no_ext(const std::string& path) {
 } // anonymous namespace
 
 BC::Module ModuleLoader::compile_file(const std::string& path) {
-	Pycp::Ast::Node* ast = parsef(path);
+	std::unique_ptr<Pycp::Ast::Node> ast(parsef(path));
 	if (ast == nullptr || Pycp_parse_error_count > 0) {
 		throw Pycp::Exception("");
 	}
 	if (ast->get_type() != Pycp::Ast::NodeType::PROGRAM) {
-		delete ast;
 		throw Pycp::Exception("Expected a program AST.");
 	}
-	auto* program = static_cast<Pycp::Ast::Program*>(ast);
+	auto* program = static_cast<Pycp::Ast::Program*>(ast.get());
 	Pycp::BC::Module module = Pycp::Codegen::Compile(program);
 	module.source_path = path;
-	delete ast;
 	return module;
 }
 
@@ -80,18 +79,16 @@ BC::Module ModuleLoader::compile_string(const std::string& src,
 	// REPL 输入同样登记源码，使运行期异常能回显出错行。
 	Pycp::Diag::RegisterSource(name, src);
 
-	Pycp::Ast::Node* ast = parse(src);
+	std::unique_ptr<Pycp::Ast::Node> ast(parse(src));
 	if (ast == nullptr || Pycp_parse_error_count > 0) {
 		throw Pycp::Exception("");
 	}
 	if (ast->get_type() != Pycp::Ast::NodeType::PROGRAM) {
-		delete ast;
 		throw Pycp::Exception("Expected a program AST.");
 	}
-	auto* program = static_cast<Pycp::Ast::Program*>(ast);
+	auto* program = static_cast<Pycp::Ast::Program*>(ast.get());
 	Pycp::BC::Module module = Pycp::Codegen::Compile(program, repl_eval);
 	module.source_path = name;
-	delete ast;
 	return module;
 }
 
@@ -106,19 +103,17 @@ BC::Module ModuleLoader::compile_statement(const std::string& src,
 	Pycp_parse_error_count = 0;
 	g_current_source_path = name;
 
-	Pycp::Ast::Node* ast = parse_statement(src, initial_line);
+	std::unique_ptr<Pycp::Ast::Node> ast(parse_statement(src, initial_line));
 	if (ast == nullptr || Pycp_parse_error_count > 0) {
 		throw Pycp::Exception("");
 	}
 	if (ast->get_type() != Pycp::Ast::NodeType::PROGRAM) {
-		delete ast;
 		throw Pycp::Exception("Expected a program AST.");
 	}
-	auto* program = static_cast<Pycp::Ast::Program*>(ast);
+	auto* program = static_cast<Pycp::Ast::Program*>(ast.get());
 	// 顶层表达式语句按 REPL 模式 RETURN 回显，与 compile_string 一致。
 	Pycp::BC::Module module = Pycp::Codegen::Compile(program, /*repl_eval=*/true);
 	module.source_path = name;
-	delete ast;
 	return module;
 }
 

@@ -1,279 +1,53 @@
-Pycp 单线程优化与下一步工作计划
-审查范围：依据当前项目归档的静态代码审查结果及此前讨论确定的运行时约束整理。
+# Pycp 功能索引
 
-运行模型前提：当前版本按单线程运行设计，不把多线程并发、锁竞争、并行解析或并行执行作为本阶段整改目标。
+Pycp 是一门单线程、静态类型可选、支持 VM 与 AOT 双执行路径的脚本语言。
+本文件是功能总览与文档入口；完整文档索引见 [docs/README.md](docs/README.md)，
+运行时的优化计划、审计项状态与后续路线见 [docs/roadmap.md](docs/roadmap.md)。
 
-审查边界：本文区分“静态审查已看到的实现”“仍需修复的具体问题”和“建议补充的验证”。此前构建环境缺少 Bison/Flex，未能完成构建和测试，因此不能把本文所列项目视为已动态验证通过。
+## 语言核心
 
-1. 当前总体判断
-近期整改已经覆盖 GC 根管理、VM 临时对象所有权、字节码反序列化校验、数值相等与哈希、字符串长度语义以及 Parser 错误清理等关键区域。整体方向正确，核心安全性和语义一致性较此前版本有明显改善。
+- 变量与作用域：`let` 声明、动态属性、作用域查询与 `eval`/`exec`
+  → [docs/variables-and-assignment.md](docs/variables-and-assignment.md)、[docs/builtins.md](docs/builtins.md)
+- 类型与类型提示：`Integer`、`Float`、`Decimal`、`String`、`Boolean`、`None`、容器、`TypeHint`
+  → [docs/type-hints.md](docs/type-hints.md)、[docs/literals.md](docs/literals.md)
+- 运算符、相等语义、数值精确比较与溢出规则
+  → [docs/operators.md](docs/operators.md)、[docs/magic-methods.md](docs/magic-methods.md)
+- 控制流：`if` / `elif`、`loop { }`、`loop if`、`for`、`match`、`break`/`continue`
+  → [docs/control-flow.md](docs/control-flow.md)
+- 函数、参数、可变参数、闭包、装饰器与可见性
+  → [docs/functions.md](docs/functions.md)、[docs/parameters.md](docs/parameters.md)、[docs/decorators.md](docs/decorators.md)
+- 类与单继承、构造器、魔术方法与 `super`
+  → [docs/classes.md](docs/classes.md)、[docs/magic-methods.md](docs/magic-methods.md)
 
-但目前仍不宜认定所有问题已经关闭。下一阶段应从“继续大范围改造”转为：
-1. 补齐已经发现的局部所有权和异常安全缺口。
-2. 把单线程运行时的 GC 生命周期与重入规则明确下来。
-3. 完成 Map view、Parser 连续解析等尚未充分确认的边界检查。
-4. 将数值比较、哈希和字符串长度语义固化为测试。
-5. 恢复可构建环境，执行现有测试并增加针对性回归测试。
-2. 单线程前提下的优化原则
-2.1 本阶段明确不做的事情
-以下内容不列入当前版本的必须整改范围：
-- 为 GC 全局容器增加多线程锁。
-- 实现多线程 GC 或并发标记、并发清扫。
-- 支持多个线程同时操作同一个 VM 实例。
-- 为 Parser 增加并行解析能力或并发状态隔离机制。
-- 为对象引用计数、Map、字节码执行路径增加仅服务于多线程的同步机制。
-如果未来要支持多线程，应另立设计任务，统一审查对象所有权、线程安全、GC 协调和 VM 状态隔离；不建议在当前单线程版本中提前零散加锁。
-2.2 单线程仍然必须保证的性质
-单线程不等于没有生命周期风险。当前仍需保证：
-- 对象在被访问期间始终存活，临时对象在异常路径也能释放。
-- GC 不会在对象图处于中间修改状态时被不安全地重入。
-- 析构、清理、回调或异常展开期间触发的操作不会造成重复释放或访问已释放对象。
-- Parser 在一次解析失败后，下一次独立解析仍能正确工作。
-- 容器 view 不会在 owner 已销毁后继续访问其内部数据。
-- 所有权约定清楚：借用引用、拥有引用、Root 保护和返回值转移不能混用。
-2.3 建议明确的运行时约束
-建议在项目文档或核心头文件中明确：
-1. 一个 VM 实例只由一个线程执行和修改。
-2. GC 仅在定义好的安全执行点运行；对象结构修改、引用关系尚未建立完成时不得触发回收。
-3. 析构和最终清理路径应避免意外递归进入 GC；如允许重入，必须有明确的状态保护和测试。
-4. 长期持有的对象使用 GC::RootHandle 或等价的明确所有权机制；AddRoot/RemoveRoot 只作为非所有权保护登记使用，调用者负责保证登记期间对象有效。
-5. 所有可能抛异常的调用都必须有明确的临时对象清理策略，优先使用 RAII。
-6. Parser 可以顺序处理多个独立源码输入，但不承诺并行解析。
-3. 优先级清单
-优先级	模块	下一步工作	当前判断
-P0	VM 调用参数	修复 invoke_call() 抛异常时 call_args 未释放的问题	已发现具体缺口
-P0	构建与测试	补齐 Bison/Flex 环境并运行完整测试	尚未动态验证
-P1	GC 生命周期	审查单线程 GC 重入、析构期间回收和 Root 生命周期	仍需专项验证
-P1	Map view	完整检查 owner 生命周期、读写转发和缓存引用释放	现有审查未覆盖完整实现
-P1	Parser	检查 %destructor 覆盖范围及错误恢复后的连续解析	部分完成，需验证
-P1	Numeric	明确 Decimal/Float 混合比较规范，补齐边界测试	主要实现已改进，语义待确认
-P2	Bytecode	执行现有畸形输入测试，增加随机输入/fuzz 验证	静态防护已较完整
-P2	String	验证所有带长度数据路径均保留嵌入 NUL	主要整改已完成，需回归
-P2	文档	固化单线程约束、引用所有权规则和数值语义	建议补充
-4. 具体整改与优化任务
-4.1 VM：补齐调用参数的异常安全（P0）
-已看到的情况
+## 异常与诊断
 
-VM 中已有 OwnedArg、RefVec 等 RAII 辅助结构，运算指令主体以及 CALL/CALL_KW 的主要路径已采用更明确的临时对象管理。
+- `try` / `catch` / `else`、`throw`、`try?` / `try!` / `try`
+- `catch` 按异常继承链匹配：内置层级 + 用户 `inherits` 异常类
+  → [docs/exceptions.md](docs/exceptions.md)
+- 编译期/运行期诊断与 AOT release/debug 诊断模式
+  → [docs/diagnostics.md](docs/diagnostics.md)
 
-仍需修复的代码路径
+## 容器与内存模型
 
-当前调用参数列表的释放依赖手动执行：
-FixedList* call_args = (nargs == 0)
-    ? Extension::EmptyArgs()
-    : Extension::MakeArgs(args.v.data(), nargs);
+- `List`、`FixedList`、`Map`、`Map view`（`__map__`）及所有权/删除语义
+  → [docs/containers.md](docs/containers.md)
+- GC 引用计数、循环回收、根保护与重入保护
+  → [docs/thread-safety.md](docs/thread-safety.md)、[docs/performance.md](docs/performance.md)
 
-ret = inst->invoke_call(call_args, nullptr);
+## 模块与标准库
 
-if (nargs != 0) Decref(call_args);
-如果 invoke_call() 抛出异常，后面的 Decref(call_args) 不会执行，非空参数列表可能泄漏。
+- 模块导入、包文件夹与 `package.mpycp` 清单
+  → [docs/modules.md](docs/modules.md)
+- 标准库：`pycp`、`io`、`os`、`json`、`sstream`、`maths`、`time`、`argparse`、`classtools`、`moduletools`、`bytecode`、`ast`
+  → [docs/builtins.md](docs/builtins.md)、[docs/modules.md](docs/modules.md)
 
-建议处理方式
-- 使用 RAII 包装 call_args，确保正常返回和异常展开时都按所有权规则释放。
-- 先确认 Extension::MakeArgs() 返回的是新拥有引用、借用引用还是其他约定，再决定 RAII 包装器是否接管释放。
-- 对 Extension::EmptyArgs() 与 MakeArgs() 的返回语义分别处理，不能仅凭指针是否为空推断所有权。
-- 检查 invoke_call() 是否可能接管参数列表所有权，避免调用方和被调用方重复释放。
-验收标准
-- invoke_call() 正常返回时参数列表释放次数正确。
-- invoke_call() 抛出异常时参数列表仍能正确释放。
-- 空参数和非空参数两条路径均有测试。
-- 没有双重释放，也没有把借用对象错误地释放。
-4.2 GC：聚焦单线程生命周期与重入安全（P1）
-已看到的改进
-- 永久对象会递归标记其子引用，降低永久对象仍引用的普通对象被错误回收的风险。
-- Root 管理采用计数方式，避免重复登记后一次移除就完全丢失保护。
-- 增加 GC::RootHandle，为长期持有对象提供 RAII Root。
-- GC 已区分内部引用和外部引用，并对 Manager 的 Finalize 清理顺序作出调整。
-本阶段不需要做的事情
+## AOT 与工程化
 
-不需要为了多线程而给 g_tracked、g_roots 增加锁，也不需要实现并发标记或并发清扫。
-
-仍需检查的单线程风险
-1. GC 重入：析构函数、对象清理回调或 Finalize 流程中是否可能再次触发 GC。
-2. 清扫期间修改对象图：析构或回调是否会新增引用、移除引用或改变待清扫对象状态。
-3. Root 生命周期：RootHandle 是否在所有异常路径正确析构；移动构造、移动赋值和空句柄是否安全。
-4. 手动 Root API：AddRoot/RemoveRoot 是否存在不配对、重复移除或对象已失效后移除的调用。
-5. 循环引用：内部引用计数和外部 Root 计数的计算是否覆盖自环、双对象环、多对象环以及永久对象引用环。
-6. Finalize 顺序：默认对象、全局对象和普通对象之间是否存在析构顺序依赖。
-建议优化
-- 定义明确的 GC 状态，例如空闲、标记、清扫、Finalize；在不允许重入的阶段拒绝或延迟再次回收。
-- 如果清理回调允许触发分配或 GC，应制定明确策略，不要让行为依赖偶然的调用顺序。
-- 在 GC 入口增加轻量的单线程重入保护；这不是线程锁，而是防止同一线程递归进入 GC 的状态检查。
-- 对 RootHandle 的移动、复制策略作明确规定，避免意外复制造成 Root 计数语义混乱。
-- 为 GC 的状态机和所有权约定补充注释及开发文档。
-建议测试
-- 无引用对象可回收。
-- Root 保护对象不会被回收，释放 Root 后可回收。
-- 同一对象多次 AddRoot 后按次数 RemoveRoot。
-- RootHandle 离开作用域后正确解除保护。
-- 自环、互相引用和多对象环可正确回收。
-- 永久对象引用普通对象时，普通对象不会提前回收。
-- 析构期间尝试触发 GC 时，行为符合既定重入策略。
-- Finalize 重复调用或异常中断时，不发生重复释放。
-4.3 Map：确认 view 与 owner 的生命周期关系（P1）
-已看到的情况
-
-PycpMap.cpp 中存在 view 对 owner 属性进行读写转发的逻辑。
-
-尚未完成的审查点
-- view 是否持有 owner 的有效强引用，还是仅保存裸指针。
-- owner 销毁后，view 是否可能继续被访问。
-- view 的读写是否始终转发到 owner 当前的数据，而不是访问过期缓存。
-- 缓存是否持有对象引用；缓存失效时是否正确释放。
-- view 被复制、嵌套或多次创建时，owner 生命周期是否仍然正确。
-- 删除 owner 中的键后，已有 view 的行为是否定义清楚。
-建议处理方式
-- 明确 view 是“拥有 owner”还是“借用 owner”。如果 view 可以独立于 owner 存活，应通过强引用或 Root 保障 owner 生命周期。
-- 如果 view 只能在 owner 存活期间使用，应在接口层明确限制，并避免裸指针悬空访问。
-- 对读、写、删除、迭代和缓存访问统一定义转发语义。
-- 避免缓存与 owner 同时拥有同一资源却没有清晰的释放责任。
-建议测试
-- 创建 view 后修改 owner，view 读取到最新值。
-- 通过 view 写入后，owner 能看到修改。
-- owner 先于 view 离开外部作用域时，不出现悬空访问。
-- 删除键、替换值、嵌套 view 和重复创建 view 的行为一致。
-- view 与 owner 的引用计数在创建、复制、销毁后符合预期。
-4.4 Parser：单线程连续解析与错误清理（P1）
-已看到的改进
-- PycpParser.y 中增加了多处 %destructor。
-- 测试中加入了连续错误解析后再解析合法源码的场景。
-仍需检查
-- 每一种拥有堆内存或 AST 节点的语义值类型是否都配置了对应析构逻辑。
-- 语法错误恢复、提前终止和解析器返回失败时，语义值是否全部释放。
-- Lexer 持有的字符串、缓冲区和临时状态是否在错误路径清理。
-- 一次失败解析后，下一次解析是否重置错误标志、输入状态、行列号和临时对象。
-- AST 节点所有权是在 Parser、语义动作还是调用方之间转移，是否存在重复释放或泄漏。
-建议测试
-- 同一进程中连续解析多个合法文件。
-- 先解析非法输入，再解析合法输入。
-- 在不同语法阶段制造错误，观察清理是否完整。
-- 对嵌套表达式、函数参数、容器字面量和代码块中的错误输入进行回归。
-本阶段只要求单线程连续解析正确，不要求多个 Parser 并行运行。
-
-4.5 Numeric：固定比较与哈希语义（P1）
-已看到的改进
-- 新增 PycpNumeric.cpp/.hpp，集中数值比较和哈希辅助逻辑。
-- 增加精确 int64 与 double 比较路径，避免简单将整数转成 double 后丢失精度。
-- Integer、Float、Decimal 的主要比较和哈希路径已趋于统一。
-- ABI 比较入口增加递归比较保护，并改善左右操作数的自定义比较分派。
-- Decimal 比较结果统一返回 Boolean。
-- NaN 的 identity shortcut 已处理。
-仍需明确的语义问题
-1. Decimal 与 Float 混合比较究竟按 Float 的精确二进制数值比较，还是按其往返十进制表示比较。
-2. 不同数值类型若比较相等，必须产生相同哈希值，才能作为 Map/Set 键稳定工作。
-3. NaN、正负零、无穷大和超出 int64 范围的浮点数需要明确规则。
-4. PycpDecimal.cpp 中 %.17g 的注释称其为“最短往返十进制表示”并不准确。17 位有效数字可以支持 double 往返，但不保证输出是最短表示；应修正注释或更换真正满足最短表示要求的实现。
-建议处理方式
-- 先写清楚语言级数值相等规范，再调整实现；不要让格式化方式偶然决定语言语义。
-- 对每一组跨类型相等值验证哈希相同。
-- 为大整数与浮点数边界、Decimal 与 Float、NaN、无穷大、正负零增加表驱动测试。
-- 将比较结果和哈希结果作为一组契约测试，而不是分别测试。
-4.6 Bytecode：从静态防护转向动态验证（P2）
-已看到的改进
-
-字节码读取路径已增加 section 边界、元素数量、section 结束位置、Opcode、常量类型、索引、跳转目标、参数种类和 LEB128 编码合法性检查。长度检查采用剩余长度比较，避免简单相加导致整数溢出。
-
-bytecode_selftest.cpp 已包含 LEB128 边界、非法 Opcode、常量索引、非法跳转和截断字节码等测试。
-
-下一步
-- 在依赖齐全的环境运行现有 bytecode_selftest。
-- 对每个 section 测试长度为零、长度超过剩余输入、边界刚好相等和多余尾随数据。
-- 对 ULEB128/SLEB128 测试最短编码、合法最大长度、过长编码和非法高位。
-- 增加随机畸形字节码输入测试；如项目条件允许，再加入 fuzz target。
-- 确保反序列化失败时不会留下半初始化且可被 VM 使用的对象。
-静态检查覆盖较完整，但在动态测试和随机输入测试完成前，不应宣称反序列化路径已完全安全。
-4.7 String 与 Integer parsing：验证长度语义（P2）
-已看到的改进
-- 增加带显式长度的 String::FromString(const char*, std::size_t)。
-- FromCString() 保留 C 字符串语义，遇到 NUL 时按 C 字符串规则截断。
-- String::__integer__() 改用严格整数解析函数。
-- 增加字符串 NUL 和整数解析相关测试用例。
-下一步
-- 检查内部 std::string、字节码常量和其他带长度的数据路径是否都使用显式长度构造。
-- 明确区分 C 字符串接口与二进制安全字符串接口。
-- 测试前导/尾随空白、正负号、非法字符、空字符串、超出整数范围和嵌入 NUL 的行为。
-- 确保字符串转整数失败时抛出稳定且可预测的语言异常，而不是产生未定义或平台相关结果。
-5. 测试与验收计划
-5.1 先恢复构建环境
-此前配置 CMake 时环境缺少 Bison/Flex，导致配置未能完成。下一步先安装或配置项目要求的 Bison/Flex 版本，再重新执行 CMake 配置和构建。
-
-建议记录：
-- 编译器及版本。
-- CMake 版本。
-- Bison/Flex 版本。
-- 构建配置（Debug/Release）。
-- 完整构建日志和测试日志。
-在构建成功之前，不要把测试脚本未运行或运行失败归因于代码正确性。
-5.2 执行现有测试
-归档中已有的测试覆盖方向包括：
-- equality self-test。
-- bytecode self-test。
-- GC self-test。
-- VM 语言用例。
-- 异常安全。
-- 数值语义。
-- Map view。
-- GC 生命周期。
-- 整数解析。
-- 字符串 NUL。
-- 相等语义。
-运行 tests/run.sh，保存完整输出，并逐项确认每个用例确实被执行，而不只是脚本中列出。
-5.3 建议新增的回归测试
-测试组	重点场景	通过标准
-VM 异常安全	invoke_call() 抛异常、空/非空参数	临时参数列表无泄漏、无双重释放
-GC Root	重复 Root、RAII Root、异常退出作用域	Root 计数与对象存活状态正确
-GC 循环引用	自环、双对象环、多对象环	无外部 Root 时可回收
-GC 重入	析构/Finalize 路径再次触发 GC	符合明确的重入策略，不崩溃、不重复释放
-Map view	owner/view 不同销毁顺序	无悬空访问，读写语义稳定
-Parser	错误输入后继续解析合法输入	状态恢复正确、无明显泄漏
-Numeric	跨类型相等与哈希	相等值哈希一致，边界规则稳定
-Bytecode	截断、越界、非法 LEB128、随机输入	安全拒绝，不崩溃、不产生无效执行状态
-String	嵌入 NUL 与显式长度	长度和内容保持一致
-5.4 内存与运行时检查
-在可用环境下，建议使用 AddressSanitizer、UndefinedBehaviorSanitizer 和 LeakSanitizer（按平台支持情况启用）运行自测与回归用例。重点观察：
-- use-after-free。
-- double-free。
-- heap-buffer-overflow。
-- 整数溢出相关未定义行为。
-- 异常路径泄漏。
-- GC 清扫及 Finalize 期间的对象访问错误。
-这些工具的运行结果应与普通测试结果分别记录；未运行的检查不能标记为通过。
-6. 推荐执行顺序
-阶段一：先关闭明确缺口
-1. 修复 VM call_args 的 RAII 所有权问题。
-2. 明确 MakeArgs()、EmptyArgs() 和 invoke_call() 的所有权契约。
-3. 修正 Decimal %.17g 注释，记录 Decimal/Float 混合比较规范待决项。
-阶段二：完成单线程生命周期审查
-1. 梳理 GC 状态和重入规则。
-2. 检查 RootHandle 的移动、析构和异常路径。
-3. 补齐循环引用、永久对象引用和 Finalize 顺序测试。
-4. 完整检查 Map view 的 owner 生命周期及缓存释放。
-5. 完成 Parser 错误恢复和连续解析验证。
-阶段三：建立可靠的测试基线
-1. 配齐 Bison/Flex 并完成 CMake 配置。
-2. 完整构建项目。
-3. 执行 tests/run.sh 和所有 C++ self-test。
-4. 修复失败用例并将其保留为回归测试。
-5. 在可用环境下运行 Sanitizer。
-阶段四：增强输入健壮性与文档
-1. 为字节码反序列化增加随机畸形输入测试或 fuzz。
-2. 补齐 String 和 Integer parsing 的边界测试。
-3. 固化数值相等与哈希规范。
-4. 编写单线程运行时约束和对象所有权说明。
-7. 建议建立的完成标准
-某项整改只有满足以下条件，才建议标记为“完成”：
-- 代码改动已经落地，并能指出对应实现位置。
-- 对应正常路径和异常路径均有测试。
-- 测试在当前目标构建环境中实际执行并通过。
-- 涉及对象生命周期的改动，没有引入重复释放、悬空引用或新的泄漏。
-- 涉及语言语义的改动，有明确规范和回归用例。
-- 构建、测试和 Sanitizer 的结果分别记录，不以静态阅读代替动态验证。
-8. 当前阶段结论
-Pycp 当前最值得投入的方向不是提前引入多线程支持，而是把单线程执行模型下的对象所有权、异常安全、GC 生命周期、容器 view 生命周期和语言语义一致性做扎实。
-
-建议优先级为：
-1. 立即修复：VM 调用参数在异常路径下的释放缺口。
-2. 重点审查：GC 单线程重入与 Root 生命周期、Map view owner 生命周期、Parser 错误恢复。
-3. 明确规范：Decimal/Float 混合比较及跨类型哈希规则。
-4. 完成验证：恢复构建环境，运行现有测试，补充 Sanitizer 和字节码畸形输入测试。
-在上述工作完成并有实际测试记录之前，较准确的项目状态应表述为：主要整改已完成一部分，核心实现已有明显改善，但仍存在局部待修复项和若干尚未动态验证的风险点。
+- `pycp -m aot`：AST 结构化 C++ 代码生成、release/debug 模式、包清单配置、CMake 项目输出
+  → [docs/aot.md](docs/aot.md)
+- C API / 扩展开发
+  → [docs/c-api.md](docs/c-api.md)
+- 测试体系、等价性验证与 CI
+  → [docs/testing.md](docs/testing.md)
+- 当前优化路线图与审计项状态
+  → [docs/roadmap.md](docs/roadmap.md)

@@ -48,6 +48,9 @@ toolchain. Examples use syntax verified by `tests/run.sh`.
 | Testing | [testing.md](testing.md) |
 | Performance notes | [performance.md](performance.md) |
 | Thread safety | [thread-safety.md](thread-safety.md) |
+| Roadmap / optimization audit | [roadmap.md](roadmap.md) |
+
+Feature overview and entry point: [../features.md](../features.md).
 
 ## Current constraints
 

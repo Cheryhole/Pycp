@@ -337,9 +337,11 @@ Object* FixedList::__get_attribute__(const std::string& name) {
 	if (name == "__name__") {
 		return GetNameAttribute(this);
 	}
-	// 0.1) 只读 __class__：返回类型类对象（Borrowed，注册表持有）。
+	// 0.1) 只读 __class__：返回类型类对象（Owned）。
 	if (name == "__class__") {
-		return get_type_class();
+		Class* c = get_type_class();
+		Incref(c);
+		return c;
 	}
 	// 1) 成员字典。
 	auto it = members_.find(name);
@@ -347,25 +349,29 @@ Object* FixedList::__get_attribute__(const std::string& name) {
 		Incref(it->second);
 		return it->second;
 	}
-	// 2) 暴露方法（length）与支持的魔术方法。
+	// 2) 暴露方法（length）与支持的魔术方法（以 Owned 返回）。
 	if (name == "length") {
 		if (length_fn_ == nullptr) {
 			length_fn_ = Pycp::New<Function>("length", _fixedlist_length);
 		}
+		Incref(length_fn_);
 		return length_fn_;
 	}
 	// 2.1) 方法表分派：本类型的公开方法。
 	if (Object* method = GetTableMethodFunction(FixedList_method_table(), name)) {
+		Incref(method);
 		return method;
 	}
 	// 3) 魔术方法：回退到通用分派。
 	if (Object* magic = GetMagicMethodFunction(name)) {
+		Incref(magic);
 		return magic;
 	}
 	throw AttributeError("FixedList has no attribute '" + name + "'");
 }
 
 void FixedList::foreach_ref(const std::function<void(Object*)>& visit) {
+	Object::foreach_ref(visit);
 	if (length_fn_ != nullptr) visit(length_fn_);
 	for (std::size_t i = 0; i < size_; ++i) {
 		if (items_[i] != nullptr) visit(items_[i]);

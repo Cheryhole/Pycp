@@ -827,6 +827,7 @@ Object* File::__hash__() {
 }
 
 void File::foreach_ref(const std::function<void(Object*)>& visit) {
+    Object::foreach_ref(visit);
     if (write_fn_) visit(write_fn_);
     if (read_fn_) visit(read_fn_);
     if (readline_fn_) visit(readline_fn_);

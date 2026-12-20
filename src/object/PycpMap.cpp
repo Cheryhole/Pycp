@@ -219,26 +219,18 @@ Object* Map::lookup(Object* key, bool* found) const {
 			if (o != nullptr) Decref(o);
 		}
 		view_cache_.clear();
-		const auto pairs = owner_->member_pairs();
-		for (const auto& kv : pairs) {
-			if (kv.first != name) continue;
-			Object* v = kv.second;
-			if (v == nullptr) {
-				try {
-					v = GetAttr(owner_, name);
-				} catch (const Exception&) {
-					v = nullptr;
-				}
-				if (v == nullptr) return nullptr;
-				view_cache_.push_back(v);
-			} else {
-				Incref(v);
-				view_cache_.push_back(v);
-			}
-			if (found != nullptr) *found = true;
-			return v;
+		// 直接走统一 Owned 属性读取，避免每次 lookup 都重建 member_pairs()；
+		// 结果缓存到 view_cache_ 并以 Borrowed 返回（与普通 Map 一致）。
+		Object* v = nullptr;
+		try {
+			v = GetAttr(owner_, name);
+		} catch (const Exception&) {
+			v = nullptr;
 		}
-		return nullptr;
+		if (v == nullptr) return nullptr;
+		view_cache_.push_back(v);
+		if (found != nullptr) *found = true;
+		return v;
 	}
 	auto it = items_.find(key);
 	if (it == items_.end()) {
@@ -263,12 +255,25 @@ static std::string _view_key_name(Object* key) {
 Object* Map::remove_item(Object* key) {
 	if (is_view_ && owner_ != nullptr) {
 		if (Map* om = dynamic_cast<Map*>(owner_)) return om->remove_item(key);
-		// 视图删：先取当前值（Owned），再转发删除到 owner。
 		const std::string name = _view_key_name(key);
-		Object* v = owner_->__get_attribute__(name);
-		if (v == nullptr) return nullptr;
+		// 方法成员只读展示：删除直接报明确错误，避免先生成 BoundMethod 再泄漏。
+		bool found_data = false;
+		bool found_method = false;
+		for (const auto& kv : owner_->member_pairs()) {
+			if (kv.first != name) continue;
+			if (kv.second == nullptr) { found_method = true; } else { found_data = true; }
+			break;
+		}
+		if (found_method) {
+			throw AttributeError("cannot delete method '" + name + "' from map view.");
+		}
+		if (!found_data) return nullptr;
+		// 先通过统一 Owned 接口取得强引用，再删除 owner 字段；即使删除抛异常，
+		// OwnedObject 也会自动释放临时引用。
+		OwnedObject v(GetAttr(owner_, name));
+		if (v.get() == nullptr) return nullptr;
 		owner_->__delete_attribute__(name);
-		return v;
+		return v.release();
 	}
 	auto it = items_.find(key);
 	if (it == items_.end()) return nullptr;
@@ -282,11 +287,14 @@ Object* Map::remove_item(Object* key) {
 void Map::clear_items() {
 	if (is_view_ && owner_ != nullptr) {
 		if (Map* om = dynamic_cast<Map*>(owner_)) { om->clear_items(); return; }
-		FixedList* ks = keys(); // Owned
-		for (std::size_t i = 0; i < ks->size(); ++i) {
-			owner_->__delete_attribute__(_view_key_name(ks->at(i)));
+		// 只清空可写数据属性；方法成员保持只读，不尝试删除。
+		std::vector<std::string> names;
+		for (const auto& kv : owner_->member_pairs()) {
+			if (kv.second != nullptr) names.push_back(kv.first);
 		}
-		Decref(ks);
+		for (const std::string& name : names) {
+			owner_->__delete_attribute__(name);
+		}
 		return;
 	}
 	for (auto& kv : items_) {
@@ -383,8 +391,11 @@ Object* Map::__set_item__(Object* key, Object* value) {
 Object* Map::__get_item__(Object* key) {
 	if (is_view_) {
 		if (Map* om = dynamic_cast<Map*>(owner_)) return om->__get_item__(key);
-		// 视图读：转发到 owner 的属性系统。
-		return owner_->__get_attribute__(_view_key_name(key));
+		// 视图读：经 lookup 缓存解析为 Borrowed，与普通 Map 的返回契约一致。
+		bool found = false;
+		Object* v = lookup(key, &found);
+		if (!found) throw KeyError("Map key not found.");
+		return v;
 	}
 	if (key == nullptr) {
 		throw TypeError("cannot use null as map key.");
@@ -399,8 +410,9 @@ Object* Map::__get_item__(Object* key) {
 Object* Map::__delete_item__(Object* key) {
 	if (is_view_) {
 		if (Map* om = dynamic_cast<Map*>(owner_)) return om->__delete_item__(key);
-		// 视图删：转发到 owner 的 __delete_attribute__。
-		owner_->__delete_attribute__(_view_key_name(key));
+		Object* removed = remove_item(key);
+		if (removed == nullptr) throw KeyError("Map key not found.");
+		Decref(removed);
 		return None::instance;
 	}
 	if (key == nullptr) {
@@ -447,23 +459,11 @@ Map* Map::copy_shallow() const {
 	if (is_view_ && owner_ != nullptr) {
 		// 视图材料化：按 owner 成员逐个写入独立 Map，此后不再与 owner 同步。
 		for (const auto& kv : owner_->member_pairs()) {
-			Object* k = String::FromString(kv.first); // Owned
-			Object* v = kv.second;
-			if (v == nullptr) {
-				// 方法名项：经 __get_attribute__ 取真实可调用对象后按借用
-				// 处理（Incref/Decref 包一层，与 __string__ 保持一致，避免
-				// 对魔术方法缓存这类 Borrowed 值误减引用计数）。
-				v = owner_->__get_attribute__(kv.first);
-			}
-			if (v == nullptr) {
-				Decref(k);
-				continue;
-			}
-			Incref(v);
-			Object* r = out->__set_item__(k, v);
+			OwnedObject k(String::FromString(kv.first)); // Owned
+			OwnedObject v(GetAttr(owner_, kv.first));     // 统一 Owned
+			if (v.get() == nullptr) continue;
+			Object* r = out->__set_item__(k.get(), v.get());
 			if (r != nullptr) Decref(r); // __set_item__ 返回 Owned None
-			Decref(v);
-			Decref(k);
 		}
 	} else {
 		for (const auto& kv : items_) {
@@ -561,16 +561,12 @@ Object* Map::__string__() {
 			first = false;
 			// 成员名是 C++ 字符串，直接按 repr 规则加引号并转义。
 			oss << EscapeForRepr(name) << ": ";
-			// 视图中方法名对应 value 为 nullptr，动态经 __get_attribute__
-			// 取真实可调用对象用于显示。注意 __get_attribute__ 对魔术方法
-			// 返回 Borrowed（GC 常驻，不可 Decref），对方法返回 Owned；
-			// 用 Incref/Decref 包一层保持引用计数平衡（借用一次）。
+			// 方法项（value == nullptr）：经统一 Owned 的 GetAttr 取真实对象，
+			// 由 OwnedObject 负责释放；数据项直接借用 owner 持有的值。
 			if (v == nullptr) {
-				Object* dyn = owner_->__get_attribute__(name);
-				if (dyn != nullptr) {
-					Incref(dyn);
-					oss << AsRawString(dyn);
-					Decref(dyn);
+				OwnedObject dyn(GetAttr(owner_, name));
+				if (dyn.get() != nullptr) {
+					oss << AsRawString(dyn.get());
 				} else {
 					oss << "None";
 				}
@@ -603,9 +599,11 @@ Object* Map::__get_attribute__(const std::string& name) {
 	if (name == "__name__") {
 		return GetNameAttribute(this);
 	}
-	// 0.1) 只读 __class__：返回类型类对象（Borrowed，注册表持有）。
+	// 0.1) 只读 __class__：返回类型类对象（Owned）。
 	if (name == "__class__") {
-		return get_type_class();
+		Class* c = get_type_class();
+		Incref(c);
+		return c;
 	}
 	// 1) 先从成员字典中查找（支持动态 set attribute）。
 	auto it = members_.find(name);
@@ -613,26 +611,30 @@ Object* Map::__get_attribute__(const std::string& name) {
 		Incref(it->second);
 		return it->second;
 	}
-	// 2) 暴露方法（length）与支持的魔术方法（__set_item__ 等）。
-	// 方法返回 Borrowed 的 Function，由 GetAttr 统一包装成 BoundMethod。
+	// 2) 暴露方法（length / keys）与支持的魔术方法（__set_item__ 等）。
+	// 方法与魔术方法以 Owned 返回；GetAttr 负责包装成 BoundMethod。
 	if (name == "length") {
 		if (length_fn_ == nullptr) {
 			length_fn_ = Pycp::New<Function>("length", _map_length);
 		}
+		Incref(length_fn_);
 		return length_fn_;
 	}
 	if (name == "keys") {
 		if (keys_fn_ == nullptr) {
 			keys_fn_ = Pycp::New<Function>("keys", _map_keys);
 		}
+		Incref(keys_fn_);
 		return keys_fn_;
 	}
 	// 2.1) 方法表分派：本类型的公开方法。
 	if (Object* method = GetTableMethodFunction(Map_method_table(), name)) {
+		Incref(method);
 		return method;
 	}
 	// 3) 魔术方法：回退到通用分派（可调用 C++ 虚方法）。
 	if (Object* magic = GetMagicMethodFunction(name)) {
+		Incref(magic);
 		return magic;
 	}
 	throw AttributeError("map has no attribute '" + name + "'");
@@ -648,12 +650,17 @@ Object* Map::__inspect__() {
 }
 
 void Map::foreach_ref(const std::function<void(Object*)>& visit) {
+	Object::foreach_ref(visit);
 	if (length_fn_ != nullptr) visit(length_fn_);
 	if (keys_fn_ != nullptr) visit(keys_fn_);
 	if (is_view_ && owner_ != nullptr) visit(owner_);
 	for (auto& kv : items_) {
 		if (kv.first != nullptr) visit(kv.first);
 		if (kv.second != nullptr) visit(kv.second);
+	}
+	// entries()/lookup() 解析出的 Owned 值缓存（含键与值）。
+	for (Object* o : view_cache_) {
+		if (o != nullptr) visit(o);
 	}
 }
 

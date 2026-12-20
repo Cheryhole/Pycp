@@ -16,3 +16,4 @@ test.*
 *.dll
 *.pyd
 *.exe
+*.cpycp

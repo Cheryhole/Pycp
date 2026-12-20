@@ -1,15 +1,25 @@
-// features.md 数值语义回归：跨类型相等/哈希、精确比较、溢出、位移。
+// 数值语义回归：跨类型相等/哈希、精确比较、溢出、位移、Decimal/Float。
+// 使用 check() 断言，失败抛 RuntimeError 使进程非 0。
 import io
 import pycp
+from pycp.exceptions import RuntimeError
+
+func check(cond: Boolean, name: String) -> None {
+    if (cond == False) {
+        throw RuntimeError("TEST FAILED: " + name)
+    }
+}
 
 // 1) 跨类型数值相等
-io.print("eq", 1 == True, True == 1, 1 == 1.0, 1.0 == 1, 1 == pycp.Decimal("1"), pycp.Decimal("1.00") == pycp.Decimal("1.0"))
+check(1 == True and True == 1, "int/bool eq")
+check(1 == 1.0 and 1.0 == 1, "int/float eq")
+check(1 == pycp.Decimal("1") and pycp.Decimal("1.00") == pycp.Decimal("1.0"), "decimal eq")
 
 // 2) 精确 Integer/Float 比较（不转 double）
-io.print("prec", 9007199254740993 == 9007199254740992.0)
-io.print("prec2", 9007199254740993 > 9007199254740992.0)
-io.print("prec3", 9007199254740992 == 9007199254740992.0)
-io.print("prec4", -9007199254740993 < -9007199254740992.0)
+check((9007199254740993 == 9007199254740992.0) == False, "precision eq")
+check(9007199254740993 > 9007199254740992.0, "precision gt")
+check(9007199254740992 == 9007199254740992.0, "precision exact")
+check(-9007199254740993 < -9007199254740992.0, "precision lt")
 
 // 3) Map 数值键：Integer/Boolean/Float/Decimal 同一数值键
 let m = {}
@@ -17,81 +27,101 @@ m[1] = "int"
 m[True] = "bool"
 m[1.0] = "float"
 m[pycp.Decimal("1.0")] = "dec"
-io.print("map", m.length(), m[pycp.Decimal("1.00")], m[1], m[True], m[1.0])
+check(m.length() == 1, "numeric key collapsed")
+check(m[pycp.Decimal("1.00")] == "dec" and m[1] == "dec", "numeric key value")
+check(m[True] == "dec" and m[1.0] == "dec", "numeric key aliases")
 
 let d = {}
 d[pycp.Decimal("1.0")] = "a"
-io.print("dec", d[pycp.Decimal("1.00")])
-io.print("dec-typeof", pycp.typeof(pycp.Decimal("1") < pycp.Decimal("2")))
+check(d[pycp.Decimal("1.00")] == "a", "decimal key")
+check(pycp.String(pycp.typeof(pycp.Decimal("1") < pycp.Decimal("2"))) == "<class \"Boolean\">", "decimal bool typeof")
 
 // 4) 整数溢出抛 OverflowError
+let caught = False
 try {
     let x = 9223372036854775807 + 1
-    io.print("add overflow NOT caught", x)
-} catch OverflowError as e {
-    io.print("add overflow", e)
+    caught = False
+} catch OverflowError {
+    caught = True
 }
+check(caught, "add overflow")
 let mn = -9223372036854775807 - 1
+caught = False
 try {
     let x = mn - 1
-    io.print("sub overflow NOT caught", x)
-} catch OverflowError as e {
-    io.print("sub overflow", e)
+    caught = False
+} catch OverflowError {
+    caught = True
 }
+check(caught, "sub overflow")
+caught = False
 try {
     let x = 9223372036854775807 * 2
-    io.print("mul overflow NOT caught", x)
-} catch OverflowError as e {
-    io.print("mul overflow", e)
+    caught = False
+} catch OverflowError {
+    caught = True
 }
+check(caught, "mul overflow")
+caught = False
 try {
     let x = -mn
-    io.print("neg overflow NOT caught", x)
-} catch OverflowError as e {
-    io.print("neg overflow", e)
+    caught = False
+} catch OverflowError {
+    caught = True
 }
+check(caught, "neg overflow")
+caught = False
 try {
     let x = mn / -1
-    io.print("div overflow NOT caught", x)
-} catch OverflowError as e {
-    io.print("div overflow", e)
+    caught = False
+} catch OverflowError {
+    caught = True
 }
+check(caught, "div overflow")
+caught = False
 try {
     let x = 2 ** 63
-    io.print("pow overflow NOT caught", x)
-} catch OverflowError as e {
-    io.print("pow overflow", e)
+    caught = False
+} catch OverflowError {
+    caught = True
 }
+check(caught, "pow overflow")
 
 // 5) 位移语义与优先级
-io.print("shift", 1 << 4, 16 >> 2, -8 >> 1, -8 >> 100, 8 << 2 + 1, 1 + 2 << 3)
+check((1 << 4) == 16 and (16 >> 2) == 4, "shift basic")
+check((-8 >> 1) == -4 and (-8 >> 100) == -1, "shift negative")
+check((8 << 2 + 1) == 64 and (1 + 2 << 3) == 24, "shift precedence")
+caught = False
 try {
     let x = 1 << 63
-    io.print("shl overflow NOT caught", x)
-} catch OverflowError as e {
-    io.print("shl overflow", e)
+    caught = False
+} catch OverflowError {
+    caught = True
 }
+check(caught, "shl overflow")
+caught = False
 try {
     let x = 1 << -1
-    io.print("neg shift NOT caught", x)
-} catch ValueError as e {
-    io.print("neg shift", e)
+    caught = False
+} catch ValueError {
+    caught = True
 }
+check(caught, "neg shift")
 
-// 6) Decimal / Float 混合比较（DEC-003）：按 double 的最短往返十进制表示精确比较
-io.print("decfloat", pycp.Decimal("0.1") == 0.1,
-         pycp.Decimal("0.10000000000000001") == 0.1)
-io.print("decfloat2", pycp.Decimal("1.5") == 1.5,
-         pycp.Decimal("1.5") < 2.0, 2.0 > pycp.Decimal("1.5"),
-         pycp.Decimal("2") >= 2.0)
+// 6) Decimal / Float 混合比较（DEC-003）：按 double 的 "%.17g"（17 位有效
+//    数字，可往返但非最短）十进制表示精确比较。
+check((pycp.Decimal("0.1") == 0.1) == False, "decfloat 0.1")
+check(pycp.Decimal("0.10000000000000001") == 0.1, "decfloat 17g roundtrip")
+check(pycp.Decimal("1.5") == 1.5 and pycp.Decimal("1.5") < 2.0, "decfloat ordering")
+check(2.0 > pycp.Decimal("1.5") and pycp.Decimal("2") >= 2.0, "decfloat rhs")
 let nanf = pycp.Float("nan")
 let inff = pycp.Float("inf")
 let ninff = pycp.Float("-inf")
-io.print("decfloat3", pycp.Decimal("1") != nanf, pycp.Decimal("1") < nanf,
-         1.0 < inff, pycp.Decimal("1") < inff, pycp.Decimal("1") > ninff)
-io.print("decfloat4", pycp.Decimal("NaN") != 1.0, pycp.Decimal("NaN") < 1.0)
+check(pycp.Decimal("1") != nanf and (pycp.Decimal("1") < nanf) == False, "decfloat nan")
+check(1.0 < inff and pycp.Decimal("1") < inff and pycp.Decimal("1") > ninff, "decfloat inf")
+check(pycp.Decimal("NaN") != 1.0 and (pycp.Decimal("NaN") < 1.0) == False, "decimal nan")
 let zm = {}
 zm[0.0] = "z"
-io.print("zero-key", zm[-0.0], pycp.Float("-0.0") == 0.0)
+check(zm[-0.0] == "z" and (pycp.Float("-0.0") == 0.0), "zero key")
 
 io.print("NUMERIC SEMANTICS PASS")

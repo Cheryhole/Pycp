@@ -83,9 +83,11 @@ Object* Object::__get_attribute__(const std::string& name){
   if (name == "__name__") {
     return GetNameAttribute(this);
   }
-  // 0.1) 只读 __class__：返回所属类型类对象（注册表持有，Borrowed）。
+  // 0.1) 只读 __class__：返回所属类型类对象（Owned）。
   if (name == "__class__") {
-    return get_type_class();
+    Class* c = get_type_class();
+    Incref(c);
+    return c;
   }
   // 1) 先从成员字典中查找。
   auto it = members_.find(name);
@@ -94,14 +96,16 @@ Object* Object::__get_attribute__(const std::string& name){
     return it->second;
   }
   // 2) 方法表分派：命中本类型的「公开方法」（native != nullptr）时返回其
-  //    共享缓存的 Function（Borrowed；GetAttr 会包装成 BoundMethod）。
+  //    共享缓存的 Function（以 Owned 返回；GetAttr 负责包装 BoundMethod）。
   if (MethodTableFn table = method_table()) {
     if (Object* method = GetTableMethodFunction(table(), name)) {
+      Incref(method);
       return method;
     }
   }
   // 3) 魔术方法：回退到通用分派（可调用 C++ 虚方法）。非魔术方法名抛错。
   if (Object* magic = GetMagicMethodFunction(name)) {
+    Incref(magic);
     return magic;
   }
   throw AttributeError("Unsupported attribute access.");

@@ -538,6 +538,22 @@ Object* VM::execute(CodeObject* co,
 
 	std::vector<Object*> stack;
 	stack.reserve(64);
+	// 值栈 RAII：正常返回路径显式 clear；未处理异常跨帧传播/任意提前退出时
+	// 由析构统一 Decref 剩余元素，避免栈上中间值泄漏。
+	struct StackCleanup {
+		std::vector<Object*>& s;
+		explicit StackCleanup(std::vector<Object*>& stack_ref) : s(stack_ref) {}
+		~StackCleanup() { clear(); }
+		void clear() {
+			for (Object* v : s) {
+				if (v != nullptr) Decref(v);
+			}
+			s.clear();
+		}
+		StackCleanup(const StackCleanup&) = delete;
+		StackCleanup& operator=(const StackCleanup&) = delete;
+	};
+	StackCleanup stack_cleanup(stack);
 
 	// 参数落槽：实参已由 BytecodeFunction::invoke 的统一绑定内核按声明顺序
 	// 校验并补齐（缺参 / 多参 / 重复赋值均在彼处报错），此处只做线性落槽。
@@ -1259,12 +1275,12 @@ Object* VM::execute(CodeObject* co,
 				Object* ret = pop();
 				// 释放局部槽：被闭包捕获的槽位保留（由 ~Environment 释放）。
 				Pycp::Env::ReleaseFrame(env.get());
-				for (Object* v : stack) Decref(v);
+				stack_cleanup.clear();
 				return ret;
 			}
 			case Op::RETURN_NONE: {
 				Pycp::Env::ReleaseFrame(env.get());
-				for (Object* v : stack) Decref(v);
+				stack_cleanup.clear();
 				return None::instance;
 			}
 
@@ -1412,7 +1428,7 @@ Object* VM::execute(CodeObject* co,
 			}
 
 			case Op::HALT: {
-				for (Object* v : stack) Decref(v);
+				stack_cleanup.clear();
 				return None::instance;
 			}
 
@@ -1442,13 +1458,14 @@ Object* VM::execute(CodeObject* co,
 
 	// 正常走到代码末尾（无 RETURN）：同样按闭包捕获情况释放局部槽。
 	Pycp::Env::ReleaseFrame(env.get());
-	for (Object* v : stack) Decref(v);
+	stack_cleanup.clear();
 	return None::instance;
 	}
 	catch (const Exception& e) {
-		// 跨帧传播：追加本帧回溯（内层帧先入列，格式化时逆序输出为
-		// 「最外层在前」），并在消息缺少位置信息时补充当前调用点。异常类别
-		// 与回溯一并透传——否则按名 catch 与 try! 的回溯输出都会丢信息。
+		// 跨帧传播：先释放本帧局部槽与值栈（栈守卫兜底，这里显式确保
+		// 闭包保留之外的非捕获槽位及时归还），再追加回溯并透传异常。
+		Pycp::Env::ReleaseFrame(env.get());
+		stack_cleanup.clear();
 		Exception ne(e.error_name(),
 		             e.file.empty() ? cur_file() : e.file,
 		             e.file.empty() ? cur_line() : e.lineno,
@@ -1597,9 +1614,11 @@ void BytecodeFunction::set_defaults(const std::vector<Object*>& vals) {
 }
 
 void BytecodeFunction::foreach_ref(const std::function<void(Object*)>& visit) {
+	Function::foreach_ref(visit);
 	for (Object* d : defaults_) {
 		if (d != nullptr) visit(d);
 	}
+	if (captured) captured->foreach_ref(visit);
 }
 
 namespace {

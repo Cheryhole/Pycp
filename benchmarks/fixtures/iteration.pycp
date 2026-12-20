@@ -1,0 +1,13 @@
+// Benchmark fixture: iterator / element access.
+import io
+let items = []
+let i = 0
+loop if i < 20000 {
+    items.append(i)
+    i = i + 1
+}
+let total = 0
+for x in items {
+    total = total + x
+}
+io.print(total)

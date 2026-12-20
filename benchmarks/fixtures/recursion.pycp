@@ -1,0 +1,16 @@
+// Benchmark fixture: function calls, Environment allocation, integer ops.
+import io
+func work(n: Integer) -> Integer {
+    if n <= 0 {
+        return 1
+    }
+    return n + work(n - 1)
+}
+
+let i = 0
+let total = 0
+loop if i < 200 {
+    total = total + work(300)
+    i = i + 1
+}
+io.print(total)

@@ -1,6 +1,45 @@
 # Performance
 
-## Benchmark method
+## Standalone benchmark harness
+
+A runnable benchmark suite lives outside `tests/run.sh`:
+
+```sh
+python3 benchmarks/bench.py --runs 5
+```
+
+Fixtures in `benchmarks/fixtures/` match the table below. The harness reports
+median and minimum wall-clock milliseconds; it is intended for before/after
+comparison, not as a CI pass/fail gate.
+
+Current baseline (3 runs, 2026-12-20, single-thread VM; absolute numbers are
+machine-dependent):
+
+| Fixture | median ms |
+|---|---:|
+| `int_arith` | 310.6 |
+| `string_concat` | 18.7 |
+| `recursion` | 62.4 |
+| `iteration` | 40.8 |
+| `attr_call` | 66.2 |
+| `map_view` | 14.7 |
+
+Optimizations landed with this baseline:
+
+- `Map::lookup()` for views reads the attribute directly through the unified
+  Owned `GetAttr` path instead of rebuilding `member_pairs()` on every lookup
+  (`map_view` 24.4 ms → 14.7 ms in the same harness).
+- GC marking is iterative (explicit work stack) instead of recursive, so very
+  deep object graphs do not overflow the C++ stack.
+- Attributes returned by `Object`/`List`/`Map`/`FixedList`/`Instance` now use
+  one consistent Owned contract; `GetAttr` no longer double-increfs dynamic
+  members or methods, and no longer leaks when wrapping functions.
+
+Further candidates (Map view entry caching, VM argument packing, String concat
+buffering, bytecode dispatch, AOT direct calls) remain open and should be
+measured against this baseline before changing.
+
+## Historical benchmark method
 
 The historical benchmark suite is not part of the unified `tests/run.sh` suite.
 The numbers below were recorded with a temporary benchmark harness that ran each

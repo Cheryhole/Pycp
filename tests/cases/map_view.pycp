@@ -1,29 +1,43 @@
 // Map 视图（__map__）方法回归：keys/values/items/get/has/in/__equal__ 实时同步。
+// 使用 check() 断言，失败抛 RuntimeError 使进程非 0。
 import io
+from pycp.exceptions import RuntimeError, AttributeError
+
+func check(cond: Boolean, name: String) -> None {
+    if (cond == False) {
+        throw RuntimeError("TEST FAILED: " + name)
+    }
+}
 
 class Box {
     func __initialize__(self) {
         self.a = 1
         self.b = "x"
+        self.payload = [1, 2, 3]
+    }
+
+    func hello(self) {
+        return "hello"
     }
 }
 
 let b = Box()
 let v = b.__map__()
-io.print("keys", "a" in v.keys(), "b" in v.keys())
-io.print("get", v.get("a"), v.get("b"), v.get("missing", "def"))
-io.print("has", v.has("a"), "a" in v, v.has("nope"))
-io.print("sizes", v.values().length() > 0, v.items().length() > 0)
+check("a" in v.keys() and "b" in v.keys(), "keys")
+check(v.get("a") == 1 and v.get("b") == "x", "get")
+check(v.get("missing", "def") == "def", "get default")
+check(v.has("a") and "a" in v and v.has("nope") == False, "has/in")
+check(v.values().length() > 0 and v.items().length() > 0, "values/items")
 
 // 视图与材料化副本相等（方法项按数据成员比较）
 let cp = v.copy()
-io.print("eq copy", v == cp)
+check(v == cp, "eq copy")
 
 // 实时同步：owner 修改后视图可见；视图写回 owner
 b.c = 3
-io.print("live", v.get("c"), v.has("c"), "c" in v)
+check(v.get("c") == 3 and v.has("c") and "c" in v, "live sync")
 v["d"] = 4
-io.print("writeback", b.d)
+check(b.d == 4, "writeback")
 
 class Plain {
     func __initialize__(self) {
@@ -33,26 +47,61 @@ class Plain {
 }
 let p1 = Plain()
 let p2 = Plain()
-io.print("view eq view", p1.__map__() == p2.__map__())
+check(p1.__map__() == p2.__map__(), "view eq view")
 p2.y = 99
-io.print("view ne", p1.__map__() == p2.__map__())
+check((p1.__map__() == p2.__map__()) == False, "view ne")
 
 // 视图 remove/update/clear 均转发到 owner，嵌套与重复视图共享同一 owner。
 let v2 = b.__map__()
-io.print("remove", v.remove("a"), v.has("a") == False, v2.has("a") == False)
+check(v2.has("a"), "v2 has a")
+check(v.remove("a") == 1 and v.has("a") == False and v2.has("a") == False, "remove")
 v.update({"z": 9})
-io.print("update", b.z, v2.get("z"))
+check(b.z == 9 and v2.get("z") == 9, "update")
 let nested = v.__map__()
-io.print("nested", nested.has("b"), nested.get("z") == 9)
+check(nested.has("b") and nested.get("z") == 9, "nested")
+
+// 删除非永久对象：先取得强引用，删除后返回对象仍可安全访问。
+let payload = [10, 20, 30]
+b.payload = payload
+payload = None
+let removed_payload = v.remove("payload")
+check(removed_payload.length() == 3, "remove non-permanent length")
+check(removed_payload[1] == 20, "remove non-permanent value")
+check(v.has("payload") == False, "remove non-permanent state")
+
+// 方法成员只读：remove 给出明确异常，clear 跳过方法只清数据属性。
+let method_rejected = False
+try {
+    v.remove("hello")
+} catch AttributeError as e {
+    method_rejected = True
+}
+check(method_rejected, "remove method rejected")
+check(v.has("hello") and b.hello() == "hello", "method kept after remove")
+
+class ClearBox {
+    func __initialize__(self) {
+        self.value = 1
+        self.other = "s"
+    }
+    func hello(self) {
+        return "hi"
+    }
+}
+let cb = ClearBox()
+let cv = cb.__map__()
+cv.clear()
+check(cv.has("value") == False and cv.has("other") == False, "clear data fields")
+check(cv.has("hello") and cb.hello() == "hi", "clear keeps method")
 
 func make_escaped_view() -> Object {
     let tmp = Box()
     return tmp.__map__()
 }
 let escaped = make_escaped_view()
-io.print("owner lifetime", escaped.get("a"), escaped.get("b"))
+check(escaped.get("a") == 1 and escaped.get("b") == "x", "owner lifetime")
 
 v["b"] = "y"
-io.print("replace", v.get("b") == "y", b.b == "y")
+check(v.get("b") == "y" and b.b == "y", "replace")
 
 io.print("MAP VIEW PASS")

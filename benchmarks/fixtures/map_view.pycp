@@ -1,0 +1,22 @@
+// Benchmark fixture: Map view lookup/keys over an instance.
+import io
+class Box {
+    func __initialize__(self) {
+        self.a = 1
+        self.b = 2
+        self.c = 3
+    }
+    func hello(self) -> String {
+        return "hi"
+    }
+}
+
+let b = Box()
+let total = 0
+let i = 0
+loop if i < 3000 {
+    let v = b.__map__()
+    total = total + v.get("a") + v.get("b") + v.get("c")
+    i = i + 1
+}
+io.print(total)

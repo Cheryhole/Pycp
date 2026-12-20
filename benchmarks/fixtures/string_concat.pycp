@@ -1,0 +1,13 @@
+// Benchmark fixture: StringStream append / String allocation.
+import io
+import sstream
+
+let b = sstream.StringStream()
+let i = 0
+loop if i < 20000 {
+    b << "chunk-"
+    b << "value"
+    i = i + 1
+}
+let s = b.str()
+io.print(s.length())

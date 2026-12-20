@@ -234,6 +234,7 @@ Object* RangeIterator::__inspect__() {
 }
 
 void RangeIterator::foreach_ref(const std::function<void(Object*)>& visit) {
+	Object::foreach_ref(visit);
 	if (source_ != nullptr) visit(source_);
 }
 

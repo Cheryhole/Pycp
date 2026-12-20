@@ -1,20 +1,32 @@
 // STR-001/STR-002 回归：字符串内嵌 NUL 与字节语义（docs/strings.md）。
+// 使用 check() 断言，失败抛 RuntimeError 使进程非 0。
 import io
 import pycp
+from pycp.exceptions import RuntimeError
+
+func check(cond: Boolean, name: String) -> None {
+    if (cond == False) {
+        throw RuntimeError("TEST FAILED: " + name)
+    }
+}
 
 // 1) NUL 在字面量/拼接/长度/下标/切片/查找/替换/分割中保留
 let s = "a\0b"
-io.print("nul", s.length(), s[1] == "\0", s.substr(1, 2).length(),
-         s.find("\0"), "\0" in s)
+check(s.length() == 3 and s[1] == "\0", "nul literal")
+check(s.substr(1, 2) == "\0" and s.substr(1, 3) == "\0b", "nul substr")
+check(s.find("\0") == 1, "nul find")
+check("\0" in s, "nul contains")
 let t = "x" + "\x00" + "y"
-io.print("nul2", t.length(), t.find("\x00"), t.replace("\x00", "-"))
+check(t.length() == 3 and t.find("\x00") == 1, "nul concat")
+check(t.replace("\x00", "-") == "x-y", "nul replace")
 let parts = "p\0q\0r".split("\0")
-io.print("nul3", parts.length(), parts[0], parts[2])
-io.print("nul4", ("a\0b").__raw_string__().length() > 0)
+check(parts.length() == 3 and parts[0] == "p" and parts[2] == "r", "nul split")
+check(("a\0b").__raw_string__().length() > 0, "nul raw_string")
 
 // 2) UTF-8 按字节计（不是码点）
-io.print("utf8", "你好".length(), "\u4f60".length(), "\u4f60" == "你")
-io.print("utf8b", "你好"[0] == "\xE4", "你好".substr(0, 3) == "你")
-io.print("utf8c", "你好".find("\u597d"))
+check("你好".length() == 6 and "\u4f60".length() == 3, "utf8 byte length")
+check("\u4f60" == "你" and "你好"[0] == "\xE4", "utf8 literal/index")
+check("你好".substr(0, 3) == "你", "utf8 substr")
+check("你好".find("\u597d") == 3, "utf8 find")
 
 io.print("STRING NUL PASS")

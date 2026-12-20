@@ -86,6 +86,7 @@ Object* None::__inspect__() {
 }
 
 void None::foreach_ref(const std::function<void(Object*)>& visit){
+	Object::foreach_ref(visit);
 	if (none_str_ != nullptr) visit(none_str_);
 }
 

@@ -1,9 +1,19 @@
 // 永久对象与转换构造循环的脚本侧回归（GC 内部断言在 gc_selftest.cpp）。
+// 使用 check() 断言，失败抛 RuntimeError 使进程非 0。
 import io
 import pycp
+from pycp.exceptions import RuntimeError
+
+func check(cond: Boolean, name: String) -> None {
+    if (cond == False) {
+        throw RuntimeError("TEST FAILED: " + name)
+    }
+}
 
 // 1) 永久对象字符串化（None / Ellipsis / 小整数）
-io.print("perm", pycp.String(None), pycp.String(...), pycp.String(5))
+check(pycp.String(None) == "None", "None string")
+check(pycp.String(...) == "Ellipsis", "Ellipsis string")
+check(pycp.String(5) == "5", "small int string")
 
 // 2) 转换构造循环（OWN-001：转换临时对象必须被释放，不得泄漏）
 let i = 0
@@ -11,8 +21,10 @@ loop if i < 2000 {
     let a = pycp.Integer(pycp.Float(1.5))
     let b = pycp.Float(pycp.Integer(10))
     let c = pycp.String(pycp.Integer(100))
+    check(a == 1 and b == 10.0 and c == "100", "conversion values")
     i = i + 1
 }
-io.print("conv", pycp.Float(pycp.Integer(10)), pycp.String(pycp.Integer(100)))
+check(pycp.Float(pycp.Integer(10)) == 10.0, "conversion final")
+check(pycp.String(pycp.Integer(100)) == "100", "conversion final string")
 
 io.print("GC LIFECYCLE PASS")
