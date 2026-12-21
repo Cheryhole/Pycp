@@ -84,11 +84,15 @@ private:
 	// 时暂存的 Owned 引用，供返回的 Borrowed 指针在本次调用期间有效。
 	mutable std::vector<Object*> view_cache_;
 
+	// 释放并清空视图缓存。所有会改变视图映射关系的操作在完成自身工作后
+	// 必须调用；清理前不得继续使用缓存中的 Borrowed 指针。
+	void clear_view_cache() const;
+
 public:
 	Map();
 	~Map() override;
 
-	// 静态工厂：创建空 Map（返回 Owned，refcount=1）。
+	// 静态工厂：创建空 Map（返回 Owned，refcount_=1）。
 	static Map* New();
 
 	// 静态工厂：创建绑定 owner 的成员字典视图（owner 被引用，返回 Owned）。
@@ -97,21 +101,29 @@ public:
 	// 元素个数（视图模式返回 owner 合并成员数）。
 	std::size_t size() const;
 
-	// 键列表（返回 Owned FixedList，refcount=1；不可变快照）：
+	// 键列表（返回 Owned FixedList，refcount_=1；不可变快照）：
 	//   - 普通 Map：items_ 的全部键（顺序为哈希表序）
 	//   - 视图模式：owner_ 的成员名（String），顺序与 member_pairs() 一致
 	FixedList* keys() const;
 
-	// 浅拷贝（返回 Owned Map，refcount=1）：
+	// 浅拷贝（返回 Owned Map，refcount_=1）：
 	//   - 普通 Map：复制 items_ 的键值对（键/值各自 Incref）
 	//   - 视图模式：按 owner_ 的成员材料化为独立 Map（不再同步 owner）
 	Map* copy_shallow() const;
 
 	// —— 供方法表实现使用的访问器/操作（针对普通 Map；视图模式 items_ 为空）——
 	// 键值对只读视图（Borrowed 键/值指针）。
+	// 契约：下一次 entries()/lookup()、任意缓存失效操作或 view 析构后，
+	// 返回的指针全部失效；需要跨调用保存时必须改用 entries_owned()。
 	std::vector<std::pair<Object*, Object*>> entries() const;
 	// 查找：命中写 *found=true 返回 Borrowed 值；未命中 *found=false 返回 nullptr。
+	// 契约：下一次查询、任意缓存失效操作或 view 析构后，返回指针失效；
+	// 需要跨调用保存时必须改用 lookup_owned()。
 	Object* lookup(Object* key, bool* found) const;
+	// Owned 快照：返回独立强引用，调用方负责逐一 Decref()。
+	std::vector<std::pair<Object*, Object*>> entries_owned() const;
+	// Owned 查询：命中时返回独立强引用，调用方负责 Decref()。
+	Object* lookup_owned(Object* key, bool* found) const;
 	// 删除并返回被删值（Owned，引用自表转移）；未命中返回 nullptr。
 	Object* remove_item(Object* key);
 	// 清空并释放全部键值引用。

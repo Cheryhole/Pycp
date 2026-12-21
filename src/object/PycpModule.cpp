@@ -87,7 +87,7 @@ Class* Module::set_type(const char* name, PycpCFunction ctor,
 		throw TypeError("set_type: name must be non-null.");
 	}
 
-	// 1) 创建类型对象（普通 Class 或内置类型类），Owned（refcount=1）。
+	// 1) 创建类型对象（普通 Class 或内置类型类），Owned（refcount_=1）。
 	Class* cls = (ctor != nullptr)
 		? static_cast<Class*>(Pycp::New<BuiltinTypeClass>(name, ctor))
 		: static_cast<Class*>(Pycp::New<Class>(name));
@@ -100,7 +100,7 @@ Class* Module::set_type(const char* name, PycpCFunction ctor,
 		for (const MethodEntry& e : table()) {
 			Function* fn = (e.native != nullptr)
 				? Pycp::New<Function>(e.name, e.native)
-				: static_cast<Function*>(GetMagicMethodFunction(e.name));
+				: static_cast<Function*>(get_magic_method_function(e.name));
 			if (fn == nullptr) continue;
 			fn->set_owner_class(cls);
 			cls->add_method(e.name, fn);
@@ -304,7 +304,7 @@ Object* Module::__get_attribute__(const std::string& name) {
 		//    属性访问调用 __inspect__ 等内建魔术方法。将其包装为
 		//    BoundMethod（self = 模块对象），使调用时 receiver 自动绑定，
 		//    与 GetAttr 的 Module 分支（不绑定普通模块函数）区分开。
-		if (Object* magic = GetMagicMethodFunction(name)) {
+		if (Object* magic = get_magic_method_function(name)) {
 			if (Function* fn = dynamic_cast<Function*>(magic)) {
 				return Pycp::New<BoundMethod>(this, fn);
 			}
@@ -355,24 +355,24 @@ Object* Module::__inspect__() {
 	// 成员字典 members_ 名 + 命名空间中可被外部访问的公开名称 +
 	// 模块支持的魔术方法（定型为 FixedList）。
 	std::vector<Object*> names;
-	for (const auto& kv : members_) CollectUniqueName(names, kv.first);
+	for (const auto& kv : members_) collect_unique_name(names, kv.first);
 	for (const auto& kv : namespace_) {
 		if (kv.second == nullptr) continue;
 		// 与 __get_attribute__ 过滤一致：仅以绑定级属性判定。
 		if (binding_attrs(kv.first).priv) continue;
-		CollectUniqueName(names, kv.first);
+		collect_unique_name(names, kv.first);
 	}
 	// Module 豁免 __get_attribute__/__set_attribute__/__delete_attribute__，
 	// 仅暴露其真实支持的魔术方法。
-	CollectUniqueName(names, "__string__");
-	CollectUniqueName(names, "__raw_string__");
-	CollectUniqueName(names, "__equal__");
-	CollectUniqueName(names, "__not_equal__");
-	CollectUniqueName(names, "__hash__");
-	CollectUniqueName(names, "__boolean__");
-	CollectUniqueName(names, "__inspect__");
-	CollectUniqueName(names, "__name__");
-	CollectUniqueName(names, "__class__");
+	collect_unique_name(names, "__string__");
+	collect_unique_name(names, "__raw_string__");
+	collect_unique_name(names, "__equal__");
+	collect_unique_name(names, "__not_equal__");
+	collect_unique_name(names, "__hash__");
+	collect_unique_name(names, "__boolean__");
+	collect_unique_name(names, "__inspect__");
+	collect_unique_name(names, "__name__");
+	collect_unique_name(names, "__class__");
 	return FixedList::New(names);
 }
 

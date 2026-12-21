@@ -20,7 +20,7 @@ class PYCP_API String : public Object{
 
 		std::string get_value() const;
 
-		// 静态工厂：从 C 字符串构造 String（返回 Owned，refcount=1；遇 NUL 截断，
+		// 静态工厂：从 C 字符串构造 String（返回 Owned，refcount_=1；遇 NUL 截断，
 		// 适用于 C API / 命令行等零结尾外部边界）。
 		static Object* FromCString(const char* value);
 		// 静态工厂：长度感知构造（二进制安全，保留内嵌 NUL；内部路径统一用此）。

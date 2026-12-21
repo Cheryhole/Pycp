@@ -9,7 +9,7 @@ header.
 - Arguments to `PycpCAPI_*` functions are **borrowed**.
 - Returned `Pycp_Result.value` is **owned**: release it with
   `PycpCAPI_Discard` or `PycpCAPI_Decref`.
-- `PycpCapi.hpp` wraps results in RAII `Pycp::Capi::Handle` and rethrows matching
+- `PycpCApiCpp.hpp` wraps results in RAII `Pycp::Capi::Handle` and rethrows matching
   Pycp exceptions for generated C++.
 
 ```c

@@ -26,7 +26,7 @@ class PYCP_API Float : public Object{
 
 		double get_value() const;
 
-		// 静态工厂：从 double 构造 Float（返回 Owned，refcount=1）。
+		// 静态工厂：从 double 构造 Float（返回 Owned，refcount_=1）。
 		static Object* FromDouble(double value);
 
 		Object* __integer__() override;

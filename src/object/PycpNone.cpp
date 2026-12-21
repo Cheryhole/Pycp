@@ -28,7 +28,7 @@ void None::Finalize(){
 
 None::None() : Object("None"){
 	set_type_info(PycpTypeId::None, PycpTypeFlag::Hashable);
-	// New<String> 返回 Owned（refcount=1），直接由成员持有；不可再 Incref，
+	// New<String> 返回 Owned（refcount_=1），直接由成员持有；不可再 Incref，
 	// 否则析构只 Decref 一次会泄漏一个 String（GC-002 生命周期回归）。
 	none_str_ = New<String>("None");
 }
@@ -82,7 +82,7 @@ Object* None::__inspect__() {
 		"__get_attribute__", "__set_attribute__", "__delete_attribute__",
 		"__inspect__", "__class__",
 	};
-	return BuildNameList(names);
+	return build_name_list(names);
 }
 
 void None::foreach_ref(const std::function<void(Object*)>& visit){

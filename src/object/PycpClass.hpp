@@ -75,7 +75,7 @@ public:
 	explicit Class(const std::string& name);
 	~Class() override;
 
-	// 静态工厂：创建指定名字的类对象（返回 Owned，refcount=1）。
+	// 静态工厂：创建指定名字的类对象（返回 Owned，refcount_=1）。
 	static Class* New(const std::string& name);
 
 	// 静态操作：添加方法（与旧 ABI 自由函数语义一致）。
@@ -117,7 +117,7 @@ public:
 	// 枚举全部方法名（供继承复制父类方法到子类）。
 	std::vector<std::string> method_names() const;
 
-	// 类自身属性访问（方法查找）。
+	// 类自身属性访问。契约：所有路径返回 Owned；调用方负责 Decref()。
 	Object* __get_attribute__(const std::string& name) override;
 
 	// 类的字符串表示：<class "name">。
@@ -192,7 +192,7 @@ public:
 	explicit Instance(Class* cls);
 	~Instance() override;
 
-	// 静态工厂：创建指定类的实例（返回 Owned，refcount=1）。
+	// 静态工厂：创建指定类的实例（返回 Owned，refcount_=1）。
 	static Instance* New(Class* cls);
 
 	Class* get_class() const { return cls_; }
@@ -219,7 +219,7 @@ public:
 	// 供 __map__ 视图遍历/字符串化使用。
 	std::vector<std::pair<std::string, Object*>> member_pairs() const override;
 
-	// 取绑定方法：新建 BoundMethod（Owned，refcount=1）。
+	// 取绑定方法：新建 BoundMethod（Owned，refcount_=1）。
 	//   仅当 name 为类方法时有效，否则返回 nullptr。
 	Object* get_bound_method(const std::string& name);
 

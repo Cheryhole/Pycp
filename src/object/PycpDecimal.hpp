@@ -47,7 +47,7 @@ class PYCP_API Decimal : public Object{
 		// 科学计数法字符串（mpd_to_sci）。
 		std::string to_string() const;
 
-		// 静态工厂：从字符串构造 Decimal（返回 Owned，refcount=1）。
+		// 静态工厂：从字符串构造 Decimal（返回 Owned，refcount_=1）。
 		static Object* FromString(const std::string& value);
 
 		Object* __integer__() override;

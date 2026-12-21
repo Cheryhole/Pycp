@@ -6,8 +6,8 @@
 //
 // 设计（混合方案，见路线图第 2 / 18 步）：
 //   1. 引用计数 (RC) 为主：
-//        - 每个对象对象头内含 refcount，创建时 =1（Owned 语义）
-//        - Incref / Decref 维护引用，refcount==0 即释放
+//        - 每个对象对象头内含 refcount_，创建时 =1（Owned 语义）
+//        - Incref / Decref 维护引用，refcount_==0 即释放
 //        - 释放确定性好、对 Native Compiler 友好
 //   2. 标记-清除 (Cycle GC) 兜底：
 //        - 维护 root 集合（全局对象、调用栈局部、显式 AddRoot）
@@ -32,8 +32,8 @@
 namespace Pycp {
 
 // 引用计数操作（唯一合法的引用维护入口）
-//   Incref : refcount++（传入 nullptr 安全忽略）
-//   Decref : refcount--；归零时递归 Decref 子引用并 delete
+//   Incref : refcount_++（传入 nullptr 安全忽略）
+//   Decref : refcount_--；归零时递归 Decref 子引用并 delete
 PYCP_API void Incref(Object* obj);
 PYCP_API void Decref(Object* obj);
 
@@ -120,7 +120,7 @@ PYCP_API std::size_t LiveCount();
 
 } // namespace GC
 
-// 统一分配辅助：构造即 refcount=1 并登记（Owned）
+// 统一分配辅助：构造即 refcount_=1 并登记（Owned）
 //   用法：auto* p = New<Integer>(42);
 template <typename T, typename... Args>
 T* New(Args&&... args) {

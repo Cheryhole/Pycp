@@ -302,9 +302,9 @@ Object* FixedList::__map__() {
 Object* FixedList::__inspect__() {
 	// 收集基类 members_ 名 + 方法表方法名 + 通用属性名，定型为 FixedList。
 	std::vector<Object*> names;
-	for (const auto& kv : members_) CollectUniqueName(names, kv.first);
-	for (const MethodEntry& e : FixedList_method_table()) CollectUniqueName(names, e.name);
-	for (const std::string& n : CommonInspectNames()) CollectUniqueName(names, n);
+	for (const auto& kv : members_) collect_unique_name(names, kv.first);
+	for (const MethodEntry& e : FixedList_method_table()) collect_unique_name(names, e.name);
+	for (const std::string& n : common_inspect_names()) collect_unique_name(names, n);
 	return FixedList::New(names);
 }
 
@@ -335,7 +335,7 @@ Object* FixedList::__raw_string__() {
 Object* FixedList::__get_attribute__(const std::string& name) {
 	// 0) 内建只读属性 __name__：返回类型名对应的 String。
 	if (name == "__name__") {
-		return GetNameAttribute(this);
+		return get_name_attribute(this);
 	}
 	// 0.1) 只读 __class__：返回类型类对象（Owned）。
 	if (name == "__class__") {
@@ -358,12 +358,12 @@ Object* FixedList::__get_attribute__(const std::string& name) {
 		return length_fn_;
 	}
 	// 2.1) 方法表分派：本类型的公开方法。
-	if (Object* method = GetTableMethodFunction(FixedList_method_table(), name)) {
+	if (Object* method = get_table_method_function(FixedList_method_table(), name)) {
 		Incref(method);
 		return method;
 	}
 	// 3) 魔术方法：回退到通用分派。
-	if (Object* magic = GetMagicMethodFunction(name)) {
+	if (Object* magic = get_magic_method_function(name)) {
 		Incref(magic);
 		return magic;
 	}

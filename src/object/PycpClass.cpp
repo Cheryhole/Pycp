@@ -243,24 +243,28 @@ Class* Class::get_type_class() {
 	return oc != nullptr ? oc : LookupTypeClass("Object");
 }
 
+// 契约：所有路径均返回 Owned；调用方负责 Decref()。
+// 这里统一增持，避免与 GetAttr() 的 Class 分支产生混合所有权。
 Object* Class::__get_attribute__(const std::string& name) {
 	// 0) 内建只读属性 __name__：返回类型名（type_name()）对应的 String。
 	if (name == "__name__") {
-		return GetNameAttribute(this);
+		return get_name_attribute(this); // Owned
 	}
 	// 0.1) 只读 __class__：返回 pycp.Object（类对象的类型）。
 	if (name == "__class__") {
-		return get_type_class(); // Borrowed（pycp.Object 由注册表 root 持有）
+		Object* type_class = get_type_class(); // Borrowed（注册表 root 持有）
+		if (type_class != nullptr) Incref(type_class);
+		return type_class; // Owned
 	}
 	// 1) 先从成员字典中查找（支持动态 set attribute）。
-	auto itm = members_.find(name);
-	if (itm != members_.end() && itm->second != nullptr) {
-		Incref(itm->second);
-		return itm->second;
+	auto member_it = members_.find(name);
+	if (member_it != members_.end() && member_it->second != nullptr) {
+		Incref(member_it->second);
+		return member_it->second; // Owned
 	}
 	// 2) 查找方法。
-	Function* fn = find_method(name);
-	if (fn != nullptr) {
+	Function* method = find_method(name); // Borrowed
+	if (method != nullptr) {
 		// 可见性检查：外部访问 private 方法抛 AttributeError。
 		// 类内部 self 调用经 internal_access（depth>0）放行，与 Instance 一致。
 		if (method_is_private(name) && internal_access_depth() == 0) {
@@ -272,17 +276,18 @@ Object* Class::__get_attribute__(const std::string& name) {
 		if (name == "__init_defaults__" && internal_access_depth() == 0) {
 			throw AttributeError("'" + name + "' is internal and not accessible.");
 		}
-		return fn;
+		Incref(method);
+		return method; // Owned
 	}
 	// 3) 回退到魔术方法分派（如 __inspect__/__string__ 等），让
 	//    Class.__inspect__()、Class.__string__() 等可经魔术方法调用，
 	//    而不仅依赖注册到 methods_ 的普通方法。
-	if (Pycp::IsMagicMethodName(name)) {
-		Function* magic = static_cast<Function*>(Pycp::GetMagicMethodFunction(name));
+	if (Pycp::is_magic_method_name(name)) {
+		Function* magic = static_cast<Function*>(Pycp::get_magic_method_function(name));
 		if (magic != nullptr) {
 			// 类对象上的魔术方法不绑定 self（Class 非实例），直接返回 Function。
 			Incref(magic);
-			return magic;
+			return magic; // Owned
 		}
 	}
 	throw AttributeError("class '" + name_ + "' has no attribute '" + name + "'");
@@ -328,21 +333,21 @@ Object* Class::__boolean__() {
 Object* Class::__inspect__() {
 	// 返回类的字段声明名 + 方法名 + 通用成员（定型为 FixedList）。
 	std::vector<Object*> names;
-	for (const auto& kv : members_) CollectUniqueName(names, kv.first);
+	for (const auto& kv : members_) collect_unique_name(names, kv.first);
 	// 类字段声明（如 mem1/mem2/mem3），过滤 private。
 	for (const auto& n : get_member_names()) {
 		if (member_is_private(n)) continue;
-		CollectUniqueName(names, n);
+		collect_unique_name(names, n);
 	}
 	// 类方法名（如 a/__initialize__），过滤 private 与 internal 的
 	// __init_defaults__（内部字段初始化方法，不暴露到 pycp 代码）。
 	for (const auto& n : method_names()) {
 		if (method_is_private(n)) continue;
 		if (n == "__init_defaults__") continue;
-		CollectUniqueName(names, n);
+		collect_unique_name(names, n);
 	}
 	// 类对象的类型属性 __class__（只读，dir 可见）。
-	CollectUniqueName(names, "__class__");
+	collect_unique_name(names, "__class__");
 	return FixedList::New(names);
 }
 
@@ -462,7 +467,7 @@ Class* Instance::get_type_class() {
 Object* Instance::__get_attribute__(const std::string& name) {
 	// 0) 内建只读属性 __name__：返回类型名（type_name()）对应的 String。
 	if (name == "__name__") {
-		return GetNameAttribute(this);
+		return get_name_attribute(this);
 	}
 	// 0.1) 只读 __class__：返回所属类对象 cls_（Owned）。
 	if (name == "__class__") {
@@ -509,7 +514,7 @@ Object* Instance::__get_attribute__(const std::string& name) {
 		return bm; // Owned BoundMethod
 	}
 	// 3) 魔术方法：回退到通用分派（转发到类同名魔术方法）。
-	if (Object* magic = GetMagicMethodFunction(name)) {
+	if (Object* magic = get_magic_method_function(name)) {
 		Incref(magic);
 		return magic;
 	}
@@ -536,8 +541,8 @@ Object* Instance::get_bound_method(const std::string& name) {
 Object* Instance::__inspect__() {
 	// 字段名 + 类方法名 + 通用成员（定型为 FixedList）。
 	std::vector<Object*> names;
-	for (const auto& kv : members_) CollectUniqueName(names, kv.first);
-	for (const auto& kv : fields_) CollectUniqueName(names, kv.first);
+	for (const auto& kv : members_) collect_unique_name(names, kv.first);
+	for (const auto& kv : fields_) collect_unique_name(names, kv.first);
 	if (cls_ != nullptr) {
 		for (const auto& m : cls_->method_names()) {
 			// 过滤 private 方法（与 Class::__inspect__ 一致），
@@ -545,11 +550,11 @@ Object* Instance::__inspect__() {
 			if (cls_->method_is_private(m)) continue;
 			// 过滤 internal 的 __init_defaults__，不暴露到 pycp 代码。
 			if (m == "__init_defaults__") continue;
-			CollectUniqueName(names, m);
+			collect_unique_name(names, m);
 		}
 	}
 	// 实例的类型属性 __class__（只读，dir 可见）。
-	CollectUniqueName(names, "__class__");
+	collect_unique_name(names, "__class__");
 	return FixedList::New(names);
 }
 
@@ -614,7 +619,7 @@ namespace {
 // self->__string__()），造成无限递归。
 bool is_default_magic_impl(Function* fn, const char* magic_name) {
 	if (fn == nullptr) return false;
-	if (fn == static_cast<Function*>(GetMagicMethodFunction(magic_name))) {
+	if (fn == static_cast<Function*>(get_magic_method_function(magic_name))) {
 		return true;
 	}
 	Class* owner = fn->get_owner_class();

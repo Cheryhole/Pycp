@@ -123,7 +123,7 @@ constexpr const char* ANONYMOUS_FUNCTION = "@anonymous"; // 匿名函数内部�
 constexpr const char* ANONYMOUS_CLASS    = "@anonymous"; // 匿名类内部名
 
 // GC 策略开关
-//   PYCP_GC_RC       : 引用计数（默认开启，refcount==0 立即释放）
+//   PYCP_GC_RC       : 引用计数（默认开启，refcount_==0 立即释放）
 //   PYCP_GC_CYCLE    : 标记-清除兜底（处理循环引用，由 GC::Collect 触发）
 #ifndef PYCP_GC_RC
 	#define PYCP_GC_RC 1

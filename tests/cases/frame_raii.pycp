@@ -1,0 +1,34 @@
+import io
+import pycp.exceptions
+from pycp.exceptions import ValueError, RuntimeError
+
+func make_adder(k) {
+    func add(v) {
+        if v < 0 {
+            throw ValueError("negative")
+        }
+        return v + k
+    }
+    return add
+}
+
+func deep(n) {
+    if n == 0 {
+        throw RuntimeError("deep")
+    }
+    return deep(n - 1)
+}
+
+let adder = make_adder(10)
+io.print("ok", adder(1))
+try {
+    adder(-1)
+} catch ValueError as e {
+    io.print("caught", e.message)
+}
+try {
+    deep(5)
+} catch RuntimeError as e {
+    io.print("deep", e.message)
+}
+io.print("FRAME RAII PASS")

@@ -171,11 +171,11 @@ std::unordered_map<PycpCFunction, Function*>& table_method_cache() {
 
 } // anonymous namespace
 
-bool IsMagicMethodName(const std::string& name) {
+bool is_magic_method_name(const std::string& name) {
 	return find_magic_thunk(name) != nullptr;
 }
 
-Object* GetMagicMethodFunction(const std::string& name) {
+Object* get_magic_method_function(const std::string& name) {
 	const MagicThunk* t = find_magic_thunk(name);
 	if (t == nullptr) return nullptr;
 	auto& cache = magic_cache();
@@ -187,11 +187,11 @@ Object* GetMagicMethodFunction(const std::string& name) {
 	return f;
 }
 
-Object* GetTableMethodFunction(const std::vector<MethodEntry>& table,
+Object* get_table_method_function(const std::vector<MethodEntry>& table,
                                const std::string& name) {
 	for (const MethodEntry& e : table) {
 		// 仅「公开方法」参与属性访问分派；魔术方法（native == nullptr）
-		// 继续走 GetMagicMethodFunction 的统一 thunk。
+		// 继续走 get_magic_method_function 的统一 thunk。
 		if (e.native == nullptr || name != e.name) continue;
 		auto& cache = table_method_cache();
 		auto it = cache.find(e.native);
@@ -204,7 +204,7 @@ Object* GetTableMethodFunction(const std::vector<MethodEntry>& table,
 	return nullptr;
 }
 
-Object* BuildNameList(const std::vector<std::string>& names) {
+Object* build_name_list(const std::vector<std::string>& names) {
 	// 返回 FixedList（不可变名称列表）。
 	std::vector<Object*> objs;
 	objs.reserve(names.size());
@@ -214,7 +214,7 @@ Object* BuildNameList(const std::vector<std::string>& names) {
 	return FixedList::New(objs);
 }
 
-const std::vector<std::string>& CommonInspectNames() {
+const std::vector<std::string>& common_inspect_names() {
 	// 仅含「非方法」的通用属性名；方法名由各类型方法表提供并已枚举。
 	static const std::vector<std::string> names = {
 		"__class__",
@@ -222,7 +222,7 @@ const std::vector<std::string>& CommonInspectNames() {
 	return names;
 }
 
-void CollectUniqueName(std::vector<Object*>& out, const std::string& name) {
+void collect_unique_name(std::vector<Object*>& out, const std::string& name) {
 	for (Object* o : out) {
 		if (o != nullptr && IsType(o, PycpTypeId::String) &&
 		    static_cast<String*>(o)->get_value() == name) {
@@ -232,7 +232,7 @@ void CollectUniqueName(std::vector<Object*>& out, const std::string& name) {
 	out.push_back(String::FromString(name));
 }
 
-Object* GetNameAttribute(Object* receiver) {
+Object* get_name_attribute(Object* receiver) {
 	// 属性访问 __name__：返回该对象类型名（type_name()）对应的 String。
 	// 返回 Owned 引用（新创建 String），由调用方管理。
 	return String::FromString(receiver->type_name());

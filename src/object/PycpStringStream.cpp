@@ -4,7 +4,7 @@
 #include "object/PycpInteger.hpp"
 #include "object/PycpBoolean.hpp"
 #include "object/PycpFixedList.hpp"
-#include "object/PycpMagic.hpp"      // CollectUniqueName / CommonInspectNames
+#include "object/PycpMagic.hpp"      // collect_unique_name / common_inspect_names
 #include "object/PycpExtension.hpp" // 参数规范框架
 
 #include <string>
@@ -123,9 +123,9 @@ Object* StringStream::__hash__() {
 Object* StringStream::__inspect__() {
 	// 定型为 FixedList。
 	std::vector<Object*> names;
-	for (const auto& kv : members_) CollectUniqueName(names, kv.first);
-	for (const MethodEntry& e : StringStream_method_table()) CollectUniqueName(names, e.name);
-	for (const std::string& n : CommonInspectNames()) CollectUniqueName(names, n);
+	for (const auto& kv : members_) collect_unique_name(names, kv.first);
+	for (const MethodEntry& e : StringStream_method_table()) collect_unique_name(names, e.name);
+	for (const std::string& n : common_inspect_names()) collect_unique_name(names, n);
 	return FixedList::New(names);
 }
 

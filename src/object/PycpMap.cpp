@@ -40,8 +40,13 @@ Object* _map_values(Object* self, FixedList* args, Map* kwargs) {
 	spec.Bind(args, kwargs);
 	Map* m = static_cast<Map*>(self);
 	List* out = Pycp::New<List>();
-	for (const auto& kv : m->entries()) {
-		if (kv.second != nullptr) out->append(kv.second);   // Borrowed
+	std::vector<std::pair<Object*, Object*>> snapshot = m->entries_owned();
+	for (const auto& kv : snapshot) {
+		if (kv.second != nullptr) {
+			out->append(kv.second); // List::append 增持
+			Decref(kv.second);      // 释放快照引用
+		}
+		if (kv.first != nullptr) Decref(kv.first);
 	}
 	return out;
 }
@@ -51,13 +56,16 @@ Object* _map_items(Object* self, FixedList* args, Map* kwargs) {
 	spec.Bind(args, kwargs);
 	Map* m = static_cast<Map*>(self);
 	List* out = Pycp::New<List>();
-	for (const auto& kv : m->entries()) {
+	std::vector<std::pair<Object*, Object*>> snapshot = m->entries_owned();
+	for (const auto& kv : snapshot) {
 		std::vector<Object*> pair;
 		if (kv.first != nullptr) { Incref(kv.first); pair.push_back(kv.first); }
 		if (kv.second != nullptr) { Incref(kv.second); pair.push_back(kv.second); }
 		FixedList* fl = FixedList::New(pair);   // 接管元素引用
 		out->append(fl);
 		Decref(fl);
+		if (kv.first != nullptr) Decref(kv.first);
+		if (kv.second != nullptr) Decref(kv.second);
 	}
 	return out;
 }
@@ -69,10 +77,9 @@ Object* _map_get(Object* self, FixedList* args, Map* kwargs) {
 	Extension::ArgResult r = spec.Bind(args, kwargs);
 	Map* m = static_cast<Map*>(self);
 	bool found = false;
-	Object* v = m->lookup(r["key"], &found);
+	Object* v = m->lookup_owned(r["key"], &found);
 	if (found && v != nullptr) {
-		Incref(v);
-		return v;
+		return v; // Owned
 	}
 	Object* d = r["default"];
 	if (d == nullptr) return None::instance;
@@ -85,7 +92,7 @@ Object* _map_has(Object* self, FixedList* args, Map* kwargs) {
 		"has", { Extension::Arg::Required("key") });
 	Extension::ArgResult r = spec.Bind(args, kwargs);
 	bool found = false;
-	static_cast<Map*>(self)->lookup(r["key"], &found);
+	OwnedObject value(static_cast<Map*>(self)->lookup_owned(r["key"], &found));
 	return found ? Boolean::True() : Boolean::False();
 }
 
@@ -107,8 +114,11 @@ Object* _map_update(Object* self, FixedList* args, Map* kwargs) {
 		throw TypeError("update(): 'other' must be a Map.");
 	}
 	Map* m = static_cast<Map*>(self);
-	for (const auto& kv : static_cast<Map*>(o)->entries()) {
+	std::vector<std::pair<Object*, Object*>> snapshot = static_cast<Map*>(o)->entries_owned();
+	for (const auto& kv : snapshot) {
 		m->put_item(kv.first, kv.second);
+		if (kv.first != nullptr) Decref(kv.first);
+		if (kv.second != nullptr) Decref(kv.second);
 	}
 	return None::instance;
 }
@@ -130,7 +140,7 @@ Object* _map_copy(Object* self, FixedList* args, Map* kwargs) {
 
 // Map 全部方法的方法表（公开方法 length/keys + 全部魔术方法）。
 // 公开方法指向本文件 anonymous namespace 内的实现；魔术方法 native 为
-// nullptr，注册时经 GetMagicMethodFunction 统一分派。
+// nullptr，注册时经 get_magic_method_function 统一分派。
 const std::vector<MethodEntry>& Map_method_table() {
 	static const std::vector<MethodEntry> table = {
 		{"length",               _map_length},
@@ -168,16 +178,26 @@ MethodTableFn Map::method_table() const {
 
 // —— 方法表实现所需的访问器/操作 ——
 
+void Map::clear_view_cache() const {
+	if (is_view_ && owner_ != nullptr) {
+		if (Map* owner_map = dynamic_cast<Map*>(owner_)) {
+			owner_map->clear_view_cache();
+			return;
+		}
+	}
+	for (Object* cached : view_cache_) {
+		if (cached != nullptr) Decref(cached);
+	}
+	view_cache_.clear();
+}
+
 std::vector<std::pair<Object*, Object*>> Map::entries() const {
 	std::vector<std::pair<Object*, Object*>> out;
 	if (is_view_ && owner_ != nullptr) {
 		// 嵌套视图：owner 本身也是 Map 视图时直接转发其 entries()。
 		if (Map* om = dynamic_cast<Map*>(owner_)) return om->entries();
 		// 释放上一次调用缓存，重新按 owner 成员解析（含方法名 -> 绑定方法）。
-		for (Object* o : view_cache_) {
-			if (o != nullptr) Decref(o);
-		}
-		view_cache_.clear();
+		clear_view_cache();
 		const auto pairs = owner_->member_pairs();
 		out.reserve(pairs.size());
 		for (const auto& kv : pairs) {
@@ -215,10 +235,7 @@ Object* Map::lookup(Object* key, bool* found) const {
 		if (found != nullptr) *found = false;
 		if (key == nullptr || !key->is_type("String")) return nullptr;
 		const std::string name = AsString(key);
-		for (Object* o : view_cache_) {
-			if (o != nullptr) Decref(o);
-		}
-		view_cache_.clear();
+		clear_view_cache();
 		// 直接走统一 Owned 属性读取，避免每次 lookup 都重建 member_pairs()；
 		// 结果缓存到 view_cache_ 并以 Borrowed 返回（与普通 Map 一致）。
 		Object* v = nullptr;
@@ -239,6 +256,31 @@ Object* Map::lookup(Object* key, bool* found) const {
 	}
 	if (found != nullptr) *found = true;
 	return it->second;
+}
+
+std::vector<std::pair<Object*, Object*>> Map::entries_owned() const {
+	if (is_view_ && owner_ != nullptr) {
+		if (Map* owner_map = dynamic_cast<Map*>(owner_)) {
+			return owner_map->entries_owned();
+		}
+	}
+	std::vector<std::pair<Object*, Object*>> snapshot = entries();
+	for (auto& kv : snapshot) {
+		if (kv.first != nullptr) Incref(kv.first);
+		if (kv.second != nullptr) Incref(kv.second);
+	}
+	return snapshot;
+}
+
+Object* Map::lookup_owned(Object* key, bool* found) const {
+	if (is_view_ && owner_ != nullptr) {
+		if (Map* owner_map = dynamic_cast<Map*>(owner_)) {
+			return owner_map->lookup_owned(key, found);
+		}
+	}
+	Object* value = lookup(key, found);
+	if (value != nullptr) Incref(value); // 脱离 view_cache_ 的独立强引用
+	return value;
 }
 
 // 将视图键转换为字符串属性名（仅支持 String 键）。
@@ -273,6 +315,7 @@ Object* Map::remove_item(Object* key) {
 		OwnedObject v(GetAttr(owner_, name));
 		if (v.get() == nullptr) return nullptr;
 		owner_->__delete_attribute__(name);
+		clear_view_cache(); // v 持有独立强引用，可安全清理缓存
 		return v.release();
 	}
 	auto it = items_.find(key);
@@ -295,6 +338,7 @@ void Map::clear_items() {
 		for (const std::string& name : names) {
 			owner_->__delete_attribute__(name);
 		}
+		clear_view_cache();
 		return;
 	}
 	for (auto& kv : items_) {
@@ -311,6 +355,7 @@ void Map::put_item(Object* key, Object* value) {
 	if (is_view_ && owner_ != nullptr) {
 		if (Map* om = dynamic_cast<Map*>(owner_)) { om->put_item(key, value); return; }
 		owner_->__set_attribute__(_view_key_name(key), value);
+		clear_view_cache();
 		return;
 	}
 	auto it = items_.find(key);
@@ -367,6 +412,7 @@ Object* Map::__set_item__(Object* key, Object* value) {
 		if (Map* om = dynamic_cast<Map*>(owner_)) return om->__set_item__(key, value);
 		// 视图写：转发到 owner 的属性系统（实时同步）。
 		owner_->__set_attribute__(_view_key_name(key), value);
+		clear_view_cache();
 		return None::instance;
 	}
 	if (key == nullptr) {
@@ -389,22 +435,11 @@ Object* Map::__set_item__(Object* key, Object* value) {
 }
 
 Object* Map::__get_item__(Object* key) {
-	if (is_view_) {
-		if (Map* om = dynamic_cast<Map*>(owner_)) return om->__get_item__(key);
-		// 视图读：经 lookup 缓存解析为 Borrowed，与普通 Map 的返回契约一致。
-		bool found = false;
-		Object* v = lookup(key, &found);
-		if (!found) throw KeyError("Map key not found.");
-		return v;
-	}
-	if (key == nullptr) {
-		throw TypeError("cannot use null as map key.");
-	}
-	auto it = items_.find(key);
-	if (it == items_.end()) {
-		throw KeyError("Map key not found.");
-	}
-	return it->second;
+	// 契约：返回 Owned；调用方负责 Decref()。
+	bool found = false;
+	Object* value = lookup_owned(key, &found);
+	if (!found || value == nullptr) throw KeyError("Map key not found.");
+	return value;
 }
 
 Object* Map::__delete_item__(Object* key) {
@@ -501,7 +536,7 @@ Object* Map::__contains__(Object* key) {
 	}
 	if (key == nullptr) return Boolean::False();
 	bool found = false;
-	lookup(key, &found);
+	OwnedObject value(lookup_owned(key, &found));
 	return found ? Boolean::True() : Boolean::False();
 }
 
@@ -522,17 +557,27 @@ Object* Map::__equal__(Object* other) {
 		return Boolean::False();
 	Map* rhs = static_cast<Map*>(other);
 	if (size() != rhs->size()) return Boolean::False();
-	for (const auto& kv : entries()) {
+	std::vector<std::pair<Object*, Object*>> snapshot = entries_owned();
+	for (const auto& kv : snapshot) {
 		bool found = false;
-		Object* v = rhs->lookup(kv.first, &found);
-		if (!found) return Boolean::False();
+		OwnedObject v(rhs->lookup_owned(kv.first, &found));
+		if (!found) {
+			if (kv.first != nullptr) Decref(kv.first);
+			if (kv.second != nullptr) Decref(kv.second);
+			return Boolean::False();
+		}
 		// 视图中的方法项每次解析都会产生新的绑定方法对象（不同实例/不同次
 		// 调用不满足身份相等），故视图比较时跳过可调用方法项，只比较数据成员。
 		if ((is_view_ || rhs->is_view_) && kv.second != nullptr &&
 		    dynamic_cast<Function*>(kv.second) != nullptr) {
+			if (kv.first != nullptr) Decref(kv.first);
+			if (kv.second != nullptr) Decref(kv.second);
 			continue;
 		}
-		if (!_map_value_eq(kv.second, v)) return Boolean::False();
+		const bool eq = _map_value_eq(kv.second, v.get());
+		if (kv.first != nullptr) Decref(kv.first);
+		if (kv.second != nullptr) Decref(kv.second);
+		if (!eq) return Boolean::False();
 	}
 	return Boolean::True();
 }
@@ -597,7 +642,7 @@ Object* Map::__raw_string__() {
 Object* Map::__get_attribute__(const std::string& name) {
 	// 0) 内建只读属性 __name__：返回类型名（type_name()）对应的 String。
 	if (name == "__name__") {
-		return GetNameAttribute(this);
+		return get_name_attribute(this);
 	}
 	// 0.1) 只读 __class__：返回类型类对象（Owned）。
 	if (name == "__class__") {
@@ -628,12 +673,12 @@ Object* Map::__get_attribute__(const std::string& name) {
 		return keys_fn_;
 	}
 	// 2.1) 方法表分派：本类型的公开方法。
-	if (Object* method = GetTableMethodFunction(Map_method_table(), name)) {
+	if (Object* method = get_table_method_function(Map_method_table(), name)) {
 		Incref(method);
 		return method;
 	}
 	// 3) 魔术方法：回退到通用分派（可调用 C++ 虚方法）。
-	if (Object* magic = GetMagicMethodFunction(name)) {
+	if (Object* magic = get_magic_method_function(name)) {
 		Incref(magic);
 		return magic;
 	}
@@ -643,9 +688,9 @@ Object* Map::__get_attribute__(const std::string& name) {
 Object* Map::__inspect__() {
 	// 收集基类 members_ 名 + 方法表方法名 + 通用属性名，定型为 FixedList。
 	std::vector<Object*> names;
-	for (const auto& kv : members_) CollectUniqueName(names, kv.first);
-	for (const MethodEntry& e : Map_method_table()) CollectUniqueName(names, e.name);
-	for (const std::string& n : CommonInspectNames()) CollectUniqueName(names, n);
+	for (const auto& kv : members_) collect_unique_name(names, kv.first);
+	for (const MethodEntry& e : Map_method_table()) collect_unique_name(names, e.name);
+	for (const std::string& n : common_inspect_names()) collect_unique_name(names, n);
 	return FixedList::New(names);
 }
 

@@ -1,5 +1,5 @@
-#ifndef PYCP_CAPI_HPP
-#define PYCP_CAPI_HPP
+#ifndef PYCP_CAPI_CPP_HPP
+#define PYCP_CAPI_CPP_HPP
 
 // =====================================================================
 // C++ 侧 CAPI 包装（供 AOT 生成代码使用）

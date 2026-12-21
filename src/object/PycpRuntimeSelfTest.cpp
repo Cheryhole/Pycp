@@ -11,7 +11,7 @@
 int main() {
 	Pycp::Initialize();
 
-	// 经静态工厂构造（Owned，refcount = 1）。
+	// 经静态工厂构造（Owned，refcount_ = 1）。
 	Pycp::Object* s = Pycp::String::FromCString("Hello World");
 	std::cout << static_cast<Pycp::String*>(s)->get_value() << std::endl;
 	Pycp::Decref(s);

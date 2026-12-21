@@ -4,7 +4,7 @@
 #include "object/PycpBoolean.hpp"
 #include "object/PycpString.hpp"
 #include "object/PycpFixedList.hpp"
-#include "object/PycpMagic.hpp"      // CollectUniqueName / CommonInspectNames
+#include "object/PycpMagic.hpp"      // collect_unique_name / common_inspect_names
 #include "object/PycpExtension.hpp" // 参数规范框架（length 方法）
 #include "abi/PycpABI.hpp"          // Compare / IsFalse（序列比较）
 
@@ -189,9 +189,9 @@ Object* Range::__raw_string__() {
 Object* Range::__inspect__() {
 	// 定型为 FixedList。
 	std::vector<Object*> names;
-	for (const auto& kv : members_) CollectUniqueName(names, kv.first);
-	for (const MethodEntry& e : Range_method_table()) CollectUniqueName(names, e.name);
-	for (const std::string& n : CommonInspectNames()) CollectUniqueName(names, n);
+	for (const auto& kv : members_) collect_unique_name(names, kv.first);
+	for (const MethodEntry& e : Range_method_table()) collect_unique_name(names, e.name);
+	for (const std::string& n : common_inspect_names()) collect_unique_name(names, n);
 	return FixedList::New(names);
 }
 
@@ -222,14 +222,14 @@ Object* RangeIterator::__next__() {
 Object* RangeIterator::__inspect__() {
 	// 定型为 FixedList。
 	std::vector<Object*> names;
-	for (const auto& kv : members_) CollectUniqueName(names, kv.first);
-	CollectUniqueName(names, "__next__");
-	CollectUniqueName(names, "__iterator__");
-	CollectUniqueName(names, "__get_attribute__");
-	CollectUniqueName(names, "__set_attribute__");
-	CollectUniqueName(names, "__delete_attribute__");
-	CollectUniqueName(names, "__inspect__");
-	for (const std::string& n : CommonInspectNames()) CollectUniqueName(names, n);
+	for (const auto& kv : members_) collect_unique_name(names, kv.first);
+	collect_unique_name(names, "__next__");
+	collect_unique_name(names, "__iterator__");
+	collect_unique_name(names, "__get_attribute__");
+	collect_unique_name(names, "__set_attribute__");
+	collect_unique_name(names, "__delete_attribute__");
+	collect_unique_name(names, "__inspect__");
+	for (const std::string& n : common_inspect_names()) collect_unique_name(names, n);
 	return FixedList::New(names);
 }
 

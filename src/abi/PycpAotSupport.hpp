@@ -38,7 +38,7 @@
 #include "abi/PycpNativeExt.hpp"
 #include "abi/PycpInterop.hpp"
 #include "abi/PycpCApi.h"
-#include "abi/PycpCapi.hpp"
+#include "abi/PycpCApiCpp.hpp"
 #include "object/PycpException.hpp"
 #include "object/PycpExceptionInstance.hpp"
 

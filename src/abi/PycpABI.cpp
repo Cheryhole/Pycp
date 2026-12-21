@@ -46,7 +46,7 @@ Object* GetAttr(Object* obj, const std::string& name){
 		}
 		// 字段不存在时，尝试方法。
 		Object* bm = inst->get_bound_method(name);
-		if (bm != nullptr) return bm; // 已 Owned（refcount=1）
+		if (bm != nullptr) return bm; // 已 Owned（refcount_=1）
 		throw AttributeError("instance has no attribute '" + name + "'");
 	}
 	// 文件对象的方法：绑定到文件对象（self 自动绑定）。
@@ -82,9 +82,8 @@ Object* GetAttr(Object* obj, const std::string& name){
 	// Class 自身当作 self 注入，导致未实例化直接调用 `Class.method()` 时
 	// 静默执行而非报"缺少参数"。类内部 self 调用靠 internal_access 放行。
 	if (dynamic_cast<Pycp::Class*>(obj) != nullptr) {
-		Object* v = obj->__get_attribute__(name);
-		if (v != nullptr) Incref(v); // 返回 Borrowed，转 Owned
-		return v;
+		// Class::__get_attribute__() 所有路径均返回 Owned。
+		return obj->__get_attribute__(name);
 	}
 	// 其他类型（list/map/string 等）：__get_attribute__ 统一返回 Owned。
 	// 若返回的是 Function（如 list 的 length 方法），包装为绑定方法并释放

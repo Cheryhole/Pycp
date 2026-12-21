@@ -7,7 +7,9 @@
 #include <utility>
 
 #include "abi/Pycp.hpp"
+#include "object/PycpClass.hpp"
 #include "object/PycpDecimal.hpp"
+#include "object/PycpFunction.hpp"
 #include "object/PycpFloat.hpp"
 #include "object/PycpGC.hpp"
 #include "object/PycpInteger.hpp"
@@ -115,6 +117,71 @@ int main() {
 		Decref(view);
 		GC::Collect();
 		check(GC::LiveCount() == before, "Map view cache cycle collected");
+	}
+
+	// 3e) Map view Owned 查询：跨查询与缓存失效后仍持有独立强引用
+	{
+		List* owner = List::New();
+		Map* view = Map::NewView(owner);
+		owner->__set_attribute__("first", String::FromCString("one"));
+		owner->__set_attribute__("second", String::FromCString("two"));
+
+		Object* key1 = String::FromCString("first");
+		Object* key2 = String::FromCString("second");
+		bool found = false;
+		Object* first = view->lookup_owned(key1, &found);
+		check(found && first != nullptr && AsString(first) == "one",
+		      "lookup_owned returns usable value");
+		Object* second = view->lookup_owned(key2, &found);
+		check(found && second != nullptr && AsString(second) == "two",
+		      "second lookup_owned succeeds");
+		check(AsString(first) == "one", "first owned value survives next lookup");
+
+		auto snapshot = view->entries_owned();
+		owner->__delete_attribute__("first");
+		owner->__delete_attribute__("second");
+		check(AsString(first) == "one", "owned value survives view mutation");
+		check(!snapshot.empty(), "entries_owned snapshot survives clear");
+
+		Decref(first);
+		Decref(second);
+		Decref(key1);
+		Decref(key2);
+		for (const auto& kv : snapshot) {
+			if (kv.first != nullptr) Decref(kv.first);
+			if (kv.second != nullptr) Decref(kv.second);
+		}
+		Decref(view);
+		Decref(owner);
+	}
+
+	// 3f) Class 属性读取统一 Owned：重复读取不应泄漏引用
+	{
+		// 预热类型类与共享方法函数。
+		Class* warm = Class::New("WarmClass");
+		Function* warm_fn = New<Function>("warm");
+		warm->add_method("warm", warm_fn);
+		Decref(warm_fn);
+		Object* w = GetAttr(warm, "__name__"); Decref(w);
+		w = GetAttr(warm, "__class__"); Decref(w);
+		w = GetAttr(warm, "__inspect__"); Decref(w);
+		Decref(warm);
+		GC::Collect();
+
+		const std::size_t before = GC::LiveCount();
+		Class* cls = Class::New("AttrOwnerTest");
+		Function* fn = New<Function>("f");
+		cls->add_method("f", fn);
+		Decref(fn);
+		for (int i = 0; i < 100; ++i) {
+			Object* name = GetAttr(cls, "__name__"); Decref(name);
+			Object* type_class = GetAttr(cls, "__class__"); Decref(type_class);
+			Object* method = GetAttr(cls, "f"); Decref(method);
+			Object* magic = GetAttr(cls, "__inspect__"); Decref(magic);
+		}
+		Decref(cls);
+		GC::Collect();
+		check(GC::LiveCount() == before, "Class attribute reads are Owned");
 	}
 
 	// 4) GC-004：同一对象重复 AddRoot，单次 RemoveRoot 不撤销保护

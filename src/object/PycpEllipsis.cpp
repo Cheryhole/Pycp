@@ -25,7 +25,7 @@ void Ellipsis::Finalize() {
 
 Ellipsis::Ellipsis() : Object("Ellipsis") {
 	set_type_info(PycpTypeId::Ellipsis, PycpTypeFlag::Hashable);
-	// New<String> 返回 Owned（refcount=1），直接由成员持有（见 None::None 注释）。
+	// New<String> 返回 Owned（refcount_=1），直接由成员持有（见 None::None 注释）。
 	text_ = New<String>("Ellipsis");
 }
 
@@ -63,7 +63,7 @@ Object* Ellipsis::__inspect__() {
 		"__equal__", "__not_equal__", "__get_attribute__",
 		"__set_attribute__", "__delete_attribute__", "__inspect__", "__class__",
 	};
-	return BuildNameList(names);
+	return build_name_list(names);
 }
 
 void Ellipsis::foreach_ref(const std::function<void(Object*)>& visit) {

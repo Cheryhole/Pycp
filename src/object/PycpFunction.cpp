@@ -4,7 +4,7 @@
 #include "object/PycpInteger.hpp"     // __hash__ 返回值
 #include "object/PycpBoolean.hpp"     // __boolean__ 返回值
 #include "object/PycpExtension.hpp"   // Extension::MakeArgs / EmptyArgs / EmptyKwargs
-#include "object/PycpMagic.hpp"   // BuildNameList / __call__ 等魔术方法名
+#include "object/PycpMagic.hpp"   // build_name_list / __call__ 等魔术方法名
 
 namespace Pycp {
 
@@ -74,7 +74,7 @@ Object* Function::__inspect__() {
 		"__get_attribute__", "__set_attribute__", "__delete_attribute__",
 		"__inspect__", "__class__",
 	};
-	return BuildNameList(names);
+	return build_name_list(names);
 }
 
 Object* Function::__equal__(Object* other) {

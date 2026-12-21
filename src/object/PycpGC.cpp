@@ -72,7 +72,7 @@ void Decref(Object* obj){
 	obj->_set_refcount(obj->_refcount() - 1);
 	if (obj->_refcount() > 0) return;
 
-	// refcount 归零：释放对象（其持有的子引用由各子类析构函数负责
+	// refcount_ 归零：释放对象（其持有的子引用由各子类析构函数负责
 	// Decref，不在此处经 foreach_ref 重复释放，避免双重 Decref）。
 	if ((obj->_gc_flags() & GCFlag::PERMANENT) == GCFlag::PERMANENT){
 		// 常驻对象仅恢复引用计数，不释放
@@ -90,7 +90,7 @@ void Decref(Object* obj){
 
 void GC::Track(Object* obj){
 	if (obj == nullptr) return;
-	obj->_set_refcount(1);  // 创建即 Owned（refcount = 1）
+	obj->_set_refcount(1);  // 创建即 Owned（refcount_ = 1）
 	obj->_set_gc_flags(GCFlag::NONE | GCFlag::TRACKED);
 	g_tracked.insert(obj);
 }
@@ -131,12 +131,12 @@ void GC::RemoveRoot(Object* obj){
 // =============================================================
 // 引用计数辅助的循环回收（trial-deletion 式可达性分析）
 // -------------------------------------------------------------
-// 目标：既不能误回收仍有外部引用的对象（refcount > 内部引用数），
-// 又能回收不可达的循环引用（互相引用使 refcount 不归零）。
+// 目标：既不能误回收仍有外部引用的对象（refcount_ > 内部引用数），
+// 又能回收不可达的循环引用（互相引用使 refcount_ 不归零）。
 //   1) 候选集 = 所有 tracked 且非 PERMANENT 对象；
 //   2) 统计候选对象间的内部引用数 internal[o]（按 foreach_ref 的每次
-//      返回计数，同一子引用出现多次就计多次，与 refcount 增量对齐）；
-//   3) 外部引用数 external(o) = refcount(o) - internal[o]；
+//      返回计数，同一子引用出现多次就计多次，与 refcount_ 增量对齐）；
+//   3) 外部引用数 external(o) = refcount_(o) - internal[o]；
 //      根 = 显式 Root 表 ∪ PERMANENT 对象 ∪ external(o) > 0 的候选对象；
 //   4) 从根出发标记可达对象；
 //   5) 未标记的候选对象即不可达环，删除之。

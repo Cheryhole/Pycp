@@ -10,12 +10,12 @@
 #include <string>
 #include <unordered_map>
 
-namespace Pycp{
+namespace Pycp {
 
 // 前向声明（Object::get_type_class 等返回 Class*，需在使用前可见）。
 class Class;
 
-// 对象头 GC 标记位（gc_flags）
+// 对象头 GC 标记位（gc_flags_）
 enum class GCFlag : uint32_t{
 	NONE    = 0,
 	MARKED  = 1u << 0,  // 标记-清除阶段：可达
@@ -110,15 +110,15 @@ struct TypeTraits{
 
 // 所有运行时对象的基类。
 // 内存生命周期统一由 PycpGC 管理：
-//   - refcount : 引用计数（RC 为主回收依据）
-//   - gc_flags : 标记-清除所需标记位，并预留 PERMANENT 常驻位
+//   - refcount_ : 引用计数（RC 为主回收依据）
+//   - gc_flags_ : 标记-清除所需标记位，并预留 PERMANENT 常驻位
 // 业务代码禁止直接 delete，统一经 Incref/Decref（C-ABI 别名 PYCP_Incref/PYCP_Decref）。
 // 标记 PYCP_API：Windows 下构建 shared 运行时时整体导出 public 成员，
 // 供内置扩展 DLL（io/Pycp/classtools）解析 Pycp::Object 的方法。
 class PYCP_API Object{
 	private:
-		uint32_t refcount;
-		GCFlag gc_flags;
+		uint32_t refcount_;
+		GCFlag gc_flags_;
 		// 类型名（替代旧 Type 枚举，字符串判型）。
 		std::string type_name_;
 		// 类型标识（精确类型，替代字符串判型；Class/Instance/Module 的
@@ -183,13 +183,13 @@ class PYCP_API Object{
 		void set_readonly(bool ro) { readonly_ = ro; }
 
 		// 引用计数访问（仅 GC 层使用）
-		uint32_t _refcount() const { return refcount; }
-		void _set_refcount(uint32_t n) { refcount = n; }
+		uint32_t _refcount() const { return refcount_; }
+		void _set_refcount(uint32_t n) { refcount_ = n; }
 
-		GCFlag _gc_flags() const { return gc_flags; }
-		void _set_gc_flags(GCFlag f) { gc_flags = f; }
+		GCFlag _gc_flags() const { return gc_flags_; }
+		void _set_gc_flags(GCFlag f) { gc_flags_ = f; }
 		void _clear_mark() {
-			gc_flags = gc_flags & ~GCFlag::MARKED;
+			gc_flags_ = gc_flags_ & ~GCFlag::MARKED;
 		}
 
 		// 对象显示名（供默认 __string__ 输出 <name at 0xADDR> 使用）。

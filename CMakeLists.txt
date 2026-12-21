@@ -28,6 +28,9 @@
 
 cmake_minimum_required(VERSION 3.15)
 
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/PycpWarnings.cmake)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
 project(Pycp
     VERSION 1.0.0
     LANGUAGES C CXX
@@ -167,17 +170,7 @@ target_include_directories(pycp
     ${LINENOISE_INCLUDE_DIR}
 )
 
-if(MSVC)
-    target_compile_options(pycp PRIVATE /W4 /MP)
-else()
-    target_compile_options(pycp
-        PRIVATE
-        -Wall
-        -Wextra
-        -Wpedantic
-        -Wno-unused-parameter
-    )
-endif()
+pycp_target_warnings(pycp)
 
 # =====================================================================
 # 链接 Flex 库（仅 Linux）与运行时 / 前端库
@@ -472,6 +465,42 @@ add_custom_target(pycp-aot-equiv-release
     VERBATIM
 )
 add_dependencies(pycp-aot-equiv-release pycp pycp-dist)
+
+# =====================================================================
+# Low-noise quality gates (only enabled when tools are available)
+# =====================================================================
+find_program(PYCP_CLANG_FORMAT NAMES clang-format)
+if(PYCP_CLANG_FORMAT)
+    file(GLOB_RECURSE PYCP_FORMAT_SOURCES CONFIGURE_DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/object/*.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/object/*.hpp"
+    )
+    add_custom_target(format-check
+        COMMAND ${PYCP_CLANG_FORMAT} --dry-run --Werror ${PYCP_FORMAT_SOURCES}
+        COMMENT "Checking src/object formatting"
+        VERBATIM
+    )
+else()
+    add_custom_target(format-check
+        COMMAND ${CMAKE_COMMAND} -E echo clang-format-not-found-skipping
+    )
+endif()
+
+find_program(PYCP_CLANG_TIDY NAMES clang-tidy)
+if(PYCP_CLANG_TIDY)
+    file(GLOB_RECURSE PYCP_TIDY_SOURCES CONFIGURE_DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/object/*.cpp"
+    )
+    add_custom_target(clang-tidy-check
+        COMMAND ${PYCP_CLANG_TIDY} -p ${CMAKE_BINARY_DIR} ${PYCP_TIDY_SOURCES}
+        COMMENT "Running low-noise clang-tidy on src/object"
+        VERBATIM
+    )
+else()
+    add_custom_target(clang-tidy-check
+        COMMAND ${CMAKE_COMMAND} -E echo clang-tidy-not-found-skipping
+    )
+endif()
 
 # =====================================================================
 # 构建信息

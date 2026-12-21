@@ -222,7 +222,7 @@ Object* _list_copy(Object* self, FixedList* args, Map* kwargs) {
 
 // List 全部方法的方法表（公开方法 + 全部魔术方法）。
 // 公开方法名指向本文件 anonymous namespace 内的实现；魔术方法 native 为
-// nullptr，由 GetMagicMethodFunction 统一分派。类型类注册与 __inspect__
+// nullptr，由 get_magic_method_function 统一分派。类型类注册与 __inspect__
 // 均以此表为唯一权威来源。
 const std::vector<MethodEntry>& List_method_table() {
 	static const std::vector<MethodEntry> table = {
@@ -407,9 +407,9 @@ Object* List::__iterator__() {
 Object* List::__inspect__() {
 	// 收集基类 members_ 名 + 方法表方法名 + 通用属性名，定型为 FixedList。
 	std::vector<Object*> names;
-	for (const auto& kv : members_) CollectUniqueName(names, kv.first);
-	for (const MethodEntry& e : List_method_table()) CollectUniqueName(names, e.name);
-	for (const std::string& n : CommonInspectNames()) CollectUniqueName(names, n);
+	for (const auto& kv : members_) collect_unique_name(names, kv.first);
+	for (const MethodEntry& e : List_method_table()) collect_unique_name(names, e.name);
+	for (const std::string& n : common_inspect_names()) collect_unique_name(names, n);
 	return FixedList::New(names);
 }
 
@@ -544,7 +544,7 @@ Object* List::__raw_string__() {
 Object* List::__get_attribute__(const std::string& name) {
 	// 0) 内建只读属性 __name__：返回类型名（type_name()）对应的 String。
 	if (name == "__name__") {
-		return GetNameAttribute(this);
+		return get_name_attribute(this);
 	}
 	// 0.1) 只读 __class__：返回类型类对象（Owned）。
 	if (name == "__class__") {
@@ -575,12 +575,12 @@ Object* List::__get_attribute__(const std::string& name) {
 		return append_fn_;
 	}
 	// 2.1) 方法表分派：本类型的公开方法（native != nullptr）→ 共享缓存 Function。
-	if (Object* method = GetTableMethodFunction(List_method_table(), name)) {
+	if (Object* method = get_table_method_function(List_method_table(), name)) {
 		Incref(method);
 		return method;
 	}
 	// 3) 魔术方法：回退到通用分派（可调用 C++ 虚方法）。
-	if (Object* magic = GetMagicMethodFunction(name)) {
+	if (Object* magic = get_magic_method_function(name)) {
 		Incref(magic);
 		return magic;
 	}

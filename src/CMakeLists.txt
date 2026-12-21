@@ -281,10 +281,9 @@ if(BUILD_RUNTIME_STATIC)
         target_link_libraries(PycpRuntime_static PUBLIC ${CMAKE_DL_LIBS})
     endif()
 
+    pycp_target_warnings(PycpRuntime_obj_static)
     if(MSVC)
-        target_compile_options(PycpRuntime_obj_static PRIVATE /W4 /EHsc /utf-8)
-    else()
-        target_compile_options(PycpRuntime_obj_static PRIVATE -Wall -Wextra -O2)
+        target_compile_options(PycpRuntime_obj_static PRIVATE /EHsc /utf-8)
     endif()
 endif()
 
@@ -310,10 +309,9 @@ if(BUILD_RUNTIME_SHARED)
         RUNTIME_OUTPUT_DIRECTORY ${OUTPUT_DIR}
     )
 
+    pycp_target_warnings(PycpRuntime_obj_shared)
     if(MSVC)
-        target_compile_options(PycpRuntime_obj_shared PRIVATE /W4 /EHsc /utf-8)
-    else()
-        target_compile_options(PycpRuntime_obj_shared PRIVATE -Wall -Wextra -O2)
+        target_compile_options(PycpRuntime_obj_shared PRIVATE /EHsc /utf-8)
     endif()
 
     # MinGW 下导出 DLL 的全部符号（__declspec 未逐符号标注的也一并导出），

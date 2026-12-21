@@ -90,7 +90,7 @@ ExceptionInstance::ExceptionInstance(const std::string& type,
 		  type_chain_(type_chain.empty() ? BuiltinExceptionChain(type)
 		                                 : std::move(type_chain)) {
 	// 成员通过 members_ 暴露给脚本侧（e.type / e.message / e.file / e.line）。
-	// 写入时对象为 Owned（refcount 1），Object 析构统一 Decref members_ 中的值。
+	// 写入时对象为 Owned（refcount_ 1），Object 析构统一 Decref members_ 中的值。
 	members_["type"] = String::FromString(error_type_);
 	members_["message"] = String::FromString(message_);
 	members_["file"] = String::FromString(file);

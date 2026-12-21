@@ -23,8 +23,8 @@ static std::string ptr_address(const void* p) {
 
 Object::Object(const std::string& type_name)
 	: type_name_(type_name){
-	this->refcount = 0;
-	this->gc_flags = GCFlag::NONE;
+	this->refcount_ = 0;
+	this->gc_flags_ = GCFlag::NONE;
 	this->private_ = false;
 }
 
@@ -81,7 +81,7 @@ Object* Object::__boolean__(){
 Object* Object::__get_attribute__(const std::string& name){
   // 0) 内建只读属性 __name__：返回类型名（type_name()）对应的 String。
   if (name == "__name__") {
-    return GetNameAttribute(this);
+    return get_name_attribute(this);
   }
   // 0.1) 只读 __class__：返回所属类型类对象（Owned）。
   if (name == "__class__") {
@@ -98,13 +98,13 @@ Object* Object::__get_attribute__(const std::string& name){
   // 2) 方法表分派：命中本类型的「公开方法」（native != nullptr）时返回其
   //    共享缓存的 Function（以 Owned 返回；GetAttr 负责包装 BoundMethod）。
   if (MethodTableFn table = method_table()) {
-    if (Object* method = GetTableMethodFunction(table(), name)) {
+    if (Object* method = get_table_method_function(table(), name)) {
       Incref(method);
       return method;
     }
   }
   // 3) 魔术方法：回退到通用分派（可调用 C++ 虚方法）。非魔术方法名抛错。
-  if (Object* magic = GetMagicMethodFunction(name)) {
+  if (Object* magic = get_magic_method_function(name)) {
     Incref(magic);
     return magic;
   }
@@ -323,7 +323,7 @@ Object* Object::__inspect__(){
   // 默认返回成员字典中所有 key 的名称列表（含已设置的成员，可能含方法）。
   // 返回 FixedList（不可变）。
   std::vector<Object*> names;
-  for (const auto& kv : members_) CollectUniqueName(names, kv.first);
+  for (const auto& kv : members_) collect_unique_name(names, kv.first);
   return FixedList::New(names);
 }
 

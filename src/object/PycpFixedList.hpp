@@ -41,7 +41,7 @@ private:
 	std::size_t normalize_index(Object* key) const;
 
 public:
-	// 静态工厂（均返回 Owned，refcount=1）：
+	// 静态工厂（均返回 Owned，refcount_=1）：
 	//   New(items, n) —— 接管 items[0..n-1] 的元素引用（内部不做 Incref，
 	//                    调用方须为每个元素转移一个 Owned 引用：Borrowed
 	//                    对象需先 Incref、Owned 对象直接传入）

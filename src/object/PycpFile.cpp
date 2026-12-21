@@ -565,7 +565,7 @@ namespace {
 
 // File 全部方法的方法表（公开方法 write/read/readline/readlines/close/open +
 // 全部魔术方法）。公开方法指向本文件 anonymous namespace 内的实现；魔术方法
-// native 为 nullptr，注册时经 GetMagicMethodFunction 统一分派。io 的类型类
+// native 为 nullptr，注册时经 get_magic_method_function 统一分派。io 的类型类
 // 注册（Module::set_type）与实例 __inspect__ 均以此表为唯一权威来源。
 const std::vector<MethodEntry>& File_method_table() {
 	static const std::vector<MethodEntry> table = {
@@ -766,11 +766,11 @@ Object* File::__get_attribute__(const std::string& attr_name) {
     }
     
     // 3.1) 方法表分派：本类型的公开方法（writelines/seek/tell/readable/...）
-    if (Object* method = GetTableMethodFunction(File_method_table(), attr_name)) {
+    if (Object* method = get_table_method_function(File_method_table(), attr_name)) {
         return method;
     }
     // 4) 魔术方法
-    if (Object* magic = GetMagicMethodFunction(attr_name)) {
+    if (Object* magic = get_magic_method_function(attr_name)) {
         return magic;
     }
     
@@ -781,9 +781,9 @@ Object* File::__inspect__() {
 	// 只读属性（closed/name/mode）+ 方法表全部方法名 + 通用属性名（__class__）。
 	std::vector<Object*> names;
 	const char* attrs[] = {"closed", "name", "mode"};
-	for (const char* a : attrs) CollectUniqueName(names, a);
-	for (const MethodEntry& e : File_method_table()) CollectUniqueName(names, e.name);
-	for (const std::string& n : CommonInspectNames()) CollectUniqueName(names, n);
+	for (const char* a : attrs) collect_unique_name(names, a);
+	for (const MethodEntry& e : File_method_table()) collect_unique_name(names, e.name);
+	for (const std::string& n : common_inspect_names()) collect_unique_name(names, n);
 	return FixedList::New(names);
 }
 

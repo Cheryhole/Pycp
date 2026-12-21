@@ -33,14 +33,14 @@ Object* ListIterator::__next__() {
 Object* ListIterator::__inspect__() {
 	// 定型为 FixedList。
 	std::vector<Object*> names;
-	for (const auto& kv : members_) CollectUniqueName(names, kv.first);
-	CollectUniqueName(names, "__next__");
-	CollectUniqueName(names, "__iterator__");
-	CollectUniqueName(names, "__get_attribute__");
-	CollectUniqueName(names, "__set_attribute__");
-	CollectUniqueName(names, "__delete_attribute__");
-	CollectUniqueName(names, "__inspect__");
-	for (const std::string& n : CommonInspectNames()) CollectUniqueName(names, n);
+	for (const auto& kv : members_) collect_unique_name(names, kv.first);
+	collect_unique_name(names, "__next__");
+	collect_unique_name(names, "__iterator__");
+	collect_unique_name(names, "__get_attribute__");
+	collect_unique_name(names, "__set_attribute__");
+	collect_unique_name(names, "__delete_attribute__");
+	collect_unique_name(names, "__inspect__");
+	for (const std::string& n : common_inspect_names()) collect_unique_name(names, n);
 	return FixedList::New(names);
 }
 
@@ -77,12 +77,12 @@ Object* StringIterator::__next__() {
 Object* StringIterator::__inspect__() {
 	// 定型为 FixedList。
 	std::vector<Object*> names;
-	for (const auto& kv : members_) CollectUniqueName(names, kv.first);
-	CollectUniqueName(names, "__next__");
-	CollectUniqueName(names, "__get_attribute__");
-	CollectUniqueName(names, "__set_attribute__");
-	CollectUniqueName(names, "__inspect__");
-	for (const std::string& n : CommonInspectNames()) CollectUniqueName(names, n);
+	for (const auto& kv : members_) collect_unique_name(names, kv.first);
+	collect_unique_name(names, "__next__");
+	collect_unique_name(names, "__get_attribute__");
+	collect_unique_name(names, "__set_attribute__");
+	collect_unique_name(names, "__inspect__");
+	for (const std::string& n : common_inspect_names()) collect_unique_name(names, n);
 	return FixedList::New(names);
 }
 
@@ -120,10 +120,10 @@ Object* FixedListIterator::__next__() {
 Object* FixedListIterator::__inspect__() {
 	// 返回 FixedList（方法名列表）。
 	std::vector<Object*> names;
-	for (const auto& kv : members_) CollectUniqueName(names, kv.first);
-	CollectUniqueName(names, "__next__");
-	CollectUniqueName(names, "__iterator__");
-	for (const std::string& n : CommonInspectNames()) CollectUniqueName(names, n);
+	for (const auto& kv : members_) collect_unique_name(names, kv.first);
+	collect_unique_name(names, "__next__");
+	collect_unique_name(names, "__iterator__");
+	for (const std::string& n : common_inspect_names()) collect_unique_name(names, n);
 	return FixedList::New(names);
 }
 

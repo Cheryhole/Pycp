@@ -5,7 +5,7 @@
 #include "object/PycpGC.hpp"
 #include "object/PycpList.hpp"
 #include "object/PycpIterator.hpp"
-#include "object/PycpMagic.hpp"   // CollectUniqueName / CommonInspectNames
+#include "object/PycpMagic.hpp"   // collect_unique_name / common_inspect_names
 #include "object/PycpFixedList.hpp"
 #include "object/PycpExtension.hpp"   // Extension::CompileArgs / Arg
 
@@ -602,7 +602,7 @@ Object* _str_contains(Object* self, FixedList* args, Map* kwargs) {
 
 // String 全部方法的方法表（公开方法 + 全部魔术方法）。
 // 公开方法名指向本文件 anonymous namespace 内的实现；魔术方法 native 为
-// nullptr，由 GetMagicMethodFunction 统一分派。类型类注册与 __inspect__
+// nullptr，由 get_magic_method_function 统一分派。类型类注册与 __inspect__
 // 均以此表为唯一权威来源。
 const std::vector<MethodEntry>& String_method_table() {
 	static const std::vector<MethodEntry> table = {
@@ -658,9 +658,9 @@ MethodTableFn String::method_table() const {
 Object* String::__inspect__() {
 	// 收集基类 members_ 名 + 方法表方法名 + 通用属性名，定型为 FixedList。
 	std::vector<Object*> names;
-	for (const auto& kv : members_) CollectUniqueName(names, kv.first);
-	for (const MethodEntry& e : String_method_table()) CollectUniqueName(names, e.name);
-	for (const std::string& n : CommonInspectNames()) CollectUniqueName(names, n);
+	for (const auto& kv : members_) collect_unique_name(names, kv.first);
+	for (const MethodEntry& e : String_method_table()) collect_unique_name(names, e.name);
+	for (const std::string& n : common_inspect_names()) collect_unique_name(names, n);
 	return FixedList::New(names);
 }
 

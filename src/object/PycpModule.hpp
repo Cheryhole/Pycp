@@ -59,7 +59,7 @@ public:
 	explicit Module(const std::string& name);
 	~Module() override;
 
-	// 静态工厂：创建指定名字的模块对象（返回 Owned，refcount=1）。
+	// 静态工厂：创建指定名字的模块对象（返回 Owned，refcount_=1）。
 	static Module* New(const std::string& name);
 
 	// 静态操作：从模块对象取属性（与旧 ABI 自由函数语义一致）。

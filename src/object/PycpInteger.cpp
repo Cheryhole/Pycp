@@ -6,7 +6,7 @@
 #include "object/PycpDecimal.hpp"
 #include "object/PycpException.hpp"
 #include "object/PycpGC.hpp"
-#include "object/PycpMagic.hpp"   // CollectUniqueName / CommonInspectNames
+#include "object/PycpMagic.hpp"   // collect_unique_name / common_inspect_names
 #include "object/PycpFixedList.hpp"
 #include "object/PycpNumeric.hpp"
 
@@ -600,9 +600,9 @@ MethodTableFn Integer::method_table() const {
 Object* Integer::__inspect__() {
 	// 收集基类 members_ 名 + 方法表方法名 + 通用属性名，定型为 FixedList。
 	std::vector<Object*> names;
-	for (const auto& kv : members_) CollectUniqueName(names, kv.first);
-	for (const MethodEntry& e : Integer_method_table()) CollectUniqueName(names, e.name);
-	for (const std::string& n : CommonInspectNames()) CollectUniqueName(names, n);
+	for (const auto& kv : members_) collect_unique_name(names, kv.first);
+	for (const MethodEntry& e : Integer_method_table()) collect_unique_name(names, e.name);
+	for (const std::string& n : common_inspect_names()) collect_unique_name(names, n);
 	return FixedList::New(names);
 }
 

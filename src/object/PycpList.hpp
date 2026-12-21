@@ -43,7 +43,7 @@ public:
 	explicit List(std::vector<Object*> items);
 	~List() override;
 
-	// 静态工厂：创建空 list（返回 Owned，refcount=1）。
+	// 静态工厂：创建空 list（返回 Owned，refcount_=1）。
 	static List* New();
 
 	// 元素操作。

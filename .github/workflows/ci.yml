@@ -24,6 +24,10 @@ jobs:
         run: cmake --build build -j2
       - name: Unified tests
         run: bash tests/run.sh
+      - name: Quality gates (format / tidy when tools exist)
+        run: |
+          cmake --build build --target format-check
+          cmake --build build --target clang-tidy-check
       - name: AOT equivalence (debug diagnostics)
         run: cmake --build build --target pycp-aot-equiv -j2
 

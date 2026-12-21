@@ -9,7 +9,7 @@
 //
 //   extern "C" Pycp::Module* PycpModule_<name>();
 //
-// 返回一个已构建好的 Module（Owned，refcount=1），其命名空间
+// 返回一个已构建好的 Module（Owned，refcount_=1），其命名空间
 // 内可放置 Function（复用 PycpCFunction 签名）等对象。
 //
 // 加载链：VM::load_module 经 Pycp::ImportModule 统一编排，在 registry_

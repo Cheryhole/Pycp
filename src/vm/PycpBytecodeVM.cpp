@@ -198,7 +198,7 @@ VM::~VM() {
 
 void VM::set_current_module(Pycp::Module* m) {
 	Pycp::current_module_ = m;
-	Pycp::Object* nw = Pycp::GetCurrentModuleName();   // Owned（refcount 1）
+	Pycp::Object* nw = Pycp::GetCurrentModuleName();   // Owned（refcount_ 1）
 	Pycp::GC::RemoveRoot(name_fallback_);
 	Pycp::Decref(name_fallback_);
 	Pycp::GC::AddRoot(nw);
@@ -365,7 +365,7 @@ Pycp::Module* VM::load_from_bc_module(const std::string& name, Module* bc) {
 	bc_owner_[bc] = modobj;
 
 	// 规则 2：import 后自动在该模块命名空间注入 __name__ = 模块名，
-	// 使模块内裸名 __name__ 直接可用（refcount 1，命名空间为唯一持有者）。
+	// 使模块内裸名 __name__ 直接可用（refcount_ 1，命名空间为唯一持有者）。
 	// 包模块的 __name__ 即包限定名（如 pkg 或 pkg.sub），且【不】冻结为
 	// 只读——清单可用 `__name__ = "..."` 自定义模块名。
 	(*modobj->get_namespace())["__name__"] = Pycp::String::FromString(name);
@@ -554,6 +554,21 @@ Object* VM::execute(CodeObject* co,
 		StackCleanup& operator=(const StackCleanup&) = delete;
 	};
 	StackCleanup stack_cleanup(stack);
+
+	// 执行帧 RAII：所有退出路径（return / HALT / 隐式返回 / Pycp 异常 /
+	// 标准 C++ 异常）都释放非捕获局部槽；显式释放路径调用 dismiss()。
+	struct FrameGuard {
+		std::shared_ptr<Environment>& frame;
+		bool active = true;
+		explicit FrameGuard(std::shared_ptr<Environment>& f) : frame(f) {}
+		~FrameGuard() {
+			if (active) Pycp::Env::ReleaseFrame(frame.get());
+		}
+		void dismiss() { active = false; }
+		FrameGuard(const FrameGuard&) = delete;
+		FrameGuard& operator=(const FrameGuard&) = delete;
+	};
+	FrameGuard frame_guard(env);
 
 	// 参数落槽：实参已由 BytecodeFunction::invoke 的统一绑定内核按声明顺序
 	// 校验并补齐（缺参 / 多参 / 重复赋值均在彼处报错），此处只做线性落槽。
@@ -1275,11 +1290,13 @@ Object* VM::execute(CodeObject* co,
 				Object* ret = pop();
 				// 释放局部槽：被闭包捕获的槽位保留（由 ~Environment 释放）。
 				Pycp::Env::ReleaseFrame(env.get());
+				frame_guard.dismiss();
 				stack_cleanup.clear();
 				return ret;
 			}
 			case Op::RETURN_NONE: {
 				Pycp::Env::ReleaseFrame(env.get());
+				frame_guard.dismiss();
 				stack_cleanup.clear();
 				return None::instance;
 			}
@@ -1428,6 +1445,8 @@ Object* VM::execute(CodeObject* co,
 			}
 
 			case Op::HALT: {
+				Pycp::Env::ReleaseFrame(env.get());
+				frame_guard.dismiss();
 				stack_cleanup.clear();
 				return None::instance;
 			}
@@ -1458,6 +1477,7 @@ Object* VM::execute(CodeObject* co,
 
 	// 正常走到代码末尾（无 RETURN）：同样按闭包捕获情况释放局部槽。
 	Pycp::Env::ReleaseFrame(env.get());
+	frame_guard.dismiss();
 	stack_cleanup.clear();
 	return None::instance;
 	}
@@ -1465,6 +1485,7 @@ Object* VM::execute(CodeObject* co,
 		// 跨帧传播：先释放本帧局部槽与值栈（栈守卫兜底，这里显式确保
 		// 闭包保留之外的非捕获槽位及时归还），再追加回溯并透传异常。
 		Pycp::Env::ReleaseFrame(env.get());
+		frame_guard.dismiss();
 		stack_cleanup.clear();
 		Exception ne(e.error_name(),
 		             e.file.empty() ? cur_file() : e.file,
