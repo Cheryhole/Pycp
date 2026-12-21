@@ -51,8 +51,8 @@ Exception::Exception(const Exception& other)
 	  show_location(other.show_location),
 	  traceback(other.traceback),
 	  type_chain(other.type_chain),
-	  error_name_(other.error_name_),
-	  logical_type_class_(other.logical_type_class_) {
+	  logical_type_class_(other.logical_type_class_),
+	  error_name_(other.error_name_) {
 	if (logical_type_class_ != nullptr) Incref(logical_type_class_);
 }
 
@@ -76,8 +76,8 @@ Exception::Exception(Exception&& other)
 	  show_location(other.show_location),
 	  traceback(std::move(other.traceback)),
 	  type_chain(std::move(other.type_chain)),
-	  error_name_(std::move(other.error_name_)),
-	  logical_type_class_(other.logical_type_class_) {
+	  logical_type_class_(other.logical_type_class_),
+	  error_name_(std::move(other.error_name_)) {
 	other.logical_type_class_ = nullptr;
 }
 
