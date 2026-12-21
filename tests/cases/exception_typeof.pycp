@@ -1,0 +1,74 @@
+// typeof / __class__ must expose the actual exception type, not the runtime wrapper.
+import io
+import pycp
+from pycp.exceptions import ValueError, Exception, IOError, FileNotFoundError
+import exc_mod_a
+import exc_mod_b
+
+let bad = 0
+
+func expect(ok: Boolean, label: String) -> None {
+    if (ok == False) {
+        io.print("FAIL", label)
+        bad = bad + 1
+    }
+}
+
+func risk_builtin() {
+    throw ValueError("builtin")
+}
+
+func risk_file() {
+    throw FileNotFoundError("missing")
+}
+
+class MyError inherits ValueError {
+    func __initialize__(self, message: String) {
+        self.message = message
+    }
+}
+
+func risk_user() {
+    throw MyError("user")
+}
+
+try {
+    risk_builtin()
+} catch Exception as e {
+    expect(pycp.typeof(e) == ValueError, "builtin parent typeof")
+    expect(e.__class__ == ValueError, "builtin parent class")
+}
+try {
+    risk_builtin()
+} catch ValueError as e {
+    expect(pycp.typeof(e) == ValueError, "builtin self typeof")
+}
+try {
+    risk_file()
+} catch IOError as e {
+    expect(pycp.typeof(e) == FileNotFoundError, "builtin nested typeof")
+}
+
+try {
+    risk_user()
+} catch ValueError as e {
+    expect(pycp.typeof(e) == MyError, "user typeof")
+    expect(e.__class__ == MyError, "user class")
+}
+
+try {
+    exc_mod_a.raise_it()
+} catch ValueError as e {
+    expect(pycp.typeof(e) == exc_mod_a.MyError, "module a typeof")
+}
+
+try {
+    exc_mod_b.raise_it()
+} catch ValueError as e {
+    expect(pycp.typeof(e) == exc_mod_b.MyError, "module b typeof")
+    expect(pycp.typeof(e) != exc_mod_a.MyError, "same-name identity")
+}
+
+if (bad == 0) {
+    io.print("EXCEPTION TYPEOF PASS")
+}

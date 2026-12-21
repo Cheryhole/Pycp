@@ -26,7 +26,9 @@ class PYCP_API ExceptionInstance : public Object {
 		ExceptionInstance(const std::string& type, const std::string& message,
 		                  const std::string& file = "", int line = -1,
 		                  const std::string& traceback_text = "",
-		                  std::vector<std::string> type_chain = {});
+		                  std::vector<std::string> type_chain = {},
+		                  Class* logical_type = nullptr);
+		~ExceptionInstance() override;
 
 		const std::string& error_type() const { return error_type_; }
 		const std::string& message() const { return message_; }
@@ -42,11 +44,17 @@ class PYCP_API ExceptionInstance : public Object {
 		Object* __string__() override;
 		Object* __raw_string__() override;
 
+		// 脚本层实际异常类型（Owned 成员）；不暴露 Runtime 包装类型。
+		Class* get_type_class() override;
+		Class* logical_type_class() const { return logical_type_; }
+		void foreach_ref(const std::function<void(Object*)>& visit) override;
+
 	private:
 		std::string error_type_;
 		std::string message_;
 		std::string traceback_text_;
 		std::vector<std::string> type_chain_;
+		Class* logical_type_ = nullptr;
 };
 
 // 由 C++ 异常构造脚本侧实例（Owned：调用方负责 Decref）。

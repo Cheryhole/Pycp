@@ -1,0 +1,12 @@
+import pycp
+from pycp.exceptions import ValueError
+
+class MyError inherits ValueError {
+    func __initialize__(self, message: String) {
+        self.message = message
+    }
+}
+
+func raise_it() {
+    throw MyError("a")
+}

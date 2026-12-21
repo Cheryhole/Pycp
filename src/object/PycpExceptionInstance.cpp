@@ -84,17 +84,35 @@ ExceptionInstance::ExceptionInstance(const std::string& type,
                                      const std::string& message,
                                      const std::string& file, int line,
                                      const std::string& traceback_text,
-                                     std::vector<std::string> type_chain)
+                                     std::vector<std::string> type_chain,
+                                     Class* logical_type)
 		: Object("Exception"), error_type_(type), message_(message),
 		  traceback_text_(traceback_text),
 		  type_chain_(type_chain.empty() ? BuiltinExceptionChain(type)
-		                                 : std::move(type_chain)) {
+		                                 : std::move(type_chain)),
+		  logical_type_(logical_type) {
+	if (logical_type_ != nullptr) Incref(logical_type_);
 	// 成员通过 members_ 暴露给脚本侧（e.type / e.message / e.file / e.line）。
 	// 写入时对象为 Owned（refcount_ 1），Object 析构统一 Decref members_ 中的值。
 	members_["type"] = String::FromString(error_type_);
 	members_["message"] = String::FromString(message_);
 	members_["file"] = String::FromString(file);
 	members_["line"] = Integer::FromLong(line);
+}
+
+ExceptionInstance::~ExceptionInstance() {
+	if (logical_type_ != nullptr) Decref(logical_type_);
+}
+
+Class* ExceptionInstance::get_type_class() {
+	if (logical_type_ != nullptr) return logical_type_;
+	if (Class* builtin = LookupExceptionClass("Exception")) return builtin;
+	return LookupTypeClass("Exception");
+}
+
+void ExceptionInstance::foreach_ref(const std::function<void(Object*)>& visit) {
+	Object::foreach_ref(visit);
+	if (logical_type_ != nullptr) visit(logical_type_);
 }
 
 Object* ExceptionInstance::__string__() {
@@ -117,10 +135,13 @@ Object* ExceptionInstance::__raw_string__() {
 }
 
 Object* MakeExceptionInstance(const Exception& e) {
+	Class* logical_type = e.logical_type_class();
+	if (logical_type == nullptr) logical_type = LookupExceptionClass(e.error_name());
 	return New<ExceptionInstance>(e.error_name(),
 	                              StripTypePrefix(e.error_name(), e.what()),
 	                              e.file, e.lineno,
-	                              FormatTraceback(e.traceback), e.type_chain);
+	                              FormatTraceback(e.traceback), e.type_chain,
+	                              logical_type);
 }
 
 [[noreturn]] void RaiseFromInstance(Object* inst, const std::string& file, int line) {
@@ -138,10 +159,12 @@ Object* MakeExceptionInstance(const Exception& e) {
 	std::string name;
 	std::string message;
 	std::vector<std::string> chain;
+	Class* logical_type = nullptr;
 	if (ExceptionInstance* ei = dynamic_cast<ExceptionInstance*>(inst)) {
 		name = ei->error_type();
 		message = ei->message();
 		chain = ei->type_chain();
+		logical_type = ei->logical_type_class();
 	} else if (Instance* user = dynamic_cast<Instance*>(inst)) {
 		chain = UserExceptionChain(user->get_class());
 		if (chain.empty()) {
@@ -151,6 +174,7 @@ Object* MakeExceptionInstance(const Exception& e) {
 			                "exceptions must derive from Exception, got '" + got + "'.");
 		}
 		name = chain.front();
+		logical_type = user->get_class(); // 在 Decref(inst) 前由 Exception 接管强引用
 		Object* field = Pycp::GetAttr(user, "message");  // Owned / nullptr
 		if (field != nullptr && field != None::instance) {
 			message = ObjectMessage(field);
@@ -167,9 +191,10 @@ Object* MakeExceptionInstance(const Exception& e) {
 		                "exceptions must derive from Exception, got '" + got + "'.");
 	}
 
-	Decref(inst);
 	Exception e(name, file, line, name + ": " + message);
+	e.set_logical_type_class(logical_type); // 先增持，再释放 inst
 	e.type_chain = std::move(chain);
+	Decref(inst);
 	throw e;
 }
 

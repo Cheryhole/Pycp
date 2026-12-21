@@ -1492,6 +1492,7 @@ Object* VM::execute(CodeObject* co,
 		             e.file.empty() ? cur_line() : e.lineno,
 		             e.what(),
 		             e.show_location);
+		ne.set_logical_type_class(e.logical_type_class());
 		ne.type_chain = e.type_chain;
 		ne.traceback = e.traceback;
 		ne.traceback.push_back({cur_file(), cur_line(), co->name});

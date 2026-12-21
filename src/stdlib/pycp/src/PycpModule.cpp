@@ -395,7 +395,7 @@ Object* _builtin_typeof(Object*, FixedList* args, Map* kwargs) {
 			}                                                                  \
 			if (text != nullptr && text != raw) Decref(text);                  \
 		}                                                                      \
-		return New<ExceptionInstance>(type_name, msg);                         \
+		return New<ExceptionInstance>(type_name, msg, "", -1, "", std::vector<std::string>{}, LookupExceptionClass(type_name)); \
 	}
 
 PYCP_DEFINE_EXCEPTION_CTOR(_exc_Exception, "Exception")
@@ -467,6 +467,7 @@ Module* make_exceptions_module() {
 	for (const ExceptionCtorEntry& e : kExceptionCtors) {
 		Class* cls = ex->set_type(e.name, e.fn, nullptr, nullptr);
 		classes[e.name] = cls;
+		RegisterExceptionClass(e.name, cls);
 		native_table.push_back({e.name, e.fn});
 	}
 	// 内置层级：FileNotFoundError/TimeoutError -> IOError -> Exception，

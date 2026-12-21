@@ -69,6 +69,23 @@ enclosing function (declaration semantics, function-scoped):
 
 `io.print(e)` prints the message; `repr`-style output is `ValueError('msg')`.
 
+### Actual type identity
+
+Catching a parent type does not change the exception's actual type:
+
+```pycp
+try {
+    throw ValueError("bad")
+} catch Exception as e {
+    io.print(pycp.typeof(e))   // <class "ValueError">
+    io.print(e.__class__)      // <class "ValueError">
+}
+```
+
+`pycp.typeof(e)` and `e.__class__` return the real exception class, including
+user-defined exceptions and same-named classes from different modules. The
+runtime's internal unified exception wrapper is not exposed to scripts.
+
 ## `throw`
 
 ```pycp

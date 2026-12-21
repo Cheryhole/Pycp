@@ -7,6 +7,7 @@
 #include "object/PycpDecimal.hpp"
 #include "object/PycpString.hpp"
 #include "object/PycpFunction.hpp"
+#include "object/PycpException.hpp"
 #include "object/PycpGC.hpp"
 #include "abi/PycpNativeExt.hpp"
 
@@ -78,6 +79,7 @@ void Finalize(){
 	}
 
 	NativeExt_Finalize();    // 关闭所有已加载的原生扩展句柄
+	ClearExceptionClassRegistry();
 	Function::Finalize();
 	Ellipsis::Finalize();    // 先于 String 释放（持有 String 文本）
 	String::Finalize();

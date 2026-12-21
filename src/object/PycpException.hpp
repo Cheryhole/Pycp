@@ -10,6 +10,13 @@
 namespace Pycp{
 
 class Object;
+class Class;
+
+// 内置异常类型类注册表：保存脚本语言层真实异常类型身份。
+// Register 接管一份强引用，Lookup 返回 Borrowed。
+void RegisterExceptionClass(const std::string& name, Class* cls);
+Class* LookupExceptionClass(const std::string& name);
+void ClearExceptionClassRegistry();
 
 // 脚本可见的异常继承链。链首是实际类型名，其后依次为父类型，
 // 末尾固定为 "Exception"。catch 按整条链匹配，因此父类型可捕获子类型。
@@ -99,6 +106,10 @@ class PYCP_API Exception : public std::runtime_error{
 		// 脚本可见的异常类型链：链首为实际类型，其后为父类型，末尾为 Exception。
 		std::vector<std::string> type_chain;
 
+		// 脚本层逻辑类型身份。与 type_chain 分离：前者用于 typeof/__class__，
+		// 后者继续负责 catch 的继承链匹配。
+		Class* logical_type_class_ = nullptr;
+
 		explicit Exception(const std::string& msg)
 				: std::runtime_error(msg) {
 			error_name_ = ExtractErrorName(msg);
@@ -119,9 +130,20 @@ class PYCP_API Exception : public std::runtime_error{
 				  show_location(show_location_),
 				  type_chain(BuiltinExceptionChain(name)), error_name_(name) {}
 
+		Exception(const Exception& other);
+		Exception& operator=(const Exception& other);
+		Exception(Exception&& other);
+		Exception& operator=(Exception&& other);
+		~Exception() override;
+
 		// 异常类型名（供 catch 按名匹配与 `as e` 绑定）：默认从消息前缀
 		// "<Name>: " 提取（各内置子类均按该约定拼消息），无前缀时为 "Exception"。
 		const std::string& error_name() const { return error_name_; }
+
+		// 逻辑类型身份（Borrowed）。未设置时返回 nullptr。
+		Class* logical_type_class() const { return logical_type_class_; }
+		// 接管一份强引用；nullptr 合法。
+		void set_logical_type_class(Class* cls);
 
 		// 继承链匹配：父类型可捕获子类型；"Exception" 始终匹配。
 		bool matches_type(const std::string& want) const {
