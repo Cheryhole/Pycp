@@ -21,5 +21,3 @@ Status: `Open` / `Fixed` (implemented, awaiting full verification) / `Verified` 
 | `.clang-format` + low-noise quality targets | Fixed | `format-check`, `clang-tidy-check` |
 | CAPI wrapper header naming | Fixed | `abi/PycpCApiCpp.hpp` |
 | Internal helper and member naming | Fixed | build + `tests/run.sh` |
-
-Historical reviews are kept under [docs/audits](audits/). The full static review that motivated this roadmap is [features.md](../features.md); verified items should be read as implementation status, not as a promise from the review text.
