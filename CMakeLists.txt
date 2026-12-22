@@ -288,7 +288,13 @@ configure_package_config_file(
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/PycpConfig.cmake"
     DESTINATION lib/cmake/Pycp
 )
-install(SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/cmake/PycpInstallEnv.cmake")
+# install(SCRIPT) 由 `cmake -P cmake_install.cmake` 在脚本模式执行，不加载
+# CMakeCache.txt，故配置期选项 PYCP_INSTALL_ENV 不会自动可见。这里用
+# install(CODE) 在生成阶段把该选项的取值固化进 cmake_install.cmake，再包含
+# 安装脚本；CMAKE_INSTALL_PREFIX / DESTDIR 仍保持安装期动态取值。
+install(CODE
+    "set(PYCP_INSTALL_ENV \"${PYCP_INSTALL_ENV}\")\ninclude(\"${CMAKE_CURRENT_SOURCE_DIR}/cmake/PycpInstallEnv.cmake\")"
+)
 
 # =====================================================================
 # 最终产物收集（dist）
