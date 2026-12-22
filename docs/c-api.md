@@ -4,6 +4,16 @@
 code. `src/abi/PycpABI.hpp` is the C++ ABI used by the runtime and AOT support
 header.
 
+The surface is layered:
+
+| Layer | Files | Role |
+| --- | --- | --- |
+| C ABI | `PycpCApi.h/.cpp` | Stable opaque handles, fixed-width types, explicit release |
+| C++ interop API | `PycpInterop.hpp`, `PycpCApiCpp.hpp`, `PycpScope.hpp` | `Owned` / `Ref`, RAII helpers, module proxies |
+| Internal Runtime | `src/object`, `src/vm`, `src/loader` | `Object`, GC, VM, environment — not a stable public ABI |
+
+Do not expose `std::string`, `std::vector` or template layouts across the C ABI.
+
 ## Ownership model
 
 - Arguments to `PycpCAPI_*` functions are **borrowed**.
@@ -43,3 +53,13 @@ entry point for new code.
 
 Old C++ names such as `Pycp::GC_AddRoot` and `Pycp::Environment_Lookup` were
 removed; do not use them in new extensions.
+
+## ABI version
+
+`Pycp::PYCP_ABI_VERSION` in `object/PycpConfig.hpp` is the compatibility marker
+for generated code and C++ embeddings. Increment it when exported function
+signatures, object-lifetime contracts, or helper entry points used by generated
+code change. Pure runtime bug fixes do not change it.
+
+Installed packages provide `find_package(Pycp)` and the imported target
+`Pycp::Runtime`.

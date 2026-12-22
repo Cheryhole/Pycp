@@ -264,7 +264,10 @@ if(BUILD_RUNTIME_STATIC)
     set_target_properties(PycpRuntime_obj_static PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
     add_library(PycpRuntime_static STATIC $<TARGET_OBJECTS:PycpRuntime_obj_static> $<TARGET_OBJECTS:PycpFrontend_obj>)
-    target_include_directories(PycpRuntime_static PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+    target_include_directories(PycpRuntime_static PUBLIC
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}>
+        $<INSTALL_INTERFACE:include>
+    )
     # 静态运行时消费方（如 -DBUILD_RUNTIME_SHARED=OFF 时的 pycp、stdlib 库）
     # 必须同样定义 PYCP_STATIC：否则 Windows 下 PYCP_API 落入默认的
     # dllimport 分支，链接静态库时报 `__imp_` 未定义引用。OBJECT 库的
@@ -301,7 +304,10 @@ if(BUILD_RUNTIME_SHARED)
     set_target_properties(PycpRuntime_obj_shared PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
     add_library(PycpRuntime_shared SHARED $<TARGET_OBJECTS:PycpRuntime_obj_shared> $<TARGET_OBJECTS:PycpFrontend_obj>)
-    target_include_directories(PycpRuntime_shared PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+    target_include_directories(PycpRuntime_shared PUBLIC
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}>
+        $<INSTALL_INTERFACE:include>
+    )
     # 同静态库：mpdec 直接并入运行时 DLL，stdlib 扩展 DLL 无需单独链接。
     target_link_libraries(PycpRuntime_shared PUBLIC mpdec)
     set_target_properties(PycpRuntime_shared PROPERTIES

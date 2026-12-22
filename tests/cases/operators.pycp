@@ -24,4 +24,23 @@ io.print(1 << 3, 8 >> 2, 6 | 3, 6 ^ 3, 6 & 3)
 io.print(1 | 2 & 3 ^ 4)
 // `.` 与 `[]` 的绑定强于 `|`：以下须解析为 1 | (o.inner.val) / 1 | (m["a"])。
 io.print(1 | o.inner.val, 1 | m["a"])
+
+class Counter {
+    n: Integer = 0
+
+    func bump(self) -> Integer {
+        self.n = self.n + 1
+        return 1
+    }
+}
+let counter = Counter()
+let short_and = False and counter.bump()
+let short_or = True or counter.bump()
+if counter.bump() > 0 and counter.bump() > 0 {
+    io.print("if taken")
+} elif counter.bump() > 0 {
+    io.print("elif taken")
+}
+io.print(short_and, short_or, counter.n) // False True 4
+
 io.print("OPERATORS PASS")

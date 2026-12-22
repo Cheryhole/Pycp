@@ -93,6 +93,20 @@ int main() {
 	      Pycp::equals(quo, Pycp::make_integer(21)) &&
 	      Pycp::equals(pw, Pycp::make_integer(1024)));
 
+	Pycp::Owned<Pycp::Object> bor = Pycp::make_integer(6) | Pycp::make_integer(3);
+	Pycp::Owned<Pycp::Object> bxor = Pycp::make_integer(6) ^ Pycp::make_integer(3);
+	Pycp::Owned<Pycp::Object> band = Pycp::make_integer(6) & Pycp::make_integer(3);
+	check("句柄位运算 | ^ & 经 ABI 转发",
+	      Pycp::equals(bor, Pycp::make_integer(7)) &&
+	      Pycp::equals(bxor, Pycp::make_integer(5)) &&
+	      Pycp::equals(band, Pycp::make_integer(2)));
+
+	Pycp::Owned<Pycp::Object> self_handle = Pycp::make_integer(7);
+	Pycp::Object* self_raw = self_handle.get();
+	self_handle.reset(self_handle.get());
+	check("Owned 自我 reset 不改变持有对象",
+	      self_handle.get() == self_raw && Pycp::equals(self_handle, Pycp::make_integer(7)));
+
 	// Compare 的身份短路：None == None 必须为真（直调 __equal__ 的历史 bug 点）。
 	check("Compare 身份短路：None == None 为真",
 	      Pycp::is_true(Pycp::none() == Pycp::none()));

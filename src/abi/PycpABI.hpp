@@ -52,7 +52,7 @@ class File;
 namespace BC { struct Module; }
 
 // 通用属性访问/赋值：对任意对象（模块/类/实例/文件）执行。
-//   GetAttr 返回 Borrowed 引用；未找到抛 AttributeError。
+//   GetAttr 返回 Owned 引用；调用方负责 Decref。未找到抛 AttributeError。
 //   SetAttr 接管 value 所有权（内部按需 Incref）。
 PYCP_API Object* GetAttr(Object* obj, const std::string& name);
 PYCP_API void SetAttr(Object* obj, const std::string& name, Object* value);

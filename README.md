@@ -29,6 +29,16 @@ Pycp 是一个 **Python-like 语言** 的编译器与解释器，使用 C++17 �
 | Flex | 任意 | 词法分析器生成 |
 | Bison | 任意 | 语法分析器生成 |
 
+### 安装
+
+构建完成后安装完整 SDK：
+
+```bash
+make -C build install
+```
+
+默认安装到 `/usr/local`（macOS/Linux）或 `Program Files\Pycp`（Windows），并自动把 `bin` 加入用户 PATH。详见 [docs/install.md](docs/install.md)。
+
 Ubuntu / Debian 一键安装：
 
 ```bash

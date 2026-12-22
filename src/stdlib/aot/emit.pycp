@@ -12,7 +12,7 @@ import pycp
 import sstream
 import ast
 from util import cpp_string_literal, sanitize_identifier, sanitize_module_name, list_has, map_has, sorted_map_keys, str_len, substr, find
-from model import node_type, stmts, function_specs, function_name, has_self_param, expr_name
+from model import node_type, node_line, stmts, function_specs, function_name, has_self_param, expr_name
 from symbols import analyze_function, collect_globals, _import_bind_name
 from constants import new_pool, pool_add_literal, pool_add_expr, pool_emit, c_ref
 
@@ -172,10 +172,60 @@ func mod_init_symbol(module_name: String) -> String {
 
 // ---------------------------------------------------------------------
 // 表达式发射：返回已注册到 __scope 的 Pycp::Object* 表达式字符串。
+// 表达式结果类别用于渐进迁移到 Owned / Ref；当前代码仍以 Object* 传递。
 // ---------------------------------------------------------------------
+
+let EXPR_OWNED = "owned"
+let EXPR_BORROWED = "borrowed"
+let EXPR_LVALUE = "lvalue"
+let EXPR_CONTROL = "control"
+
+func expression_result_kind(t: String) -> String {
+	if (t == "IdentifierExpression") { return EXPR_BORROWED }
+	if (t == "BinaryExpression" or t == "UnaryExpression" or t == "CallExpression" or t == "AttributeExpression" or t == "IndexExpression") {
+		return EXPR_OWNED
+	}
+	if (t == "LoopExpression" or t == "TryExpression") { return EXPR_CONTROL }
+	return EXPR_OWNED
+}
+
+func record_expr_result(ctx: Map, code: String, kind: String, line: Integer) -> String {
+	ctx["expr_kind"] = kind
+	ctx["expr_line"] = line
+	return code
+}
+
+// and/or 不能通过已求值的二元函数模拟：必须生成条件控制流，保留短路与
+// 原操作数语义。返回值仍是注册到 __scope 的 Pycp::Object*。
+func emit_logical_short_circuit(ctx: Map, op: String, e: Object, indent: String, locals_: Map) -> String {
+	let result = next_temp(ctx)
+	emitln(ctx, indent + "Pycp::Object* " + result + " = nullptr;")
+	let lhs = emit_expr(ctx, e.left, indent, locals_)
+	let lv = next_temp(ctx)
+	emitln(ctx, indent + "Pycp::Object* " + lv + " = " + lhs + ";")
+	if (op == "LOGICAL_AND") {
+		emitln(ctx, indent + "if (Pycp::is_true(" + lv + ")) {")
+		let rhs = emit_expr(ctx, e.right, indent + "    ", locals_)
+		emitln(ctx, indent + "    " + result + " = " + rhs + ";")
+		emitln(ctx, indent + "} else {")
+		emitln(ctx, indent + "    " + result + " = " + lv + ";")
+		emitln(ctx, indent + "}")
+	} else {
+		emitln(ctx, indent + "if (Pycp::is_true(" + lv + ")) {")
+		emitln(ctx, indent + "    " + result + " = " + lv + ";")
+		emitln(ctx, indent + "} else {")
+		let rhs = emit_expr(ctx, e.right, indent + "    ", locals_)
+		emitln(ctx, indent + "    " + result + " = " + rhs + ";")
+		emitln(ctx, indent + "}")
+	}
+	ctx["expr_kind"] = EXPR_CONTROL
+	return result
+}
 
 func emit_expr(ctx: Map, e: Object, indent: String, locals_: Map) -> String {
 	let t = node_type(e)
+	ctx["expr_kind"] = expression_result_kind(t)
+	ctx["expr_line"] = node_line(e)
 	if (t == "IntegerLiteral" or t == "StringLiteral" or t == "BooleanLiteral" or t == "NoneLiteral" or t == "FloatLiteral" or t == "DecimalLiteral") {
 		let idx = pool_add_literal(ctx["pool"], e)
 		return "__scope.retain(" + c_ref(idx) + ")"
@@ -203,6 +253,9 @@ func emit_expr(ctx: Map, e: Object, indent: String, locals_: Map) -> String {
 	}
 	if (t == "BinaryExpression") {
 		let op = pycp.String(e.op)
+		if (op == "LOGICAL_AND" or op == "LOGICAL_OR") {
+			return emit_logical_short_circuit(ctx, op, e, indent, locals_)
+		}
 		let lhs = emit_expr(ctx, e.left, indent, locals_)
 		let rhs = emit_expr(ctx, e.right, indent, locals_)
 		return emit_binary(ctx, op, lhs, rhs, indent)
@@ -714,34 +767,26 @@ func emit_stmt(ctx: Map, st: Object, indent: String, locals_: Map) -> None {
 	}
 }
 
-func emit_if(ctx: Map, st: Object, indent: String, locals_: Map) -> None {
-	// 先把所有分支条件求值到布尔临时（emit_expr 可能发射声明语句），
-	// 再用纯布尔条件构造连续的 if / else if 链。
-	let conds = []
-	conds.append(emit_expr(ctx, st.if_branch.condition, indent, locals_))
-	for b in st.elif_branches {
-		conds.append(emit_expr(ctx, b.condition, indent, locals_))
+// elif 条件必须按需求值：把后续分支放进 else 块，避免提前求值所有条件。
+func emit_if_chain(ctx: Map, branches: List, else_body: Object, index: Integer, indent: String, locals_: Map) -> None {
+	if (index >= branches.length()) {
+		if (else_body != None) { emit_block(ctx, else_body, indent, locals_) }
+		return
 	}
-	let bvals = []
-	for ci in range(conds.length()) {
-		let bv = next_temp(ctx)
-		emitln(ctx, indent + "bool " + bv + " = Pycp::is_true(" + conds[ci] + ");")
-		bvals.append(bv)
-	}
-
-	emitln(ctx, indent + "if (" + bvals[0] + ") {")
-	emit_block(ctx, st.if_branch.body, indent + "    ", locals_)
+	let branch = branches[index]
+	let cond = emit_expr(ctx, branch.condition, indent, locals_)
+	emitln(ctx, indent + "if (Pycp::is_true(" + cond + ")) {")
+	emit_block(ctx, branch.body, indent + "    ", locals_)
+	emitln(ctx, indent + "} else {")
+	emit_if_chain(ctx, branches, else_body, index + 1, indent + "    ", locals_)
 	emitln(ctx, indent + "}")
-	for bi in range(st.elif_branches.length()) {
-		emitln(ctx, indent + "else if (" + bvals[bi + 1] + ") {")
-		emit_block(ctx, st.elif_branches[bi].body, indent + "    ", locals_)
-		emitln(ctx, indent + "}")
-	}
-	if (st.else_body != None) {
-		emitln(ctx, indent + "else {")
-		emit_block(ctx, st.else_body, indent + "    ", locals_)
-		emitln(ctx, indent + "}")
-	}
+}
+
+func emit_if(ctx: Map, st: Object, indent: String, locals_: Map) -> None {
+	let branches = []
+	branches.append(st.if_branch)
+	for b in st.elif_branches { branches.append(b) }
+	emit_if_chain(ctx, branches, st.else_body, 0, indent, locals_)
 }
 
 // try / catch / else：直接映射为原生 C++ try/catch。
@@ -1276,17 +1321,18 @@ func emit_main(ctx: Map, module_name: String, is_program: Boolean) -> None {
 	emitln(ctx, "        Pycp::Finalize();")
 	emitln(ctx, "        return pycp_exit_code;")
 	emitln(ctx, "    } catch (const Pycp::Exception& e) {")
-	// 有函数级回溯时按 Python 风格先输出帧，再接 `<Type>: <msg>`；
-	// 无回溯（如模块导入期错误）时保持既有单帧格式。
-	let main_live = "false"
-	if (is_debug(ctx)) { main_live = "true" }
-	emitln(ctx, "        std::string tb = Pycp::AotSupport::FormatPendingTraceback(" + main_live + ");")
-	emitln(ctx, "        if (!tb.empty()) {")
-	emitln(ctx, "            std::cerr << \"Traceback (most recent call last):\\n\" << tb << e.what() << std::endl;")
-	emitln(ctx, "        } else {")
-	emitln(ctx, "            std::string em = e.format();")
-	emitln(ctx, "            if (!em.empty()) std::cerr << em << std::endl;")
-	emitln(ctx, "        }")
+	// release 只输出类型 + 消息；debug 输出完整 traceback 与位置信息。
+	if (is_debug(ctx)) {
+		emitln(ctx, "        std::string tb = Pycp::AotSupport::FormatPendingTraceback(true);")
+		emitln(ctx, "        if (!tb.empty()) {")
+		emitln(ctx, "            std::cerr << \"Traceback (most recent call last):\\n\" << tb << e.what() << std::endl;")
+		emitln(ctx, "        } else {")
+		emitln(ctx, "            std::string em = e.format();")
+		emitln(ctx, "            if (!em.empty()) std::cerr << em << std::endl;")
+		emitln(ctx, "        }")
+	} else {
+		emitln(ctx, "        std::cerr << Pycp::AotSupport::FormatReleaseException(e) << std::endl;")
+	}
 	emitln(ctx, "        return 1;")
 	emitln(ctx, "    } catch (const std::exception& e) {")
 	emitln(ctx, "        std::cerr << \"Error: \" << e.what() << std::endl;")

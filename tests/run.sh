@@ -181,6 +181,17 @@ else
 	bad "CAPI" "编译失败" "$(cat "$WORK/capi_build.log")"
 fi
 
+echo "== 6b) C++ interop handles =="
+if c++ -std=c++17 -I "$ROOT/src" "$ROOT/src/abi/PycpInteropSelfTest.cpp" \
+	-L "$DIST/lib" -lPycpRuntime -Wl,-rpath,"$DIST/lib" \
+	-o "$WORK/interop" >"$WORK/interop_build.log" 2>&1; then
+	interop_out="$("$WORK/interop" 2>&1)"; interop_rc=$?
+	if [[ $interop_rc -eq 0 && "$interop_out" == *"INTEROP OK"* ]]; then ok "C++ 互操作句柄"
+	else bad "C++ 互操作句柄" "rc=$interop_rc" "$interop_out"; fi
+else
+	bad "C++ 互操作句柄" "编译失败" "$(cat "$WORK/interop_build.log")"
+fi
+
 echo "== 6b) GC / ownership selftest (C++) =="
 if c++ -std=c++17 -Wall -Wextra \
 	-I "$DIST/include" "$CASES/gc_selftest.cpp" \
@@ -263,6 +274,34 @@ build_aot_expect_fail() {
 	else bad "AOT $name 运行（预期失败）" "rc=$rc" "$run_out"; fi
 }
 
+build_aot_diag() {
+	local mode="$1" out="$2" name="$3"
+	if ! (cd "$CASES" && "$PYCP" -m aot aot_error.pycp "$out" --mode="$mode" >"$WORK/${name}_aot.log" 2>&1); then
+		bad "AOT $name 生成" "$(cat "$WORK/${name}_aot.log")"; return
+	fi
+	if ! cmake -S "$out" -B "$out/bld" -DPYCP_DIST="$DIST" >"$WORK/${name}_cfg.log" 2>&1 ||
+	   ! cmake --build "$out/bld" -j8 >"$WORK/${name}_build.log" 2>&1; then
+		bad "AOT $name 构建" "$(cat "$WORK/${name}_build.log" 2>/dev/null)"; return
+	fi
+	local err rc
+	err="$(cd "$out/bld" && ./$name 2>&1 >/dev/null)"; rc=$?
+	if [[ $mode == "release" ]]; then
+		if [[ $rc -eq 1 && "$err" == *"ValueError: bad input"* &&
+		      "$err" != *"Traceback"* && "$err" != *"File \""* && "$err" != *"line"* ]]; then
+			ok "AOT release 诊断：类型 + 消息"
+		else
+			bad "AOT release 诊断：类型 + 消息" "rc=$rc $err"
+		fi
+	else
+		if [[ $rc -eq 1 && "$err" == *"Traceback (most recent call last):"* &&
+		      "$err" == *"File"* && "$err" == *"line"* && "$err" == *"ValueError: bad input"* ]]; then
+			ok "AOT debug 诊断：完整回溯"
+		else
+			bad "AOT debug 诊断：完整回溯" "rc=$rc $err"
+		fi
+	fi
+}
+
 echo "== 7) AOT: 生成/构建/运行即可，不比对 VM 输出 =="
 if "$PYCP" -m aot --help 2>&1 | grep -Fq "usage: pycp -m aot" &&
    "$PYCP" -m aot --help 2>&1 | grep -Fq -- "--mode"; then ok "AOT --help"
@@ -276,6 +315,8 @@ build_aot "exception_typeof.pycp" "$WORK/aot_exception_typeof" "exception_typeof
 build_aot "aot_issue_fixes.pycp" "$WORK/aot_issue_fixes" "aot_issue_fixes" "AOT ISSUES PASS"
 build_aot "aot_module_state.pycp" "$WORK/aot_module_state" "aot_module_state" "MODULE STATE PASS"
 build_aot "aot_pkg/main.pycp" "$WORK/aot_pkg" "main" "AOT PKG PASS"
+build_aot_diag "release" "$WORK/aot_error_release" "aot_error"
+build_aot_diag "debug" "$WORK/aot_error_debug" "aot_error"
 
 # 包清单声明 debug；CLI --mode=release 覆盖清单声明，默认仍为 release。
 build_aot "aot_mode_pkg" "$WORK/aot_mode_pkg" "aot_mode_pkg" "AOT MODE PASS"

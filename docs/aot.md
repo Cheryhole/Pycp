@@ -4,6 +4,20 @@
 current generator is AST-structured: it lowers each module directly from its AST
 rather than translating bytecode instructions.
 
+## Object-centric model
+
+AOT-generated code is Object-centric: every Pycp language value remains a
+`Pycp::Object` managed by the runtime. Integers, floats, strings, containers,
+functions, classes, exceptions and operator results are never reduced to C++
+native values for language-level operations. Arithmetic, comparison, bitwise
+operations and calls are dispatched through the same ABI and runtime magic
+method paths used by the VM.
+
+The generated C++ is a readable organization layer. Runtime semantics stay in
+`PycpABI`, `PycpInterop` and the runtime. The `Object` base class is not a smart
+handle; ownership and borrowing are expressed by C++ handle types and by the
+AOT support scope.
+
 > **Supported configuration:** the default shared AOT build is the supported
 > path. Explicit `--compile-runtime=static` builds are best-effort.
 
@@ -45,13 +59,14 @@ constant pool, module access uses `GetAttr` + `Pycp::Call`, closures use
 
 ## Diagnostics modes
 
-AOT output defaults to **`release`**: it still performs every semantic check,
-raises the same error type with a short message, and exits with the same status
-as the interpreter, but it omits detailed source positions (file/line in
-tracebacks). `debug` emits full Python-style tracebacks — `File "<path>", line
-<N>, in <func>` — and the same file/line information on `NameError`. The two
-modes differ **only** in error detail; control flow, exit codes, and all
-non-diagnostic behaviour are identical.
+AOT output defaults to **`release`**. In release mode, uncaught errors and
+`try!` output only the exception type and message, for example
+`ValueError: bad input`. No traceback, file path, line number, source snippet,
+or caret is printed.
+
+`debug` emits full Python-style tracebacks — `File "<path>", line <N>, in
+<func>` — and the same file/line information on `NameError`. Both modes keep
+the same error type, message, exit code, and non-diagnostic behaviour.
 
 ```sh
 pycp -m aot main.pycp build/main                    # release (default)
@@ -164,8 +179,9 @@ future change that skips that compile step cannot silently emit a stray
 ## Validation
 
 The unified suite (`tests/run.sh`) verifies that AOT projects can be generated,
-configured, built, and run, including package-manifest mode declaration and CLI
-override. `pycp-aot-equiv` compares interpreter and AOT output byte for byte
-using `--mode=debug`; `pycp-aot-equiv-release` keeps the release baseline, where
-the known diagnostic-detail differences are listed as XFAIL. See
-[testing.md](testing.md).
+configured, built, and run. It does not require VM/AOT output equality.
+
+For semantic work, `tests/fixtures/object_centric/run.sh` is an opt-in check that
+generates, builds and runs a dedicated fixture, then compares interpreter and
+AOT stdout/stderr. It covers short-circuit `and` / `or`, `elif` condition
+evaluation, arithmetic, comparisons and bitwise operators.

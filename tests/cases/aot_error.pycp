@@ -1,0 +1,7 @@
+from pycp.exceptions import ValueError
+
+func risk() {
+    throw ValueError("bad input")
+}
+
+risk()

@@ -2,7 +2,7 @@
 """Standalone Pycp benchmark harness (not part of tests/run.sh).
 
 Usage:
-    python3 benchmarks/bench.py [--pycp build/pycp] [--runs 5] [fixture ...]
+    python3 tests/benchmarks/bench.py [--pycp build/pycp] [--runs 5] [fixture ...]
 """
 from __future__ import annotations
 
@@ -47,7 +47,7 @@ def main() -> int:
     parser.add_argument("fixtures", nargs="*", default=FIXTURES)
     args = parser.parse_args()
 
-    root = Path(__file__).resolve().parent.parent
+    root = Path(__file__).resolve().parents[2]
     pycp = (root / args.pycp).resolve()
     if not pycp.exists():
         print(f"pycp executable not found: {pycp}", file=sys.stderr)
@@ -56,7 +56,7 @@ def main() -> int:
     print(f"pycp: {pycp}  runs: {args.runs}")
     print(f"{'fixture':<16}{'median_ms':>12}{'min_ms':>12}")
     for name in args.fixtures:
-        fixture = root / "benchmarks" / "fixtures" / f"{name}.pycp"
+        fixture = root / "tests" / "benchmarks" / "fixtures" / f"{name}.pycp"
         if not fixture.exists():
             print(f"missing fixture: {fixture}", file=sys.stderr)
             return 1

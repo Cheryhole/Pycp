@@ -1,0 +1,27 @@
+@PACKAGE_INIT@
+
+set(PYCP_INSTALL_PREFIX "${PACKAGE_PREFIX_DIR}")
+set(PYCP_INCLUDE_DIR "${PACKAGE_PREFIX_DIR}/include")
+set(PYCP_LIBRARY_DIR "${PACKAGE_PREFIX_DIR}/lib")
+
+find_library(PYCP_RUNTIME_LIBRARY
+    NAMES PycpRuntime
+    PATHS "${PYCP_LIBRARY_DIR}"
+    NO_DEFAULT_PATH
+)
+
+if(NOT PYCP_RUNTIME_LIBRARY)
+    set(Pycp_FOUND FALSE)
+    set(Pycp_NOT_FOUND_MESSAGE "PycpRuntime library not found under ${PYCP_LIBRARY_DIR}")
+    return()
+endif()
+
+if(NOT TARGET Pycp::Runtime)
+    add_library(Pycp::Runtime UNKNOWN IMPORTED)
+    set_target_properties(Pycp::Runtime PROPERTIES
+        IMPORTED_LOCATION "${PYCP_RUNTIME_LIBRARY}"
+        INTERFACE_INCLUDE_DIRECTORIES "${PYCP_INCLUDE_DIR}"
+    )
+endif()
+
+set(Pycp_FOUND TRUE)

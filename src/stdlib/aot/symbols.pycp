@@ -1,7 +1,7 @@
 // aot/symbols —— 符号收集 / 自由变量分析。
 // 目标：为每个函数收集局部名（参数 + 体内赋值目标 + 循环变量），
 // 并标出自由变量（出现在体内但既非局部、也非模块全局的名字）。
-// 供 emit 决定：局部 -> C++ Owned 变量；自由变量 -> FrameContext 捕获；
+// 供 emit 决定：局部 -> 当前 Object* 槽位（未来可迁移到 Owned）；自由变量 -> FrameContext 捕获；
 // 其余 -> 模块命名空间 g_mod_ns 查询。
 
 import pycp

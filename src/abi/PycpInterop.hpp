@@ -24,6 +24,14 @@
 //      把引用计数复位为 1、不会释放（见 PycpGC.cpp 的 Decref）。
 //   5) 模块对象由 GC 常驻（ImportModule 返回 Borrowed），故 ModuleRef 可安全
 //      缓存 Module*，无需持有引用。
+//
+// 所有权契约：
+//   - Owned<T> 持有一次引用计数，不持有 GC Root；跨 GC 长期缓存时必须显式
+//     使用 RootHandle 或由模块/作用域持有。
+//   - Ref<T> 是非拥有借用视图，不延长生命周期；对象被释放后不得继续使用。
+//   - release() 转移的是引用计数所有权，不涉及 Root 所有权；get() 仅用于
+//     ABI 调用或低层适配。
+//   - 析构函数不抛异常，也不调用任何可能抛异常的 ABI 包装。
 // =============================================================
 
 #include "object/PycpObject.hpp"
@@ -152,15 +160,23 @@ public:
 	T&       operator*() const noexcept { return *p_; }
 	explicit operator bool() const noexcept { return p_ != nullptr; }
 	T*       release() noexcept { T* p = p_; p_ = nullptr; return p; }
-	void     reset(T* p = nullptr) noexcept { if (p_) Decref(p_); p_ = p; }
+	void     reset(T* p = nullptr) noexcept {
+		if (p == p_) return; // 自我重置不能先 Decref 再接管同一指针
+		if (p_) Decref(p_);
+		p_ = p;
+	}
+	// 从 Borrowed 指针建立新的 Owned 引用。
+	static Owned retain(T* p) noexcept {
+		if (p != nullptr) Incref(p);
+		return Owned(p);
+	}
 
 	// 借用视图（不增引用）：Owned<Integer> 可进入 Ref<Object> 形参。
 	template <typename U>
 	operator Ref<U>() const noexcept { return Ref<U>(p_); }
 
-	// ---- 算术 / 位移：转发 ABI 自由函数 ----
-	// 注：pycp 的乘方运算符是 `^^`，C++ 无对应运算符，故映射到 `^`；
-	//     亦可用自由函数 Pycp::pow(a, b)。
+	// ---- 算术 / 位运算 / 位移：转发 ABI 自由函数 ----
+	// `^` 是 Pycp 位异或；幂运算使用自由函数 Pycp::pow(a, b)。
 	Owned<Object> operator+(const Ref<Object>& r) const {
 		return Owned<Object>(Add(p_, r.get()));
 	}
@@ -173,8 +189,14 @@ public:
 	Owned<Object> operator/(const Ref<Object>& r) const {
 		return Owned<Object>(Div(p_, r.get()));
 	}
+	Owned<Object> operator|(const Ref<Object>& r) const {
+		return Owned<Object>(BitOr(p_, r.get()));
+	}
 	Owned<Object> operator^(const Ref<Object>& r) const {
-		return Owned<Object>(Pow(p_, r.get()));
+		return Owned<Object>(BitXor(p_, r.get()));
+	}
+	Owned<Object> operator&(const Ref<Object>& r) const {
+		return Owned<Object>(BitAnd(p_, r.get()));
 	}
 	Owned<Object> operator<<(const Ref<Object>& r) const {
 		return Owned<Object>(LShift(p_, r.get()));
@@ -277,6 +299,11 @@ inline bool equals(const Ref<Object>& a, const Ref<Object>& b) {
 	return !IsFalse(Compare(a.get(), b.get(), 2));
 }
 
+// 对象身份比较（不调用 Pycp 相等语义）。
+inline bool is_same(const Ref<Object>& a, const Ref<Object>& b) noexcept {
+	return a.get() == b.get();
+}
+
 // 成员测试（`x in obj`）。
 inline bool contains(const Ref<Object>& container, const Ref<Object>& value) {
 	return !IsFalse(Contains(container.get(), value.get()));
@@ -284,6 +311,21 @@ inline bool contains(const Ref<Object>& container, const Ref<Object>& value) {
 
 inline Owned<Object> pow(const Ref<Object>& a, const Ref<Object>& b) {
 	return Owned<Object>(Pow(a.get(), b.get()));
+}
+
+// 属性 / 下标命名接口：与运算符共用 ABI，不重新实现语义。
+inline Owned<Object> getattr(const Ref<Object>& obj, const char* name) {
+	return Owned<Object>(GetAttr(obj.get(), name));
+}
+inline void setattr(const Ref<Object>& obj, const char* name, const Ref<Object>& value) {
+	SetAttr(obj.get(), name, value.get());
+}
+inline Owned<Object> getitem(const Ref<Object>& obj, const Ref<Object>& key) {
+	return Owned<Object>(GetItem(obj.get(), key.get()));
+}
+inline void setitem(const Ref<Object>& obj, const Ref<Object>& key, const Ref<Object>& value) {
+	Object* result = SetItem(obj.get(), key.get(), value.get());
+	if (result != nullptr) Decref(result); // ABI 返回 Owned（None 常驻，Decref 安全）
 }
 
 // =============================================================

@@ -31,10 +31,16 @@ cmake_minimum_required(VERSION 3.15)
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/PycpWarnings.cmake)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
+option(PYCP_INSTALL_ENV "Update user PATH after install" ON)
+
 project(Pycp
     VERSION 1.0.0
     LANGUAGES C CXX
 )
+
+if(WIN32 AND CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT)
+    set(CMAKE_INSTALL_PREFIX "$ENV{ProgramFiles}/Pycp" CACHE PATH "Install prefix" FORCE)
+endif()
 
 # =====================================================================
 # 基础编译配置
@@ -272,6 +278,17 @@ foreach(_include_dir IN LISTS PYCP_RUNTIME_INCLUDE_DIRS)
         FILES_MATCHING PATTERN "*.h" PATTERN "*.hpp"
     )
 endforeach()
+
+include(CMakePackageConfigHelpers)
+configure_package_config_file(
+    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/PycpConfig.cmake.in"
+    "${CMAKE_CURRENT_BINARY_DIR}/PycpConfig.cmake"
+    INSTALL_DESTINATION lib/cmake/Pycp
+)
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/PycpConfig.cmake"
+    DESTINATION lib/cmake/Pycp
+)
+install(SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/cmake/PycpInstallEnv.cmake")
 
 # =====================================================================
 # 最终产物收集（dist）

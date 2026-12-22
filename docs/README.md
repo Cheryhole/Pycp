@@ -41,6 +41,7 @@ toolchain. Examples use syntax verified by `tests/run.sh`.
 
 | Topic | Document |
 | --- | --- |
+| Installation | [install.md](install.md) |
 | AOT compiler | [aot.md](aot.md) |
 | REPL | [repl.md](repl.md) |
 | Diagnostics | [diagnostics.md](diagnostics.md) |

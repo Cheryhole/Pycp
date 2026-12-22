@@ -873,6 +873,15 @@ struct FrameGuard {
 	FrameGuard& operator=(const FrameGuard&) = delete;
 };
 
+// release 诊断：只输出异常类型与消息，不访问 traceback / file / lineno。
+inline std::string FormatReleaseException(const ::Pycp::Exception& e) {
+	const std::string msg = e.what();
+	if (msg.empty()) return e.error_name();
+	const std::string prefix = e.error_name() + ": ";
+	if (msg.compare(0, prefix.size(), prefix) == 0) return msg;
+	return prefix + msg;
+}
+
 // 回溯帧格式化（最外层在前）；无帧时返回空串。
 // include_live=true 时把尚未展开的活跃帧（try! 所在帧）也并入，
 // 用于 fatal 路径补齐当前模块帧。release 的帧 line 为 -1，输出保持不变。
@@ -904,6 +913,10 @@ inline void ClearPendingTraceback() {
 // debug 模式传 include_live=true，把 try! 所在的当前帧也列入回溯。
 [[noreturn]] inline void FatalException(const ::Pycp::Exception& e,
                                         bool include_live = false) {
+	if (!include_live) {
+		std::cerr << FormatReleaseException(e) << std::endl;
+		std::exit(1);
+	}
 	const std::string tb = FormatPendingTraceback(include_live);
 	if (!tb.empty()) {
 		std::cerr << "Traceback (most recent call last):\n" << tb << e.what()

@@ -5,10 +5,10 @@
 A runnable benchmark suite lives outside `tests/run.sh`:
 
 ```sh
-python3 benchmarks/bench.py --runs 5
+python3 tests/benchmarks/bench.py --runs 5
 ```
 
-Fixtures in `benchmarks/fixtures/` match the table below. The harness reports
+Fixtures in `tests/benchmarks/fixtures/` match the table below. The harness reports
 median and minimum wall-clock milliseconds; it is intended for before/after
 comparison, not as a CI pass/fail gate.
 
