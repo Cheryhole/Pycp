@@ -1,0 +1,5 @@
+import io
+io.print("before")
+import imp_side
+io.print("after", imp_side.side_value)
+io.print("IMPORT ORDER PASS")

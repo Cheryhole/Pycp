@@ -1,0 +1,14 @@
+import io
+from pycp.exceptions import ValueError
+
+let i = 0
+loop if i < 2 {
+    try {
+        import fail_init
+        io.print("UNEXPECTED SUCCESS")
+    } catch ValueError {
+        io.print("caught", i)
+    }
+    i = i + 1
+}
+io.print("INIT FAILURE ROLLBACK PASS")

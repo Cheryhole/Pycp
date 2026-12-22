@@ -251,8 +251,11 @@ public:
 	bool operator==(std::nullptr_t) const noexcept { return p_ == nullptr; }
 	bool operator!=(std::nullptr_t) const noexcept { return p_ != nullptr; }
 
-	// ---- 一元取反（not / !）：转发 Not ----
+	// ---- 一元运算：仅转发现有 ABI ----
+	// `!` 对应 Pycp `not` / `!`；`-` 对应 Pycp 一元负号 `__negation__`。
+	// 当前 ABI 无 `%`、一元 `+`、`~`、`floor_div` 入口，本层不伪造语义。
 	Owned<Object> operator!() const { return Owned<Object>(Not(p_)); }
+	Owned<Object> operator-() const { return Owned<Object>(Neg(p_)); }
 
 private:
 	T* p_;
@@ -405,8 +408,9 @@ public:
 	Owned<Object> call(const char* name, std::initializer_list<Object*> args,
 	                   Map* kwargs = nullptr);
 
-	// 模块进程级缓存不按内容失效；测试 / 热替换场景可显式失效。
-	void invalidate() noexcept { mod_ = nullptr; }
+	// 仅清空本代理的本地缓存，不影响进程级 ImportModule 缓存，也不实现热替换。
+	// 需要真正失效/重载模块时，应由 Runtime 级 API 处理缓存与对象生命周期。
+	void clear_local_cache() noexcept { mod_ = nullptr; }
 
 private:
 	std::string name_;

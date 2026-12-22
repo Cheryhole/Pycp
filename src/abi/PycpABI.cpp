@@ -769,6 +769,10 @@ void RegisterAotModule(const std::string& name, AotModuleInitFn init) {
 }
 
 namespace {
+// 进程级模块缓存（跨 VM 实例、跨 AOT 调用共享；进程内模块名唯一）。
+// 每个缓存项持有 GC::AddRoot 与一次 Incref；由 ImportCache_Finalize 配对释放。
+std::map<std::string, Module*> g_import_cache;
+
 // 脚本所在目录（第 3 层的第二个候选目录），进程级，由 VM 构造时设置。
 std::string g_module_search_dir;
 std::mutex g_module_search_dir_mutex;
@@ -804,6 +808,57 @@ void SetModuleSearchDir(const std::string& dir) {
 	g_module_search_dir = dir;
 }
 
+// 命中并缓存模块对象：AddRoot + Incref 常驻进程。
+// 若缓存已有同名条目且指针相同，直接复用（幂等）；不同指针则说明发生
+// 模块重载，先释放旧条目再登记新条目，避免 Root 与引用泄漏。
+static Module* cache_module(const std::string& name, Module* mod) {
+	if (mod == nullptr) return nullptr;
+	auto it = g_import_cache.find(name);
+	if (it != g_import_cache.end()) {
+		if (it->second == mod) return mod;
+		GC::RemoveRoot(it->second);
+		Decref(it->second);
+	}
+	GC::AddRoot(mod);
+	Incref(mod);
+	g_import_cache[name] = mod;
+	return mod;
+}
+
+Module* GetOrCreateImportPlaceholder(const std::string& name) {
+	auto it = g_import_cache.find(name);
+	if (it != g_import_cache.end() && it->second != nullptr) return it->second;
+	Module* mod = Module::New(name);
+	return cache_module(name, mod);
+}
+
+void FinalizeImportPlaceholder(const std::string& name, Module* mod) {
+	if (mod == nullptr) return;
+	cache_module(name, mod);
+}
+
+void AbortImportPlaceholder(const std::string& name, Module* mod) {
+	auto it = g_import_cache.find(name);
+	if (it == g_import_cache.end()) return;
+	if (mod != nullptr && it->second != mod) return;
+	Module* old = it->second;
+	g_import_cache.erase(it);
+	if (old != nullptr) {
+		GC::RemoveRoot(old);
+		Decref(old);
+	}
+}
+
+void ImportCache_Finalize() {
+	for (auto& kv : g_import_cache) {
+		if (kv.second != nullptr) {
+			GC::RemoveRoot(kv.second);
+			Decref(kv.second);
+		}
+	}
+	g_import_cache.clear();
+}
+
 // =============================================================
 //  ①进程内符号 / 静态注册表 → ②cwd → ③脚本目录 → ④exe 目录/stdlib。
 //
@@ -821,8 +876,7 @@ Module* ImportModule(const std::string& name, BC::Module** out_source,
 	if (diagnostics != nullptr) diagnostics->clear();
 	if (out_source_is_package != nullptr) *out_source_is_package = false;
 
-	// 进程级缓存（跨 VM 实例、跨 AOT 调用共享）。
-	static std::map<std::string, Module*> g_import_cache;
+	// 进程级缓存（跨 VM 实例、跨 AOT 调用共享，进程内模块名唯一）。
 	auto it = g_import_cache.find(name);
 	if (it != g_import_cache.end()) {
 		return it->second;
@@ -831,10 +885,7 @@ Module* ImportModule(const std::string& name, BC::Module** out_source,
 	// 命中并缓存：模块对象常驻进程——AddRoot 防止 GC 回收，Incref 抵消
 	// 后续（如 ~VM）的 Decref，避免 use-after-free。
 	auto cached = [&](Module* mod) -> Module* {
-		GC::AddRoot(mod);
-		Incref(mod);
-		g_import_cache[name] = mod;
-		return mod;
+		return cache_module(name, mod);
 	};
 	// 命中 .pycp 源码（已编译、尚未执行顶层）：交由 VM 执行。
 	auto source_hit = [&]() {
@@ -877,7 +928,16 @@ Module* ImportModule(const std::string& name, BC::Module** out_source,
 	if (m == nullptr) {
 		auto ait = aot_module_registry().find(name);
 		if (ait != aot_module_registry().end()) {
-			m = call_aot_init(ait->second, name);
+			// 先发布占位模块，再执行初始化：A→B→A 循环导入时第二次
+			// ImportModule(name) 命中占位对象，避免无限递归。
+			Module* placeholder = GetOrCreateImportPlaceholder(name);
+			try {
+				m = call_aot_init(ait->second, name);
+			} catch (...) {
+				AbortImportPlaceholder(name, placeholder);
+				throw;
+			}
+			FinalizeImportPlaceholder(name, m);
 		}
 	}
 	if (m != nullptr) return cached(m);

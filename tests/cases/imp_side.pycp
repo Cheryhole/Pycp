@@ -1,0 +1,3 @@
+import io
+io.print("side imported")
+let side_value = 7

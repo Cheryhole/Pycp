@@ -1,0 +1,6 @@
+import io
+import circ_a
+import circ_b
+
+io.print(circ_a.a_read_b(), circ_b.b_read_a())
+io.print("CIRCULAR IMPORT PASS")

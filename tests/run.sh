@@ -46,6 +46,10 @@ run_vm "相等语义（EQ-001~EQ-006）" equality_semantics.pycp "EQUALITY SEMAN
 run_vm "运算符与优先级" operators.pycp "OPERATORS PASS"
 run_vm "函数/类/装饰器/TypeHint" objects.pycp "OBJECTS PASS"
 run_vm "模块与标准库" modules_stdlib.pycp "MODULES PASS"
+run_vm "循环导入" circular_import.pycp "CIRCULAR IMPORT PASS"
+run_vm "import 顺序" import_order.pycp "IMPORT ORDER PASS"
+run_vm "导入遮蔽与重绑定" shadow_import.pycp "SHADOW IMPORT PASS"
+run_vm "模块初始化失败回滚" init_failure.pycp "INIT FAILURE ROLLBACK PASS"
 run_vm "异常处理" exceptions.pycp "EXCEPTIONS PASS"
 run_vm "异常 typeof" exception_typeof.pycp "EXCEPTION TYPEOF PASS"
 run_vm "执行帧 RAII" frame_raii.pycp "FRAME RAII PASS"
@@ -228,6 +232,18 @@ else
 	bad "相等语义自测" "编译失败" "$(cat "$WORK/eq_build.log")"
 fi
 
+echo "== 6e) Import cache selftest (C++) =="
+if c++ -std=c++17 -Wall -Wextra \
+	-I "$ROOT/src" "$CASES/import_cache_selftest.cpp" \
+	-L "$DIST/lib" -lPycpRuntime -Wl,-rpath,"$DIST/lib" \
+	-o "$WORK/import_cache_selftest" >"$WORK/import_cache_build.log" 2>&1; then
+	ic_out="$("$WORK/import_cache_selftest" 2>&1)"; ic_rc=$?
+	if [[ $ic_rc -eq 0 && "$ic_out" == *"IMPORT CACHE SELFTEST PASS"* ]]; then ok "进程级导入缓存自测"
+	else bad "进程级导入缓存自测" "rc=$ic_rc" "$ic_out"; fi
+else
+	bad "进程级导入缓存自测" "编译失败" "$(cat "$WORK/import_cache_build.log")"
+fi
+
 echo "== 6) Package roles =="
 pkg_dir="$CASES/packages"
 lib_out="$(cd "$pkg_dir" && "$PYCP" "$CASES/import_lib.pycp" 2>&1)"; lib_rc=$?
@@ -315,6 +331,9 @@ build_aot "exception_typeof.pycp" "$WORK/aot_exception_typeof" "exception_typeof
 build_aot "aot_issue_fixes.pycp" "$WORK/aot_issue_fixes" "aot_issue_fixes" "AOT ISSUES PASS"
 build_aot "aot_module_state.pycp" "$WORK/aot_module_state" "aot_module_state" "MODULE STATE PASS"
 build_aot "aot_pkg/main.pycp" "$WORK/aot_pkg" "main" "AOT PKG PASS"
+build_aot "circular_import.pycp" "$WORK/aot_circular" "circular_import" "CIRCULAR IMPORT PASS"
+build_aot "import_order.pycp" "$WORK/aot_order" "import_order" "IMPORT ORDER PASS"
+build_aot "shadow_import.pycp" "$WORK/aot_shadow" "shadow_import" "SHADOW IMPORT PASS"
 build_aot_diag "release" "$WORK/aot_error_release" "aot_error"
 build_aot_diag "debug" "$WORK/aot_error_debug" "aot_error"
 

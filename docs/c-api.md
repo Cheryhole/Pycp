@@ -41,7 +41,13 @@ status plus fixed-size error fields; they never cross `extern "C"`.
 - Operators: `Add`, `Sub`, `Mul`, `Div`, `Pow`, `LShift`, `RShift`, `BitOr`,
   `BitXor`, `BitAnd`, `Compare`, `Contains`, `Not`.
 - Calls and attributes: `Call`, `CallKw`, `GetAttr`, `SetAttr`.
+- Modules: `ImportModule`, `SetModuleSearchDir`, `RegisterAotModule`,
+  `GetOrCreateImportPlaceholder`, `FinalizeImportPlaceholder`,
+  `AbortImportPlaceholder`, `ImportCache_Finalize`.
 - GC / environment: `PycpCAPI_GC_*` and `PycpCAPI_Env_*`.
+
+`ModuleRef::clear_local_cache()` clears only that proxy's local pointer; it does
+not invalidate the process-level module cache or hot-swap modules.
 
 `PYCP_*` symbols remain for link compatibility; `PycpCAPI_*` is the preferred
 entry point for new code.

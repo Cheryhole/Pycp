@@ -13,7 +13,7 @@ import sstream
 import ast
 from util import cpp_string_literal, sanitize_identifier, sanitize_module_name, list_has, map_has, sorted_map_keys, str_len, substr, find
 from model import node_type, node_line, stmts, function_specs, function_name, has_self_param, expr_name
-from symbols import analyze_function, collect_globals, _import_bind_name
+from symbols import analyze_function, collect_globals, collect_stmt_targets, _import_bind_name
 from constants import new_pool, pool_add_literal, pool_add_expr, pool_emit, c_ref
 
 // ---------------------------------------------------------------------
@@ -28,6 +28,8 @@ func new_ctx(module_name: String, source_path: String, globals: Map, mode: Strin
 	ctx["mode"] = mode
 	ctx["pool"] = new_pool()
 	ctx["imports"] = {}        // 绑定名 -> 规范模块名
+	ctx["rebound_names"] = {}  // 模块级可能被重新绑定的名字
+	ctx["known_modules"] = []  // 已知模块名（from-import 相对解析）
 	ctx["func_ids"] = {}       // 函数名 -> 生成函数序号
 	ctx["func_names"] = []
 	ctx["temp"] = 0
@@ -178,21 +180,32 @@ func mod_init_symbol(module_name: String) -> String {
 let EXPR_OWNED = "owned"
 let EXPR_BORROWED = "borrowed"
 let EXPR_LVALUE = "lvalue"
+let EXPR_RVALUE = "rvalue"
 let EXPR_CONTROL = "control"
 
-func expression_result_kind(t: String) -> String {
-	if (t == "IdentifierExpression") { return EXPR_BORROWED }
-	if (t == "BinaryExpression" or t == "UnaryExpression" or t == "CallExpression" or t == "AttributeExpression" or t == "IndexExpression") {
-		return EXPR_OWNED
-	}
-	if (t == "LoopExpression" or t == "TryExpression") { return EXPR_CONTROL }
-	return EXPR_OWNED
+// 结构化表达式结果：ownership 由具体生成路径决定，category 描述值类别。
+func make_expr_result(ctx: Map, code: String, ownership: String, category: String, line: Integer) -> Map {
+	ctx["expr_kind"] = ownership
+	ctx["expr_category"] = category
+	ctx["expr_line"] = line
+	return { "code": code, "ownership": ownership, "category": category, "line": line }
 }
 
-func record_expr_result(ctx: Map, code: String, kind: String, line: Integer) -> String {
-	ctx["expr_kind"] = kind
-	ctx["expr_line"] = line
-	return code
+func expr_code(r: Object) -> String { return pycp.String(r["code"]) }
+func expr_ownership(r: Object) -> String { return pycp.String(r["ownership"]) }
+func expr_category(r: Object) -> String { return pycp.String(r["category"]) }
+
+// 借用表达式需要延长生命周期时，注册到 __scope；已 Owned 则原样返回。
+func ensure_owned_expr(ctx: Map, r: Object) -> String {
+	if (expr_ownership(r) == EXPR_BORROWED) {
+		return "__scope.retain(" + expr_code(r) + ")"
+	}
+	return expr_code(r)
+}
+
+// 兼容包装：绝大多数发射点只需最终已注册到 __scope 的 Object* 表达式。
+func emit_expr(ctx: Map, e: Object, indent: String, locals_: Map) -> String {
+	return ensure_owned_expr(ctx, emit_expr_result(ctx, e, indent, locals_))
 }
 
 // and/or 不能通过已求值的二元函数模拟：必须生成条件控制流，保留短路与
@@ -200,12 +213,12 @@ func record_expr_result(ctx: Map, code: String, kind: String, line: Integer) -> 
 func emit_logical_short_circuit(ctx: Map, op: String, e: Object, indent: String, locals_: Map) -> String {
 	let result = next_temp(ctx)
 	emitln(ctx, indent + "Pycp::Object* " + result + " = nullptr;")
-	let lhs = emit_expr(ctx, e.left, indent, locals_)
+	let lhs = ensure_owned_expr(ctx, emit_expr_result(ctx, e.left, indent, locals_))
 	let lv = next_temp(ctx)
 	emitln(ctx, indent + "Pycp::Object* " + lv + " = " + lhs + ";")
 	if (op == "LOGICAL_AND") {
 		emitln(ctx, indent + "if (Pycp::is_true(" + lv + ")) {")
-		let rhs = emit_expr(ctx, e.right, indent + "    ", locals_)
+		let rhs = ensure_owned_expr(ctx, emit_expr_result(ctx, e.right, indent + "    ", locals_))
 		emitln(ctx, indent + "    " + result + " = " + rhs + ";")
 		emitln(ctx, indent + "} else {")
 		emitln(ctx, indent + "    " + result + " = " + lv + ";")
@@ -214,62 +227,70 @@ func emit_logical_short_circuit(ctx: Map, op: String, e: Object, indent: String,
 		emitln(ctx, indent + "if (Pycp::is_true(" + lv + ")) {")
 		emitln(ctx, indent + "    " + result + " = " + lv + ";")
 		emitln(ctx, indent + "} else {")
-		let rhs = emit_expr(ctx, e.right, indent + "    ", locals_)
+		let rhs = ensure_owned_expr(ctx, emit_expr_result(ctx, e.right, indent + "    ", locals_))
 		emitln(ctx, indent + "    " + result + " = " + rhs + ";")
 		emitln(ctx, indent + "}")
 	}
-	ctx["expr_kind"] = EXPR_CONTROL
+	ctx["expr_kind"] = EXPR_OWNED
+	ctx["expr_category"] = EXPR_CONTROL
 	return result
 }
 
-func emit_expr(ctx: Map, e: Object, indent: String, locals_: Map) -> String {
+func emit_expr_result(ctx: Map, e: Object, indent: String, locals_: Map) -> Map {
 	let t = node_type(e)
-	ctx["expr_kind"] = expression_result_kind(t)
-	ctx["expr_line"] = node_line(e)
+	let line = node_line(e)
 	if (t == "IntegerLiteral" or t == "StringLiteral" or t == "BooleanLiteral" or t == "NoneLiteral" or t == "FloatLiteral" or t == "DecimalLiteral") {
 		let idx = pool_add_literal(ctx["pool"], e)
-		return "__scope.retain(" + c_ref(idx) + ")"
+		return make_expr_result(ctx, "__scope.retain(" + c_ref(idx) + ")", EXPR_OWNED, EXPR_RVALUE, line)
 	}
 	if (t == "EllipsisLiteral") {
-		return "__scope.own(Pycp::GetAttr(g_pycp, \"Ellipsis\"))"
+		return make_expr_result(ctx, "__scope.own(Pycp::GetAttr(g_pycp, \"Ellipsis\"))", EXPR_OWNED, EXPR_RVALUE, line)
 	}
 	if (t == "IdentifierExpression") {
 		let name = pycp.String(e.name)
 		if (name == "self") {
-			return "__scope.retain(self)"
+			return make_expr_result(ctx, "self", EXPR_BORROWED, EXPR_LVALUE, line)
 		}
 		if (map_has(locals_, name)) {
-			return "__scope.retain(" + cpp_id(name) + ")"
+			return make_expr_result(ctx, cpp_id(name), EXPR_BORROWED, EXPR_LVALUE, line)
 		}
-		if (e.name == None) { return "__scope.retain(Pycp::None::instance)" }
-		if (e.name == "True") { return "__scope.retain(Pycp::Boolean::True())" }
-		if (e.name == "False") { return "__scope.retain(Pycp::Boolean::False())" }
+		if (e.name == None) { return make_expr_result(ctx, "__scope.retain(Pycp::None::instance)", EXPR_OWNED, EXPR_RVALUE, line) }
+		if (e.name == "True") { return make_expr_result(ctx, "__scope.retain(Pycp::Boolean::True())", EXPR_OWNED, EXPR_RVALUE, line) }
+		if (e.name == "False") { return make_expr_result(ctx, "__scope.retain(Pycp::Boolean::False())", EXPR_OWNED, EXPR_RVALUE, line) }
 		// 模块级全局名字（全局变量/类/函数）：方法体内 self 是实例，查不到
 		// 模块命名空间，须经 g_module 直接取；模块级函数 self 即 g_module，二者等价。
 		if (map_has(ctx["globals"], name)) {
-			return "__scope.own(Pycp::GetAttr(g_module, " + cpp_string_literal(name) + "))"
+			return make_expr_result(ctx, "__scope.own(Pycp::GetAttr(g_module, " + cpp_string_literal(name) + "))", EXPR_OWNED, EXPR_LVALUE, line)
 		}
-		return "__scope.retain(self[" + cpp_string_literal(name) + "])"
+		return make_expr_result(ctx, "__scope.retain(self[" + cpp_string_literal(name) + "])", EXPR_OWNED, EXPR_LVALUE, line)
 	}
 	if (t == "BinaryExpression") {
 		let op = pycp.String(e.op)
 		if (op == "LOGICAL_AND" or op == "LOGICAL_OR") {
-			return emit_logical_short_circuit(ctx, op, e, indent, locals_)
+			return make_expr_result(ctx, emit_logical_short_circuit(ctx, op, e, indent, locals_), EXPR_OWNED, EXPR_CONTROL, line)
 		}
-		let lhs = emit_expr(ctx, e.left, indent, locals_)
-		let rhs = emit_expr(ctx, e.right, indent, locals_)
-		return emit_binary(ctx, op, lhs, rhs, indent)
+		return emit_binary_result(ctx, op, e.left, e.right, indent, locals_, line)
 	}
 	if (t == "UnaryExpression") {
 		let op = pycp.String(e.op)
-		let v = emit_expr(ctx, e.operand, indent, locals_)
-		if (op == "NOT") { return "__scope.own(Pycp::Not(" + v + "))" }
+		let v = ensure_owned_expr(ctx, emit_expr_result(ctx, e.operand, indent, locals_))
+		if (op == "NOT") { return make_expr_result(ctx, "__scope.own(Pycp::Not(" + v + "))", EXPR_OWNED, EXPR_RVALUE, line) }
 		// UMINUS：与 VM 的 UNARY_NEG 一致走 __negation__（溢出文案也一致）。
-		return "__scope.own(Pycp::Neg(" + v + "))"
+		return make_expr_result(ctx, "__scope.own(Pycp::Neg(" + v + "))", EXPR_OWNED, EXPR_RVALUE, line)
 	}
-	if (t == "CallExpression") {
-		return emit_call(ctx, e, indent, locals_)
+	if (t == "CallExpression" or t == "AttributeExpression" or t == "IndexExpression") {
+		return make_expr_result(ctx, emit_expr_legacy(ctx, e, indent, locals_), EXPR_OWNED, EXPR_RVALUE, line)
 	}
+	if (t == "LoopExpression" or t == "TryExpression") {
+		return make_expr_result(ctx, emit_expr_legacy(ctx, e, indent, locals_), EXPR_OWNED, EXPR_CONTROL, line)
+	}
+	return make_expr_result(ctx, emit_expr_legacy(ctx, e, indent, locals_), EXPR_OWNED, EXPR_RVALUE, line)
+}
+
+// 其余表达式形态：复用既有发射路径，由 emit_expr_legacy 内部调用 emit_expr。
+func emit_expr_legacy(ctx: Map, e: Object, indent: String, locals_: Map) -> String {
+	let t = node_type(e)
+	if (t == "CallExpression") { return emit_call(ctx, e, indent, locals_) }
 	if (t == "AttributeExpression") {
 		let base = emit_expr(ctx, e.target, indent, locals_)
 		return "__scope.own(Pycp::GetAttr(" + base + ", " + cpp_string_literal(pycp.String(e.attr)) + "))"
@@ -279,6 +300,11 @@ func emit_expr(ctx: Map, e: Object, indent: String, locals_: Map) -> String {
 		let idx = emit_expr(ctx, e.index, indent, locals_)
 		return "__scope.retain(Pycp::GetItem(" + base + ", " + idx + "))"
 	}
+	return emit_expr_body(ctx, e, indent, locals_)
+}
+
+func emit_expr_body(ctx: Map, e: Object, indent: String, locals_: Map) -> String {
+	let t = node_type(e)
 	if (t == "ListLiteral") {
 		let tmp = next_temp(ctx)
 		emitln(ctx, indent + "Pycp::Object* " + tmp + " = __scope.own(Pycp::List::New());")
@@ -407,36 +433,42 @@ func emit_expr(ctx: Map, e: Object, indent: String, locals_: Map) -> String {
 	return "__scope.retain(Pycp::None::instance)"
 }
 
-func emit_binary(ctx: Map, op: Object, lhs: Object, rhs: Object, indent: String) -> String {
-	// 两个操作数先落到独立局部，保证 C++17 左到右求值。
+func emit_binary_result(ctx: Map, op: Object, left: Object, right: Object, indent: String, locals_: Map, line: Integer) -> Map {
+	// 由 ExprResult 的 ownership 决定是否需要 retain；两个操作数先落到
+	// 独立局部，保证 C++17 左到右求值。
+	let lhs = ensure_owned_expr(ctx, emit_expr_result(ctx, left, indent, locals_))
 	let lv = next_temp(ctx)
-	let rv = next_temp(ctx)
 	emitln(ctx, indent + "Pycp::Object* " + lv + " = " + lhs + ";")
+	let rhs = ensure_owned_expr(ctx, emit_expr_result(ctx, right, indent, locals_))
+	let rv = next_temp(ctx)
 	emitln(ctx, indent + "Pycp::Object* " + rv + " = " + rhs + ";")
-	if (op == "PLUS") { return "__scope.own(Pycp::Add(" + lv + ", " + rv + "))" }
-	if (op == "MINUS") { return "__scope.own(Pycp::Sub(" + lv + ", " + rv + "))" }
-	if (op == "MULTIPLY") { return "__scope.own(Pycp::Mul(" + lv + ", " + rv + "))" }
-	if (op == "DIVIDE") { return "__scope.own(Pycp::Div(" + lv + ", " + rv + "))" }
-	if (op == "POWER") { return "__scope.own(Pycp::Pow(" + lv + ", " + rv + "))" }
-	if (op == "LSHIFT") { return "__scope.own(Pycp::LShift(" + lv + ", " + rv + "))" }
-	if (op == "RSHIFT") { return "__scope.own(Pycp::RShift(" + lv + ", " + rv + "))" }
-	if (op == "BIT_OR") { return "__scope.own(Pycp::BitOr(" + lv + ", " + rv + "))" }
-	if (op == "BIT_XOR") { return "__scope.own(Pycp::BitXor(" + lv + ", " + rv + "))" }
-	if (op == "BIT_AND") { return "__scope.own(Pycp::BitAnd(" + lv + ", " + rv + "))" }
-	if (op == "IS_IN") { return "__scope.own(Pycp::Contains(" + rv + ", " + lv + "))" }
-	if (op == "LOGICAL_AND") { return "__scope.own(Pycp::And(" + lv + ", " + rv + "))" }
-	if (op == "LOGICAL_OR") { return "__scope.own(Pycp::Or(" + lv + ", " + rv + "))" }
-	let cmp = {}
-	cmp["EQUAL"] = "2"
-	cmp["NOT_EQUAL"] = "3"
-	cmp["LESS_THAN"] = "0"
-	cmp["LESS_EQUAL"] = "1"
-	cmp["GREATER_THAN"] = "4"
-	cmp["GREATER_EQUAL"] = "5"
-	if (map_has(cmp, op)) {
-		return "__scope.own(Pycp::Compare(" + lv + ", " + rv + ", " + cmp[op] + "))"
+	let result = "__scope.retain(Pycp::None::instance)"
+	if (op == "PLUS") { result = "__scope.own(Pycp::Add(" + lv + ", " + rv + "))" }
+	elif (op == "MINUS") { result = "__scope.own(Pycp::Sub(" + lv + ", " + rv + "))" }
+	elif (op == "MULTIPLY") { result = "__scope.own(Pycp::Mul(" + lv + ", " + rv + "))" }
+	elif (op == "DIVIDE") { result = "__scope.own(Pycp::Div(" + lv + ", " + rv + "))" }
+	elif (op == "POWER") { result = "__scope.own(Pycp::Pow(" + lv + ", " + rv + "))" }
+	elif (op == "LSHIFT") { result = "__scope.own(Pycp::LShift(" + lv + ", " + rv + "))" }
+	elif (op == "RSHIFT") { result = "__scope.own(Pycp::RShift(" + lv + ", " + rv + "))" }
+	elif (op == "BIT_OR") { result = "__scope.own(Pycp::BitOr(" + lv + ", " + rv + "))" }
+	elif (op == "BIT_XOR") { result = "__scope.own(Pycp::BitXor(" + lv + ", " + rv + "))" }
+	elif (op == "BIT_AND") { result = "__scope.own(Pycp::BitAnd(" + lv + ", " + rv + "))" }
+	elif (op == "IS_IN") { result = "__scope.own(Pycp::Contains(" + rv + ", " + lv + "))" }
+	elif (op == "LOGICAL_AND") { result = "__scope.own(Pycp::And(" + lv + ", " + rv + "))" }
+	elif (op == "LOGICAL_OR") { result = "__scope.own(Pycp::Or(" + lv + ", " + rv + "))" }
+	else {
+		let cmp = {}
+		cmp["EQUAL"] = "2"
+		cmp["NOT_EQUAL"] = "3"
+		cmp["LESS_THAN"] = "0"
+		cmp["LESS_EQUAL"] = "1"
+		cmp["GREATER_THAN"] = "4"
+		cmp["GREATER_EQUAL"] = "5"
+		if (map_has(cmp, op)) {
+			result = "__scope.own(Pycp::Compare(" + lv + ", " + rv + ", " + cmp[op] + "))"
+		}
 	}
-	return "__scope.retain(Pycp::None::instance)"
+	return make_expr_result(ctx, result, EXPR_OWNED, EXPR_RVALUE, line)
 }
 
 func emit_call(ctx: Map, e: Object, indent: String, locals_: Map) -> String {
@@ -447,7 +479,10 @@ func emit_call(ctx: Map, e: Object, indent: String, locals_: Map) -> String {
 		let base_name = expr_name(callee.target)
 		// 带关键字实参时必须走下面的通用 CallKw 路径（模块直连的
 		// Pycp::Call 不传 kwargs，会静默丢掉 timeout= 等关键字参数）。
-		if (map_has(ctx["imports"], base_name) and e.keyword_arguments.length() == 0) {
+		// 仅当 base_name 未被局部遮蔽、也未被模块级重新绑定时才允许直连静态模块指针。
+		if (map_has(ctx["imports"], base_name) and map_has(locals_, base_name) == False and
+		    map_has(ctx["rebound_names"], base_name) == False and
+		    e.keyword_arguments.length() == 0) {
 			let argparts = []
 			for ai in range(e.arguments.length()) {
 				// C++ 函数实参求值顺序未指定；先按顺序写入临时变量，
@@ -1021,6 +1056,45 @@ func emit_import_err(ctx: Map, cond: String, modname: String, indent: String) ->
 	emitln(ctx, out.str())
 }
 
+// 在源码 import 位置发射单个绑定：ImportModule + 静态指针 + 模块命名空间绑定。
+func emit_import_binding(ctx: Map, bind: String, modname: String, indent: String) -> None {
+	let root = _import_bind_name(modname)
+	if (str_len(root) < str_len(modname) and root == bind) {
+		// `import a.b`（无别名）：先触发子模块解析/校验，再绑定根模块 `a`。
+		emitln(ctx, indent + "{ Pycp::Module* __pycp_sub = Pycp::ImportModule(" + cpp_string_literal(modname) + ");")
+		emit_import_err(ctx, "__pycp_sub", modname, indent + "    ")
+		emitln(ctx, indent + "}")
+		emitln(ctx, indent + mod_cpp_id(bind) + " = Pycp::ImportModule(" + cpp_string_literal(root) + ");")
+		emit_import_err(ctx, mod_cpp_id(bind), root, indent)
+	} else {
+		emitln(ctx, indent + mod_cpp_id(bind) + " = Pycp::ImportModule(" + cpp_string_literal(modname) + ");")
+		emit_import_err(ctx, mod_cpp_id(bind), modname, indent)
+	}
+	emitln(ctx, indent + "mod->set_variable(" + cpp_string_literal(bind) + ", " + mod_cpp_id(bind) + ");")
+}
+
+// 在源码 from-import 位置发射成员提取与绑定。
+func emit_from_import(ctx: Map, st: Object, indent: String) -> None {
+	let modname = pycp.String(st.module_name)
+	let known = ctx["known_modules"]
+	if (list_has(known, modname) == False) {
+		let suffix = "." + modname
+		let sl = str_len(suffix)
+		for cand in known {
+			let cl = str_len(pycp.String(cand))
+			if (cl >= sl and substr(pycp.String(cand), cl - sl, cl) == suffix) {
+				modname = pycp.String(cand)
+			}
+		}
+	}
+	emitln(ctx, indent + "{ Pycp::Module* __fm = Pycp::ImportModule(" + cpp_string_literal(modname) + ");")
+	emit_import_err(ctx, "__fm", modname, indent + "    ")
+	for n in st.names {
+		emitln(ctx, indent + "    mod->set_variable(" + cpp_string_literal(pycp.String(n)) + ", Pycp::GetAttr(__fm, " + cpp_string_literal(pycp.String(n)) + "));")
+	}
+	emitln(ctx, indent + "}")
+}
+
 // ---------------------------------------------------------------------
 // 模块级语句发射
 // ---------------------------------------------------------------------
@@ -1104,7 +1178,7 @@ func emit_top_stmt(ctx: Map, st: Object, indent: String) -> None {
 			if (dot != None) { first = substr(pname, 0, dot) }
 			if (first == "pycp") {
 				base = "__scope.retain(g_pycp)"
-			} elif (map_has(ctx["imports"], first)) {
+			} elif (map_has(ctx["imports"], first) and map_has(ctx["rebound_names"], first) == False) {
 				base = "__scope.retain(" + mod_cpp_id(first) + ")"
 			} else {
 				base = "__scope.own(Pycp::GetAttr(g_module, " + cpp_string_literal(first) + "))"
@@ -1127,9 +1201,12 @@ func emit_top_stmt(ctx: Map, st: Object, indent: String) -> None {
 		emitln(ctx, indent + "Pycp::Object* parent" + pycp.String(idx) + " = " + base + ";")
 		emitln(ctx, indent + "mod->set_object(" + cpp_string_literal(cname) + ", make_class_" + pycp.String(idx) + "(parent" + pycp.String(idx) + "));")
 	} elif (t == "ImportStatement") {
-		// 在模块初始化统一处理
+		let full = pycp.String(st.module_name)
+		let bind = _import_bind_name(full)
+		if (st.alias != None) { bind = pycp.String(st.alias) }
+		emit_import_binding(ctx, bind, full, indent)
 	} elif (t == "FromImportStatement") {
-		// 同上
+		emit_from_import(ctx, st, indent)
 	} else {
 		let locals_ = {}
 		emit_stmt(ctx, st, indent, locals_)
@@ -1141,6 +1218,7 @@ func emit_top_stmt(ctx: Map, st: Object, indent: String) -> None {
 // ---------------------------------------------------------------------
 
 func emit_module(ctx: Map, module_name: String, program: Object, is_entry: Boolean, is_program: Boolean, known_modules: Object, is_package: Boolean, reexports: Map = {}) -> None {
+	ctx["known_modules"] = known_modules
 	// 两阶段：先把全部代码生成到临时流（此过程会填充常量池），
 	// 再把「头部 + 完整常量池 + 临时流」拼成最终文件。
 	let real_out = ctx["out"]
@@ -1156,14 +1234,27 @@ func emit_module(ctx: Map, module_name: String, program: Object, is_entry: Boole
 	}
 	emitln(ctx, "")
 
+	// 收集源码显式 import 绑定名；其余 ctx["imports"] 项为编译器隐式依赖
+	// （如 f-string 的 sstream），按集中隐式依赖发射。
+	let explicit_imports = {}
+	for st in stmts(program) {
+		if (node_type(st) == "ImportStatement") {
+			let full = pycp.String(st.module_name)
+			let bind = _import_bind_name(full)
+			if (st.alias != None) { bind = pycp.String(st.alias) }
+			explicit_imports[bind] = True
+		}
+	}
+
 	// 前向声明统一在组装阶段输出（此处函数数量尚未包含嵌套函数）。
 	emitln(ctx, "PYCP_MODULE_EXPORT Pycp::Module* " + mod_init_symbol(module_name) + "() {")
 	emitln(ctx, "    static Pycp::Module* mod = nullptr;")
 	emitln(ctx, "    static bool done = false;")
 	emitln(ctx, "    if (!done) {")
 	emitln(ctx, "        pycp_init_consts();")
-	emitln(ctx, "        mod = Pycp::Module::New(" + cpp_string_literal(module_name) + ");")
-	emitln(ctx, "        Pycp::GC::AddRoot(mod);")
+	// 两阶段初始化：先发布占位模块到进程级缓存（先于依赖导入），使 A<->B
+	// 循环导入命中未完成对象而非无限递归；失败时由 guard 事务式回滚。
+	emitln(ctx, "        mod = Pycp::GetOrCreateImportPlaceholder(" + cpp_string_literal(module_name) + ");")
 	if (is_package == True) {
 		emitln(ctx, "        mod->set_package(true);")
 	}
@@ -1173,53 +1264,16 @@ func emit_module(ctx: Map, module_name: String, program: Object, is_entry: Boole
 	emitln(ctx, "        Pycp::OwnedScope __scope;")
 	emitln(ctx, "        Pycp::AotSupport::FrameGuard __pycp_frame(" + src_lit(ctx) + ", \"<module>\");")
 	emitln(ctx, "        Pycp::Scope self{ mod };")
-	// 模块顶层的局部作用域与全局作用域是同一个模块命名空间。
 	let module_guard = next_temp(ctx)
 	emitln(ctx, "        Pycp::scopes::ScopeGuard " + module_guard + "(self, g_module);")
+	emitln(ctx, "        struct __PycpModuleInitGuard { Pycp::Module*& mod_; bool ok_ = false; explicit __PycpModuleInitGuard(Pycp::Module*& m) : mod_(m) {} ~__PycpModuleInitGuard() { if (!ok_) Pycp::AbortImportPlaceholder(" + cpp_string_literal(module_name) + ", mod_); } } __pycp_init_guard(mod);")
+	emitln(ctx, "        g_pycp = Pycp::ImportModule(\"pycp\");")
+	emitln(ctx, "        if (g_pycp == nullptr) throw Pycp::ImportError(\"No module named 'pycp'.\");")
+	// 编译器隐式依赖（如 fstring 的 sstream）：无源码 import 位置，集中发射。
 	for name in sorted_map_keys(ctx["imports"]) {
-		let modname_str = pycp.String(ctx["imports"][pycp.String(name)])
 		let bind = pycp.String(name)
-		let root = _import_bind_name(modname_str)
-		if (str_len(root) < str_len(modname_str) and root == bind) {
-			// `import a.b`（无别名）：完整名只用于触发子模块解析/校验，随后
-			// 绑定**根模块**（`a`），否则 `a` 的其它成员会不可见。
-			emitln(ctx, "        { Pycp::Module* __pycp_sub = Pycp::ImportModule(" + cpp_string_literal(modname_str) + ");")
-			emit_import_err(ctx, "__pycp_sub", modname_str, "          ")
-			emitln(ctx, "        }")
-			emitln(ctx, "        " + mod_cpp_id(bind) + " = Pycp::ImportModule(" + cpp_string_literal(root) + ");")
-			emit_import_err(ctx, mod_cpp_id(bind), root, "        ")
-		} else {
-			emitln(ctx, "        " + mod_cpp_id(bind) + " = Pycp::ImportModule(" + cpp_string_literal(modname_str) + ");")
-			// import 失败对齐解释器：抛 ImportError，而非后续 set_variable(null) 的 TypeError。
-			// 用 sstream 拼接模块名（`+` 拼接对中间变量不求值，见 emit_import_err）。
-			emit_import_err(ctx, mod_cpp_id(bind), modname_str, "        ")
-		}
-		// import 绑定同时写入模块命名空间：顶层/闭包的 self["别名"] 才能解析
-		// （静态指针继续用于模块方法直连）。
-		emitln(ctx, "        mod->set_variable(" + cpp_string_literal(bind) + ", " + mod_cpp_id(bind) + ");")
-	}
-	// from M import A, B：导入模块后把指定成员绑定到当前命名空间。
-	for st in stmts(program) {
-		if (node_type(st) == "FromImportStatement") {
-			let modname = pycp.String(st.module_name)
-			// 包内相对导入：obj_a -> pkg.obj_a。
-			if (list_has(known_modules, modname) == False) {
-				let suffix = "." + modname
-				let sl = str_len(suffix)
-				for cand in known_modules {
-					let cl = str_len(cand)
-					if (cl >= sl and substr(cand, cl - sl, cl) == suffix) {
-						modname = pycp.String(cand)
-					}
-				}
-			}
-			emitln(ctx, "        { Pycp::Module* __fm = Pycp::ImportModule(" + cpp_string_literal(modname) + ");")
-			emit_import_err(ctx, "__fm", modname, "          ")
-			for n in st.names {
-				emitln(ctx, "          mod->set_variable(" + cpp_string_literal(pycp.String(n)) + ", Pycp::GetAttr(__fm, " + cpp_string_literal(pycp.String(n)) + "));")
-			}
-			emitln(ctx, "        }")
-		}
+		if (map_has(explicit_imports, bind)) { continue }
+		emit_import_binding(ctx, bind, pycp.String(ctx["imports"][bind]), "        ")
 	}
 	// 包根自动重导出：外部入口的 `from pkg.sub import x` 会被编译器改写为
 	// `from pkg import x`，因此这里把子模块公开名从子模块搬到包根命名空间。
@@ -1232,12 +1286,13 @@ func emit_module(ctx: Map, module_name: String, program: Object, is_entry: Boole
 			emitln(ctx, "          mod->set_variable(" + cpp_string_literal(pycp.String(name)) + ", Pycp::GetAttr(__sub, " + cpp_string_literal(pycp.String(name)) + ")); }")
 		}
 	}
-	emitln(ctx, "        g_pycp = Pycp::ImportModule(\"pycp\");")
-	emitln(ctx, "        if (g_pycp == nullptr) throw Pycp::ImportError(\"No module named 'pycp'.\");")
+	// 顶层语句按源码顺序发射，import / from-import 在各自的原始位置执行。
 	for st in stmts(program) {
 		emit_line_mark(ctx, st, "        ")
 		emit_top_stmt(ctx, st, "        ")
 	}
+	emitln(ctx, "        Pycp::FinalizeImportPlaceholder(" + cpp_string_literal(module_name) + ", mod);")
+	emitln(ctx, "        __pycp_init_guard.ok_ = true;")
 	emitln(ctx, "        done = true;")
 	emitln(ctx, "    }")
 	emitln(ctx, "    return mod;")
@@ -1421,6 +1476,15 @@ func emit_one_module(name: String, source_path: String, program: Object, is_entr
 			}
 		}
 	}
+	// 模块级可能被重新绑定的名字：用于保守化模块方法直连快路径。
+	let rebound = {}
+	for st in stmts(program) {
+		collect_stmt_targets(st, rebound)
+		if (node_type(st) == "ClassDefinition") {
+			rebound[pycp.String(st.name)] = True
+		}
+	}
+	ctx["rebound_names"] = rebound
 	prescan_program(ctx, program)
 	// 计数器只升不降：prescan 已经分配了 len(func_names) 个序号，这里仅保证
 	// 至少推进到该值（回退会让后续闭包/__init_defaults__ 与已用编号冲突）。

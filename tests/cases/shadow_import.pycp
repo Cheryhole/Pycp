@@ -1,0 +1,19 @@
+import io
+import shadow_mod
+import shadow_mod as m
+
+class Fake {
+    func value(self) -> Integer {
+        return 99
+    }
+}
+
+func local_call(m) -> Integer {
+    return m.value()
+}
+
+let fake = Fake()
+io.print(local_call(fake), m.value()) // 99 1
+m = fake
+io.print(m.value(), shadow_mod.value()) // 99 1
+io.print("SHADOW IMPORT PASS")

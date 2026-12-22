@@ -1,0 +1,3 @@
+from pycp.exceptions import ValueError
+let loaded = 1
+throw ValueError("init boom")

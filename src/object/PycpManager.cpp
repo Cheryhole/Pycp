@@ -9,6 +9,7 @@
 #include "object/PycpFunction.hpp"
 #include "object/PycpException.hpp"
 #include "object/PycpGC.hpp"
+#include "abi/PycpABI.hpp"
 #include "abi/PycpNativeExt.hpp"
 
 #include <atomic>
@@ -67,6 +68,10 @@ void Finalize(){
 	// 对象（File 等）其方法实现位于动态库，若先 dlclose 再 GC::Collect，
 	// mark 阶段调用这些对象的虚函数（foreach_ref 等）会跳转到已卸载地址
 	// 导致段错误。故先 GC::Collect（回收常驻 root 之外的对象），后关闭扩展。
+	// 先释放进程级模块缓存持有的 Root 与引用，让模块对象在本轮 GC 中可被
+	// 回收；必须在 NativeExt_Finalize 关闭动态库之前完成，避免虚函数跳转到
+	// 已卸载地址。
+	ImportCache_Finalize();
 	GC::Collect();           // 常规回收仍允许，需在卸载原生扩展前完成
 
 	// Finalize 期间禁止递归进入 GC（析构/扩展关闭回调可能再次调用 Collect）。

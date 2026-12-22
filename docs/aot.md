@@ -18,6 +18,27 @@ The generated C++ is a readable organization layer. Runtime semantics stay in
 handle; ownership and borrowing are expressed by C++ handle types and by the
 AOT support scope.
 
+## Module initialization and imports
+
+AOT module initialization is two-phase and transactional:
+
+1. `GetOrCreateImportPlaceholder()` publishes the module object into the
+   process-level import cache **before** executing dependency imports, so
+   circular imports (`A -> B -> A`) resolve to the partially initialized module
+   instead of recursing indefinitely.
+2. Import statements are emitted at their original source positions; prescan
+   only collects static dependency metadata for linking and registration.
+3. An initialization guard calls `AbortImportPlaceholder()` on any exception,
+   removing the cache entry, GC root and reference before rethrowing.
+4. Static module-call fast paths are only used when the bound name is neither
+   locally shadowed nor rebound at module level; otherwise calls resolve
+   dynamically through the current scope.
+
+The emitter tracks structured expression results (`code`, `ownership`,
+`category`, `line`), using ownership to decide when a borrowed expression must
+be retained into the AOT scope and marking short-circuit operators as control
+flow.
+
 > **Supported configuration:** the default shared AOT build is the supported
 > path. Explicit `--compile-runtime=static` builds are best-effort.
 

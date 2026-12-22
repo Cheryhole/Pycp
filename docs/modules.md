@@ -22,6 +22,18 @@ import pycp.exceptions as exc  // alias binds the full (sub)module
   member `b`, which must itself be a module. This is how native submodules such as
   `pycp.exceptions` are reachable.
 
+## Process-level module cache
+
+`ImportModule()` maintains a **process-level** cache keyed by module name. Module
+names are unique per process, and the module search directory is process-level:
+within one process, two runtimes sharing the same module name share the same
+module object.
+
+Cached modules are held by a GC root and an extra reference. `ImportCache_Finalize()`
+releases all cached roots and references during `Pycp::Finalize()`, before native
+extension handles are closed. Circular imports are supported by publishing a
+module placeholder before executing its dependencies.
+
 ## from ... import
 
 Import specific names from a module into the current scope:

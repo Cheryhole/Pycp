@@ -18,7 +18,7 @@ constexpr const char* PYCP_VERSION = "1.0.0";
 
 // AOT / C++ 嵌入层 ABI 版本。新增或改变跨边界对象生命周期、导出函数签名、
 // 生成代码依赖的辅助入口时递增；纯实现修复不递增。
-constexpr uint32_t PYCP_ABI_VERSION = 1;
+constexpr uint32_t PYCP_ABI_VERSION = 2;
 
 // =============================================================
 // 文件扩展名（源文件 / 字节码 / 生成 C++ 产物）

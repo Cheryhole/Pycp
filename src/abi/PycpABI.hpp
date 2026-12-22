@@ -233,6 +233,18 @@ PYCP_API void SetModuleSearchDir(const std::string& dir);
 using AotModuleInitFn = Module* (*)();
 PYCP_API void RegisterAotModule(const std::string& name, AotModuleInitFn init);
 
+// 进程级模块缓存的占位发布与生命周期管理（进程级模块名唯一）：
+//   - GetOrCreateImportPlaceholder：在执行依赖导入前发布正在初始化的模块对象，
+//     供 AOT 循环导入命中，避免无限递归；返回 Borrowed 缓存指针。
+//   - FinalizeImportPlaceholder：初始化成功后确认缓存绑定（幂等）。
+//   - AbortImportPlaceholder：初始化失败时移除缓存、解除 Root 并释放引用。
+//   - ImportCache_Finalize：Runtime 关闭时清理全部缓存模块，必须在
+//     GC::Collect 之前、NativeExt_Finalize 之前调用。
+PYCP_API Module* GetOrCreateImportPlaceholder(const std::string& name);
+PYCP_API void FinalizeImportPlaceholder(const std::string& name, Module* mod);
+PYCP_API void AbortImportPlaceholder(const std::string& name, Module* mod);
+PYCP_API void ImportCache_Finalize();
+
 // =============================================================
 // 执行环境（Environment）接口 —— VM 与 AOT 统一使用
 // =============================================================

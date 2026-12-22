@@ -100,6 +100,8 @@ int main() {
 	      Pycp::equals(bor, Pycp::make_integer(7)) &&
 	      Pycp::equals(bxor, Pycp::make_integer(5)) &&
 	      Pycp::equals(band, Pycp::make_integer(2)));
+	check("一元负号经 Neg 转发",
+	      Pycp::equals(-Pycp::make_integer(7), Pycp::make_integer(-7)));
 
 	Pycp::Owned<Pycp::Object> self_handle = Pycp::make_integer(7);
 	Pycp::Object* self_raw = self_handle.get();

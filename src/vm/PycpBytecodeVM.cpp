@@ -449,6 +449,8 @@ Pycp::Module* VM::load_from_bc_module(const std::string& name, Module* bc) {
 		Pycp::SetPackageRole(saved_role, saved_declared);
 		Pycp::SetAotMode(saved_aot_mode, saved_aot_mode_declared);
 		module_cache_.erase(name);
+		bc_owner_.erase(bc);
+		Pycp::BindGlobalsModule(modobj->get_namespace(), nullptr);
 		GC::RemoveRoot(modobj);
 		Decref(modobj);
 		throw;

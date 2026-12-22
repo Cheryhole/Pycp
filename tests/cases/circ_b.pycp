@@ -1,0 +1,7 @@
+import circ_a
+
+let b_value = 20
+
+func b_read_a() -> Integer {
+    return circ_a.a_value
+}
