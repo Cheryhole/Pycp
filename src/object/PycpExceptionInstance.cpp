@@ -148,53 +148,49 @@ Object* MakeExceptionInstance(const Exception& e) {
 	if (inst == nullptr) {
 		throw TypeError(file, line, "cannot throw a null exception object.");
 	}
+	OwnedObject owned(inst); // 消费调用方移交的 Owned 引用，所有异常路径自动释放
 
 	// 可调用对象（Class / Function）：无参调用一次，期望得到异常实例。
-	if ((inst->type_flags() & PycpTypeFlag::Callable) != PycpTypeFlag::None) {
-		Object* made = Call(inst, nullptr, 0);
-		if (made != inst) Decref(inst); // 调用方移交的引用由本函数消费
-		inst = made;
+	if ((owned.get()->type_flags() & PycpTypeFlag::Callable) != PycpTypeFlag::None) {
+		OwnedObject made(Call(owned.get(), nullptr, 0)); // 返回 Owned
+		owned = std::move(made);
 	}
 
 	std::string name;
 	std::string message;
 	std::vector<std::string> chain;
 	Class* logical_type = nullptr;
-	if (ExceptionInstance* ei = dynamic_cast<ExceptionInstance*>(inst)) {
+	if (ExceptionInstance* ei = dynamic_cast<ExceptionInstance*>(owned.get())) {
 		name = ei->error_type();
 		message = ei->message();
 		chain = ei->type_chain();
 		logical_type = ei->logical_type_class();
-	} else if (Instance* user = dynamic_cast<Instance*>(inst)) {
+	} else if (Instance* user = dynamic_cast<Instance*>(owned.get())) {
 		chain = UserExceptionChain(user->get_class());
 		if (chain.empty()) {
-			const std::string got = inst->type_name();
-			Decref(inst);
+			const std::string got = owned.get()->type_name();
 			throw TypeError(file, line,
 			                "exceptions must derive from Exception, got '" + got + "'.");
 		}
 		name = chain.front();
-		logical_type = user->get_class(); // 在 Decref(inst) 前由 Exception 接管强引用
-		Object* field = Pycp::GetAttr(user, "message");  // Owned / nullptr
-		if (field != nullptr && field != None::instance) {
-			message = ObjectMessage(field);
-			Decref(field);
-		} else if (field != nullptr) {
-			Decref(field);
-		} else if (HasCustomString(user->get_class())) {
-			message = ObjectMessage(user);
+		logical_type = user->get_class();
+		OwnedObject field(Pycp::GetAttr(user, "message")); // Owned / nullptr
+		if (field.get() != nullptr && field.get() != None::instance) {
+			message = ObjectMessage(field.get());
+		} else if (field.get() == nullptr) {
+			if (HasCustomString(user->get_class())) {
+				message = ObjectMessage(user);
+			}
 		}
 	} else {
-		const std::string got = inst->type_name();
-		Decref(inst);
+		const std::string got = owned.get()->type_name();
 		throw TypeError(file, line,
 		                "exceptions must derive from Exception, got '" + got + "'.");
 	}
 
 	Exception e(name, file, line, name + ": " + message);
-	e.set_logical_type_class(logical_type); // 先增持，再释放 inst
+	e.set_logical_type_class(logical_type); // 在 owned 释放前增持类对象
 	e.type_chain = std::move(chain);
-	Decref(inst);
 	throw e;
 }
 

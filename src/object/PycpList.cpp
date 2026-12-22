@@ -52,22 +52,37 @@ bool _list_elem_eq(Object* a, Object* b) {
 	return eq;
 }
 
+// Owned 元素向量守卫：异常路径统一释放尚未移交的 Owned 引用。
+struct OwnedVectorGuard {
+	std::vector<Object*>& values;
+	bool armed = true;
+	explicit OwnedVectorGuard(std::vector<Object*>& v) : values(v) {}
+	~OwnedVectorGuard() {
+		if (!armed) return;
+		for (Object* v : values) {
+			if (v != nullptr) Decref(v);
+		}
+	}
+	void disarm() { armed = false; }
+};
+
 // 通用可迭代对象 -> Owned 元素列表（__iterator__/__next__，StopIteration 收尾）。
 std::vector<Object*> _collect_iterable(Object* it) {
 	if (it == nullptr) throw TypeError("object is not iterable.");
-	Object* iter = it->__iterator__();   // Owned
-	if (iter == nullptr) throw TypeError("object is not iterable.");
+	OwnedObject iter(it->__iterator__()); // Owned
+	if (iter.get() == nullptr) throw TypeError("object is not iterable.");
 	std::vector<Object*> out;
+	OwnedVectorGuard guard(out);
 	for (;;) {
-		Object* v = nullptr;
 		try {
-			v = iter->__next__();
+			OwnedObject v(iter.get()->__next__());
+			out.push_back(v.get());
+			v.release();
 		} catch (const StopIteration&) {
 			break;
 		}
-		out.push_back(v);
 	}
-	Decref(iter);
+	guard.disarm();
 	return out;
 }
 
@@ -77,9 +92,9 @@ Object* _list_extend(Object* self, FixedList* args, Map* kwargs) {
 	Extension::ArgResult r = spec.Bind(args, kwargs);
 	List* l = static_cast<List*>(self);
 	std::vector<Object*> elems = _collect_iterable(r["iterable"]);
+	OwnedVectorGuard guard(elems);
 	for (Object* e : elems) {
-		l->append(e);   // Borrowed
-		Decref(e);      // 释放本处 Owned
+		l->append(e); // List::append 增持；guard 仍负责释放本处 Owned
 	}
 	return None::instance;
 }

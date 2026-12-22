@@ -10,6 +10,7 @@
 #include "abi/PycpNativeExt.hpp"
 #include "bytecode/PycpBytecode.hpp"
 #include "object/PycpManager.hpp"
+#include "object/PycpGC.hpp"
 #include "object/PycpString.hpp"
 
 using namespace Pycp;
@@ -237,6 +238,25 @@ int main() {
 		c.kind = static_cast<ConstKind>(99);
 		badkind.const_pool.push_back(c);
 		check(deserialize_throws(Serialize(badkind)), "invalid constant kind rejected");
+
+		BC::Module badlocals = base_module();
+		badlocals.symtab.push_back("x");
+		badlocals.code_objects[0].names.push_back("x");
+		check(deserialize_throws(Serialize(badlocals)), "local name/slot mismatch rejected");
+
+		BC::Module badconst = base_module();
+		Constant good_str;
+		good_str.kind = ConstKind::STRING;
+		good_str.str_value = "leak-check";
+		badconst.const_pool.push_back(good_str);
+		Constant bad_decimal;
+		bad_decimal.kind = ConstKind::DECIMAL;
+		bad_decimal.str_value = "not-a-decimal";
+		badconst.const_pool.push_back(bad_decimal);
+		const std::size_t before = GC::LiveCount();
+		check(deserialize_throws(Serialize(badconst)), "invalid decimal constant rejected");
+		GC::Collect();
+		check(GC::LiveCount() == before, "failed deserialize does not leak roots");
 	}
 
 	// 5) 解析入口状态隔离（PARSER-002）：不同语法阶段错误后仍可解析合法源码

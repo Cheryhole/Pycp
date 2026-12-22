@@ -18,6 +18,21 @@ namespace Pycp {
 
 namespace {
 
+// Owned 快照守卫：entries_owned() 返回的每个 key/value 都是独立强引用。
+struct OwnedSnapshotGuard {
+	std::vector<std::pair<Object*, Object*>>& snapshot;
+	bool armed = true;
+	explicit OwnedSnapshotGuard(std::vector<std::pair<Object*, Object*>>& s) : snapshot(s) {}
+	~OwnedSnapshotGuard() {
+		if (!armed) return;
+		for (const auto& kv : snapshot) {
+			if (kv.first != nullptr) Decref(kv.first);
+			if (kv.second != nullptr) Decref(kv.second);
+		}
+	}
+	void disarm() { armed = false; }
+};
+
 // length 方法的原生实现：返回 Integer(键值对个数)。
 // 容器形态：接收者经 self 传入，实参已收集为 FixedList；个数由规范表校验。
 Object* _map_length(Object* self, FixedList* args, Map* kwargs) {
@@ -39,35 +54,31 @@ Object* _map_values(Object* self, FixedList* args, Map* kwargs) {
 	static const Extension::ArgTable spec = Extension::CompileArgs("values", {});
 	spec.Bind(args, kwargs);
 	Map* m = static_cast<Map*>(self);
-	List* out = Pycp::New<List>();
+	OwnedObject out(Pycp::New<List>());
 	std::vector<std::pair<Object*, Object*>> snapshot = m->entries_owned();
+	OwnedSnapshotGuard guard(snapshot);
 	for (const auto& kv : snapshot) {
-		if (kv.second != nullptr) {
-			out->append(kv.second); // List::append 增持
-			Decref(kv.second);      // 释放快照引用
-		}
-		if (kv.first != nullptr) Decref(kv.first);
+		if (kv.second != nullptr) static_cast<List*>(out.get())->append(kv.second); // List::append 增持
 	}
-	return out;
+	return out.release();
 }
 
 Object* _map_items(Object* self, FixedList* args, Map* kwargs) {
 	static const Extension::ArgTable spec = Extension::CompileArgs("items", {});
 	spec.Bind(args, kwargs);
 	Map* m = static_cast<Map*>(self);
-	List* out = Pycp::New<List>();
+	OwnedObject out(Pycp::New<List>());
 	std::vector<std::pair<Object*, Object*>> snapshot = m->entries_owned();
+	OwnedSnapshotGuard guard(snapshot);
 	for (const auto& kv : snapshot) {
 		std::vector<Object*> pair;
+		pair.reserve(2);
 		if (kv.first != nullptr) { Incref(kv.first); pair.push_back(kv.first); }
 		if (kv.second != nullptr) { Incref(kv.second); pair.push_back(kv.second); }
-		FixedList* fl = FixedList::New(pair);   // 接管元素引用
-		out->append(fl);
-		Decref(fl);
-		if (kv.first != nullptr) Decref(kv.first);
-		if (kv.second != nullptr) Decref(kv.second);
+		OwnedObject fixed(FixedList::New(pair)); // 接管元素引用
+		static_cast<List*>(out.get())->append(fixed.get());
 	}
-	return out;
+	return out.release();
 }
 
 Object* _map_get(Object* self, FixedList* args, Map* kwargs) {
@@ -115,10 +126,9 @@ Object* _map_update(Object* self, FixedList* args, Map* kwargs) {
 	}
 	Map* m = static_cast<Map*>(self);
 	std::vector<std::pair<Object*, Object*>> snapshot = static_cast<Map*>(o)->entries_owned();
+	OwnedSnapshotGuard guard(snapshot);
 	for (const auto& kv : snapshot) {
 		m->put_item(kv.first, kv.second);
-		if (kv.first != nullptr) Decref(kv.first);
-		if (kv.second != nullptr) Decref(kv.second);
 	}
 	return None::instance;
 }
@@ -558,26 +568,18 @@ Object* Map::__equal__(Object* other) {
 	Map* rhs = static_cast<Map*>(other);
 	if (size() != rhs->size()) return Boolean::False();
 	std::vector<std::pair<Object*, Object*>> snapshot = entries_owned();
+	OwnedSnapshotGuard guard(snapshot);
 	for (const auto& kv : snapshot) {
 		bool found = false;
 		OwnedObject v(rhs->lookup_owned(kv.first, &found));
-		if (!found) {
-			if (kv.first != nullptr) Decref(kv.first);
-			if (kv.second != nullptr) Decref(kv.second);
-			return Boolean::False();
-		}
+		if (!found) return Boolean::False();
 		// 视图中的方法项每次解析都会产生新的绑定方法对象（不同实例/不同次
 		// 调用不满足身份相等），故视图比较时跳过可调用方法项，只比较数据成员。
 		if ((is_view_ || rhs->is_view_) && kv.second != nullptr &&
 		    dynamic_cast<Function*>(kv.second) != nullptr) {
-			if (kv.first != nullptr) Decref(kv.first);
-			if (kv.second != nullptr) Decref(kv.second);
 			continue;
 		}
-		const bool eq = _map_value_eq(kv.second, v.get());
-		if (kv.first != nullptr) Decref(kv.first);
-		if (kv.second != nullptr) Decref(kv.second);
-		if (!eq) return Boolean::False();
+		if (!_map_value_eq(kv.second, v.get())) return Boolean::False();
 	}
 	return Boolean::True();
 }

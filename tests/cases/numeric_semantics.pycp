@@ -120,6 +120,9 @@ let ninff = pycp.Float("-inf")
 check(pycp.Decimal("1") != nanf and (pycp.Decimal("1") < nanf) == False, "decfloat nan")
 check(1.0 < inff and pycp.Decimal("1") < inff and pycp.Decimal("1") > ninff, "decfloat inf")
 check(pycp.Decimal("NaN") != 1.0 and (pycp.Decimal("NaN") < 1.0) == False, "decimal nan")
+let precise = pycp.Decimal("12345678901234567890123456789012345")
+check(precise.__string__() == "12345678901234567890123456789012345", "decimal construct precision")
+check((precise + pycp.Decimal("0")).__string__() == "1.234567890123456789012345679e+34", "decimal arithmetic precision")
 let zm = {}
 zm[0.0] = "z"
 check(zm[-0.0] == "z" and (pycp.Float("-0.0") == 0.0), "zero key")

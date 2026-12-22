@@ -41,6 +41,16 @@ mpd_context_t& dec_ctx(){
 	return ctx;
 }
 
+// 字符串构造上下文：不限制精度，保留输入有效数字与指数；运算仍使用 dec_ctx()。
+mpd_context_t& dec_parse_ctx(){
+	static mpd_context_t ctx = []{
+		mpd_context_t c;
+		mpd_maxcontext(&c);
+		return c;
+	}();
+	return ctx;
+}
+
 mpd_t* dec_new(){
 	mpd_t* d = mpd_qnew();
 	if (d == nullptr){
@@ -79,7 +89,7 @@ mpd_t* dec_from_i64(int64_t v){
 mpd_t* dec_from_string(const std::string& s){
 	mpd_t* d = dec_new();
 	uint32_t status = 0;
-	mpd_qset_string(d, s.c_str(), &dec_ctx(), &status);
+	mpd_qset_string(d, s.c_str(), &dec_parse_ctx(), &status);
 	if (status & MPD_Errors){
 		dec_free(d);
 		throw ValueError("Invalid literal for decimal: \"" + s + "\"");

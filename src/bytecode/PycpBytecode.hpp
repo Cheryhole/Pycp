@@ -24,6 +24,7 @@
 #include "object/PycpGC.hpp"
 #include "object/PycpConfig.hpp"
 
+#include <algorithm>
 #include <cstring>
 #include <stdexcept>
 #include <cstdint>

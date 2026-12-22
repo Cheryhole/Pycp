@@ -13,6 +13,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <limits>
 #include <stdexcept>
 #include <system_error>
@@ -47,29 +48,60 @@ static std::string float_to_string(double v){
 }
 
 // 字符串解析辅助（Float(const std::string&) 与 Float(Object*) 共用）。
-// 严格规则与 Integer 一致：不接受空串、前后/内嵌空白，整串必须被消费。
+// 只接受十进制浮点语法：可选符号、整数/小数部分、可选指数；不接受 C 十六进制、
+// 空白或 locale 相关格式。inf/nan 按 Python 风格保留。
+static bool is_decimal_float_syntax(const std::string& s){
+	std::size_t i = 0;
+	if (i < s.size() && (s[i] == '+' || s[i] == '-')) ++i;
+	bool digits = false;
+	while (i < s.size() && std::isdigit(static_cast<unsigned char>(s[i]))) {
+		digits = true; ++i;
+	}
+	if (i < s.size() && s[i] == '.') {
+		++i;
+		while (i < s.size() && std::isdigit(static_cast<unsigned char>(s[i]))) {
+			digits = true; ++i;
+		}
+	}
+	if (!digits) return false;
+	if (i < s.size() && (s[i] == 'e' || s[i] == 'E')) {
+		++i;
+		if (i < s.size() && (s[i] == '+' || s[i] == '-')) ++i;
+		bool exp_digits = false;
+		while (i < s.size() && std::isdigit(static_cast<unsigned char>(s[i]))) {
+			exp_digits = true; ++i;
+		}
+		if (!exp_digits) return false;
+	}
+	return i == s.size();
+}
+
 static double parse_float_string(const std::string& value){
-	if (value.empty()){
+	if (value.empty()) {
 		throw ValueError("Invalid literal for float: \"" + value + "\"");
 	}
-	for (char c : value){
-		if (std::isspace(static_cast<unsigned char>(c))){
-			throw ValueError("Invalid literal for float: \"" + value + "\"");
-		}
+	if (value == "inf" || value == "+inf" || value == "infinity" || value == "+infinity") {
+		return std::numeric_limits<double>::infinity();
 	}
-	try{
-		size_t pos = 0;
-		double v = std::stod(value, &pos);
-		// 全串必须被消费（"1.2.3" 之类的输入拒绝）。
-		if (pos != value.size()){
-			throw ValueError("Invalid literal for float: \"" + value + "\"");
-		}
-		return v;
-	} catch (const std::invalid_argument&){
+	if (value == "-inf" || value == "-infinity") {
+		return -std::numeric_limits<double>::infinity();
+	}
+	if (value == "nan" || value == "+nan" || value == "-nan") {
+		return std::numeric_limits<double>::quiet_NaN();
+	}
+	if (!is_decimal_float_syntax(value)) {
 		throw ValueError("Invalid literal for float: \"" + value + "\"");
-	} catch (const std::out_of_range&){
-		throw ValueError("Float literal out of range: \"" + value + "\"");
 	}
+	double v = 0.0;
+	auto res = std::from_chars(value.data(), value.data() + value.size(), v);
+	if (res.ec == std::errc::result_out_of_range) {
+		return value[0] == '-' ? -std::numeric_limits<double>::infinity()
+		                       : std::numeric_limits<double>::infinity();
+	}
+	if (res.ec != std::errc() || res.ptr != value.data() + value.size()) {
+		throw ValueError("Invalid literal for float: \"" + value + "\"");
+	}
+	return v;
 }
 
 Float::Float() : Float(0.0){}
@@ -84,7 +116,9 @@ Float::Float(const std::string& value) : Object("Float"){
 	this->_value = parse_float_string(value);
 }
 
-Float::Float(Float* value) : Float(value->get_value()){}
+Float::Float(Float* value)
+	: Float(value != nullptr ? value->get_value()
+	                         : throw TypeError("Cannot construct Float from null object.")) {}
 
 Float::Float(Object* obj) : Object("Float"){
 	set_type_info(PycpTypeId::Float, PycpTypeFlag::Hashable);

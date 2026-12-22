@@ -537,6 +537,12 @@ void ValidateModule(const Module& module) {
 	}
 	for (std::size_t ci = 0; ci < module.code_objects.size(); ++ci) {
 		const CodeObject& co = module.code_objects[ci];
+		if (co.nparams > co.nlocals) {
+			throw BytecodeError("parameter count exceeds local slot count.");
+		}
+		if (co.names.size() != co.nlocals) {
+			throw BytecodeError("local name table size mismatch.");
+		}
 		if (co.default_count > co.nparams) {
 			throw BytecodeError("default count exceeds parameter count.");
 		}
@@ -942,38 +948,59 @@ Module Deserialize(const uint8_t* data, std::size_t size) {
 	ValidateModule(module);
 
 	// ---- 重建运行时常量对象（GC root 保护）----
+	// 失败时必须回滚已登记的根，否则局部 Module 析构不会自动清理。
+	struct ConstantRootGuard {
+		std::vector<Object*>& consts;
+		std::size_t rooted = 0;
+		bool armed = true;
+		explicit ConstantRootGuard(std::vector<Object*>& v) : consts(v) {}
+		~ConstantRootGuard() {
+			if (!armed) return;
+			for (std::size_t i = 0; i < rooted; ++i) {
+				GC::RemoveRoot(consts[i]);
+				Decref(consts[i]);
+			}
+		}
+		void disarm() { armed = false; }
+	};
+
 	module.runtime_consts.reserve(module.const_pool.size());
+	ConstantRootGuard root_guard(module.runtime_consts);
 	for (const auto& c : module.const_pool) {
+		OwnedObject value;
 		switch (c.kind) {
 			case ConstKind::INTEGER:
-				module.runtime_consts.push_back(Integer::FromLong(c.int_value));
+				value = OwnedObject(Integer::FromLong(c.int_value));
 				break;
 			case ConstKind::STRING:
-				module.runtime_consts.push_back(String::FromString(c.str_value));
+				value = OwnedObject(String::FromString(c.str_value));
 				break;
 			case ConstKind::FLOAT:
-				module.runtime_consts.push_back(New<Float>(c.float_value));
+				value = OwnedObject(New<Float>(c.float_value));
 				break;
 			case ConstKind::DECIMAL:
 				try {
-					module.runtime_consts.push_back(New<Decimal>(c.str_value));
+					value = OwnedObject(New<Decimal>(c.str_value));
 				} catch (const Pycp::Exception&) {
 					throw BytecodeError("invalid decimal constant: \"" +
 					                    c.str_value + "\"");
 				}
 				break;
 			case ConstKind::NONE:
-				module.runtime_consts.push_back(None::instance);
-				Incref(None::instance);
+				value = OwnedObject(None::instance);
 				break;
 			default:
 				throw BytecodeError("unknown constant kind.");
 		}
-		GC::AddRoot(module.runtime_consts.back());
+		module.runtime_consts.push_back(value.get());
+		GC::AddRoot(value.get());
+		++root_guard.rooted;
+		value.release();
 	}
 
 	// 派生数据：计算闭包自由变量名（不参与序列化，反序列化后需重建）。
 	ComputeFreeNames(module);
+	root_guard.disarm();
 
 	return module;
 }

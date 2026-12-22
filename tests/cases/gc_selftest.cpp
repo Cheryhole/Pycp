@@ -225,6 +225,23 @@ int main() {
 		check(GC::LiveCount() == before, "RootHandle release allows cycle collection");
 	}
 
+	// 5b1) RootHandle 自重置不改变持有对象
+	{
+		const std::size_t before = GC::LiveCount();
+		List* obj = List::New();
+		{
+			GC::RootHandle h(obj);
+			Decref(obj); // 仅 RootHandle 持有
+			Object* raw = h.get();
+			h.reset(h.get());
+			check(h.get() == raw, "RootHandle self reset keeps object");
+			GC::Collect();
+			check(GC::LiveCount() == before + 1, "self reset keeps object alive");
+		}
+		GC::Collect();
+		check(GC::LiveCount() == before, "self reset object released on scope exit");
+	}
+
 	// 5b2) RootHandle 移动与异常作用域
 	{
 		const std::size_t before = GC::LiveCount();

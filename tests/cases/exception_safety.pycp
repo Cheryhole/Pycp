@@ -1,7 +1,7 @@
 // VM-001 回归：魔术方法抛异常时操作数不泄漏（循环执行 + VM/AOT 一致）。
 import io
 import pycp
-from pycp.exceptions import RuntimeError
+from pycp.exceptions import RuntimeError, ValueError
 
 func check(cond: Boolean, name: String) -> None {
     if (cond == False) {
@@ -129,4 +129,38 @@ loop if i < 500 {
     i = i + 1
 }
 check(caught == 5500, "exception counts")
+
+// RaiseFromInstance 的 Call()/GetAttr() 异常路径：Owned 输入必须安全释放。
+let caught2 = 0
+class ThrowingCallable {
+    func __call__(self) {
+        throw pycp.exceptions.ValueError("call boom")
+    }
+}
+class BadMessage inherits ValueError {
+    func __get_attribute__(self, name: String) {
+        throw pycp.exceptions.ValueError("message boom")
+    }
+}
+i = 0
+loop if i < 200 {
+    try {
+        let t = ThrowingCallable()
+        throw t
+    } catch ValueError {
+        caught2 = caught2 + 1
+    } catch {
+        caught2 = caught2 + 1
+    }
+    try {
+        throw BadMessage()
+    } catch ValueError {
+        caught2 = caught2 + 1
+    } catch {
+        caught2 = caught2 + 1
+    }
+    i = i + 1
+}
+check(caught2 == 400, "raise conversion exception paths")
+
 io.print("EXCEPTION SAFETY PASS")

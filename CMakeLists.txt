@@ -469,15 +469,29 @@ add_dependencies(pycp-aot-equiv-release pycp pycp-dist)
 # =====================================================================
 # Low-noise quality gates (only enabled when tools are available)
 # =====================================================================
+set(PYCP_FIRST_PARTY_SOURCE_DIRS
+    object bytecode vm abi codegen parser loader stdlib
+)
+set(PYCP_FORMAT_SOURCES "")
+set(PYCP_TIDY_SOURCES "")
+foreach(_dir IN LISTS PYCP_FIRST_PARTY_SOURCE_DIRS)
+    file(GLOB_RECURSE _fmt_files CONFIGURE_DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/${_dir}/*.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/${_dir}/*.hpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/${_dir}/*.h"
+    )
+    list(APPEND PYCP_FORMAT_SOURCES ${_fmt_files})
+    file(GLOB_RECURSE _tidy_files CONFIGURE_DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/${_dir}/*.cpp"
+    )
+    list(APPEND PYCP_TIDY_SOURCES ${_tidy_files})
+endforeach()
+
 find_program(PYCP_CLANG_FORMAT NAMES clang-format)
 if(PYCP_CLANG_FORMAT)
-    file(GLOB_RECURSE PYCP_FORMAT_SOURCES CONFIGURE_DEPENDS
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/object/*.cpp"
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/object/*.hpp"
-    )
     add_custom_target(format-check
         COMMAND ${PYCP_CLANG_FORMAT} --dry-run --Werror ${PYCP_FORMAT_SOURCES}
-        COMMENT "Checking src/object formatting"
+        COMMENT "Checking first-party C++ formatting"
         VERBATIM
     )
 else()
@@ -488,12 +502,9 @@ endif()
 
 find_program(PYCP_CLANG_TIDY NAMES clang-tidy)
 if(PYCP_CLANG_TIDY)
-    file(GLOB_RECURSE PYCP_TIDY_SOURCES CONFIGURE_DEPENDS
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/object/*.cpp"
-    )
     add_custom_target(clang-tidy-check
         COMMAND ${PYCP_CLANG_TIDY} -p ${CMAKE_BINARY_DIR} ${PYCP_TIDY_SOURCES}
-        COMMENT "Running low-noise clang-tidy on src/object"
+        COMMENT "Running low-noise clang-tidy on first-party C++ sources"
         VERBATIM
     )
 else()

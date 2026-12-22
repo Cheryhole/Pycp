@@ -75,6 +75,7 @@ public:
 		return *this;
 	}
 	void reset(Object* obj = nullptr) {
+		if (obj == obj_) return; // reset(handle.get()) 必须保持对象不变
 		if (obj_ != nullptr) {
 			RemoveRoot(obj_);
 			Decref(obj_);

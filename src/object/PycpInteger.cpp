@@ -178,7 +178,9 @@ Integer::Integer(const std::string& value) : Object("Integer"){
 	this->_value = ParseIntegerStrict(value);
 }
 
-Integer::Integer(Integer* value) : Integer(value->get_value()){}
+Integer::Integer(Integer* value)
+	: Integer(value != nullptr ? value->get_value()
+	                           : throw TypeError("Cannot construct Integer from null object.")) {}
 
 Integer::Integer(Object* obj) : Object("Integer"){
 	set_type_info(PycpTypeId::Integer, PycpTypeFlag::IntegerSubclass | PycpTypeFlag::Hashable);

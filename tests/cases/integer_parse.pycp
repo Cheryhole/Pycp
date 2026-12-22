@@ -36,5 +36,6 @@ check(bad_int("0x10") and bad_int("99999999999999999999"), "int base/overflow")
 check(pycp.Float("1.5") == 1.5 and pycp.Float("-2e2") == -200.0, "float ok")
 check(bad_float("1.0x") and bad_float(" 1.0") and bad_float("1.0 "), "float bad spaces")
 check(bad_float("") and bad_float("abc"), "float bad text")
+check(bad_float("0x1p2"), "float rejects C hex")
 
 io.print("INTEGER PARSE PASS")
