@@ -48,8 +48,12 @@ io.print("callback", r)
 io.print("aot time", time.time() > 0.0)
 let ar = os.run("echo ok", timeout = 2)
 io.print("aot run", ar["code"], ar["stdout"].strip())
+let slow_cmd = "/bin/sh -c 'sleep 5'"
+if (os.getenv("OS") == "Windows_NT") {
+    slow_cmd = "ping -n 6 127.0.0.1 >nul"
+}
 try {
-    os.run("/bin/sh -c 'sleep 5'", timeout = 0.1)
+    os.run(slow_cmd, timeout = 0.1)
     io.print("NO TIMEOUT")
 } catch TimeoutError as e {
     io.print("aot timeout", e.type)

@@ -4,18 +4,36 @@ set -u
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
-PYCP="$ROOT/build/pycp"
 DIST="$ROOT/build/dist"
 CASES="$HERE/cases"
-WORK="/tmp/pycp_unified_tests"
+
+case "$(uname -s)" in
+	MINGW*|MSYS*|CYGWIN*)
+		WINDOWS=1
+		EXE_SUFFIX=".exe"
+		export CMAKE_GENERATOR="${CMAKE_GENERATOR:-MinGW Makefiles}"
+		;;
+	*)
+		WINDOWS=0
+		EXE_SUFFIX=""
+		;;
+esac
+PYCP="$ROOT/build/pycp${EXE_SUFFIX}"
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/pycp_unified_tests.XXXXXX")"
+trap 'rm -rf "$WORK"' EXIT
+# Windows 通过 PATH 解析 PycpRuntime.dll 与标准库扩展 DLL（无 ELF rpath）。
+export PATH="$ROOT/build:$ROOT/build/dist:$ROOT/build/dist/lib:$ROOT/build/backend:$PATH"
+# POSIX 用 -Wl,-rpath 固化运行时搜索路径；Windows/PE 不支持该链接器选项。
+RPATH_FLAG=""
+if [[ $WINDOWS -eq 0 ]]; then RPATH_FLAG="-Wl,-rpath,$DIST/lib"; fi
+TIMEOUT_CMD=""
+if command -v timeout >/dev/null 2>&1; then TIMEOUT_CMD="timeout 60"; fi
+
 pass=0
 fail=0
 
-rm -rf "$WORK"
-mkdir -p "$WORK"
-
 if [[ ! -x "$PYCP" || ! -d "$DIST/include" ]]; then
-	echo "ERROR: 缺少 build/pycp 或 build/dist，请先构建" >&2
+	echo "ERROR: 缺少 build/pycp${EXE_SUFFIX} 或 build/dist，请先构建" >&2
 	exit 2
 fi
 
@@ -25,7 +43,7 @@ bad() { echo "[FAIL] $1"; shift; echo "$@"; fail=$((fail + 1)); }
 run_vm() {
 	local name="$1" file="$2" marker="$3"
 	local out rc
-	out="$(cd "$CASES" && timeout 60 "$PYCP" "$file" 2>&1)"; rc=$?
+	out="$(cd "$CASES" && $TIMEOUT_CMD "$PYCP" "$file" 2>&1)"; rc=$?
 	if [[ $rc -eq 0 && "$out" == *"$marker"* ]]; then ok "$name"
 	else bad "$name" "rc=$rc" "$out"; fi
 }
@@ -197,9 +215,9 @@ fi
 echo "== 6) CAPI =="
 if gcc -std=c11 -Wall -Wextra \
 	-I "$DIST/include" "$CASES/capi.c" \
-	-L "$DIST/lib" -lPycpRuntime -Wl,-rpath,"$DIST/lib" \
-	-o "$WORK/capi" >"$WORK/capi_build.log" 2>&1; then
-	capi_out="$(cd "$WORK" && ./capi 2>&1)"; capi_rc=$?
+	-L "$DIST/lib" -lPycpRuntime $RPATH_FLAG \
+	-o "$WORK/capi${EXE_SUFFIX}" >"$WORK/capi_build.log" 2>&1; then
+	capi_out="$(cd "$WORK" && ./capi${EXE_SUFFIX} 2>&1)"; capi_rc=$?
 	if [[ $capi_rc -eq 0 && "$capi_out" == *"CAPI PASS"* ]]; then ok "CAPI"
 	else bad "CAPI" "rc=$capi_rc" "$capi_out"; fi
 else
@@ -208,9 +226,9 @@ fi
 
 echo "== 6b) C++ interop handles =="
 if c++ -std=c++17 -I "$ROOT/src" "$ROOT/src/abi/PycpInteropSelfTest.cpp" \
-	-L "$DIST/lib" -lPycpRuntime -Wl,-rpath,"$DIST/lib" \
-	-o "$WORK/interop" >"$WORK/interop_build.log" 2>&1; then
-	interop_out="$("$WORK/interop" 2>&1)"; interop_rc=$?
+	-L "$DIST/lib" -lPycpRuntime $RPATH_FLAG \
+	-o "$WORK/interop${EXE_SUFFIX}" >"$WORK/interop_build.log" 2>&1; then
+	interop_out="$("$WORK/interop"${EXE_SUFFIX} 2>&1)"; interop_rc=$?
 	if [[ $interop_rc -eq 0 && "$interop_out" == *"INTEROP OK"* ]]; then ok "C++ 互操作句柄"
 	else bad "C++ 互操作句柄" "rc=$interop_rc" "$interop_out"; fi
 else
@@ -220,9 +238,9 @@ fi
 echo "== 6b) GC / ownership selftest (C++) =="
 if c++ -std=c++17 -Wall -Wextra \
 	-I "$DIST/include" "$CASES/gc_selftest.cpp" \
-	-L "$DIST/lib" -lPycpRuntime -Wl,-rpath,"$DIST/lib" \
-	-o "$WORK/gc_selftest" >"$WORK/gc_build.log" 2>&1; then
-	gc_out="$("$WORK/gc_selftest" 2>&1)"; gc_rc=$?
+	-L "$DIST/lib" -lPycpRuntime $RPATH_FLAG \
+	-o "$WORK/gc_selftest${EXE_SUFFIX}" >"$WORK/gc_build.log" 2>&1; then
+	gc_out="$("$WORK/gc_selftest"${EXE_SUFFIX} 2>&1)"; gc_rc=$?
 	if [[ $gc_rc -eq 0 && "$gc_out" == *"GC SELFTEST PASS"* ]]; then ok "GC / 所有权自测"
 	else bad "GC / 所有权自测" "rc=$gc_rc" "$gc_out"; fi
 else
@@ -232,9 +250,9 @@ fi
 echo "== 6c) Bytecode / parser selftest (C++) =="
 if c++ -std=c++17 -Wall -Wextra \
 	-I "$DIST/include" "$CASES/bytecode_selftest.cpp" \
-	-L "$DIST/lib" -lPycpRuntime -Wl,-rpath,"$DIST/lib" \
-	-o "$WORK/bytecode_selftest" >"$WORK/bc_build.log" 2>&1; then
-	bc_out="$("$WORK/bytecode_selftest" 2>&1)"; bc_rc=$?
+	-L "$DIST/lib" -lPycpRuntime $RPATH_FLAG \
+	-o "$WORK/bytecode_selftest${EXE_SUFFIX}" >"$WORK/bc_build.log" 2>&1; then
+	bc_out="$("$WORK/bytecode_selftest"${EXE_SUFFIX} 2>&1)"; bc_rc=$?
 	if [[ $bc_rc -eq 0 && "$bc_out" == *"BYTECODE SELFTEST PASS"* ]]; then ok "字节码/解析自测"
 	else bad "字节码/解析自测" "rc=$bc_rc" "$bc_out"; fi
 else
@@ -244,9 +262,9 @@ fi
 echo "== 6d) Equality semantics selftest (C++) =="
 if c++ -std=c++17 -Wall -Wextra \
 	-I "$DIST/include" "$CASES/equality_selftest.cpp" \
-	-L "$DIST/lib" -lPycpRuntime -Wl,-rpath,"$DIST/lib" \
-	-o "$WORK/equality_selftest" >"$WORK/eq_build.log" 2>&1; then
-	eq_out="$("$WORK/equality_selftest" 2>&1)"; eq_rc=$?
+	-L "$DIST/lib" -lPycpRuntime $RPATH_FLAG \
+	-o "$WORK/equality_selftest${EXE_SUFFIX}" >"$WORK/eq_build.log" 2>&1; then
+	eq_out="$("$WORK/equality_selftest"${EXE_SUFFIX} 2>&1)"; eq_rc=$?
 	if [[ $eq_rc -eq 0 && "$eq_out" == *"EQUALITY SELFTEST PASS"* ]]; then ok "相等语义自测"
 	else bad "相等语义自测" "rc=$eq_rc" "$eq_out"; fi
 else
@@ -256,9 +274,9 @@ fi
 echo "== 6e) Import cache selftest (C++) =="
 if c++ -std=c++17 -Wall -Wextra \
 	-I "$ROOT/src" "$CASES/import_cache_selftest.cpp" \
-	-L "$DIST/lib" -lPycpRuntime -Wl,-rpath,"$DIST/lib" \
-	-o "$WORK/import_cache_selftest" >"$WORK/import_cache_build.log" 2>&1; then
-	ic_out="$("$WORK/import_cache_selftest" 2>&1)"; ic_rc=$?
+	-L "$DIST/lib" -lPycpRuntime $RPATH_FLAG \
+	-o "$WORK/import_cache_selftest${EXE_SUFFIX}" >"$WORK/import_cache_build.log" 2>&1; then
+	ic_out="$("$WORK/import_cache_selftest"${EXE_SUFFIX} 2>&1)"; ic_rc=$?
 	if [[ $ic_rc -eq 0 && "$ic_out" == *"IMPORT CACHE SELFTEST PASS"* ]]; then ok "进程级导入缓存自测"
 	else bad "进程级导入缓存自测" "rc=$ic_rc" "$ic_out"; fi
 else
@@ -266,6 +284,9 @@ else
 fi
 
 echo "== 6f) Install env script (POSIX escaping / dedup) =="
+if [[ $WINDOWS -eq 1 ]]; then
+	echo "[SKIP] 安装环境脚本转义与去重（Windows 走 PowerShell 分支）"
+else
 env_work="$WORK/install_env"
 env_home="$env_work/home"
 env_prefix="$env_work/a\"b\$c\`d"
@@ -282,6 +303,7 @@ if [[ $env_ok == True ]] && zsh -n "$env_home/.zshrc" &&
 	ok "安装环境脚本转义与去重"
 else
 	bad "安装环境脚本转义与去重" "$(cat "$env_home/.zshrc" 2>/dev/null)" "$(cat "$WORK/install_env.log" 2>/dev/null)"
+fi
 fi
 
 echo "== 6) Package roles =="
@@ -309,7 +331,7 @@ build_aot() {
 		bad "AOT $name 构建" "$(cat "$WORK/${name}_build.log" 2>/dev/null)"; return
 	fi
 	local run_out rc
-	run_out="$(cd "$out/bld" && ./$name 2>&1)"; rc=$?
+	run_out="$(cd "$out/bld" && "./$name${EXE_SUFFIX}" 2>&1)"; rc=$?
 	if [[ $rc -eq 0 && "$run_out" == *"$marker"* ]]; then ok "AOT $name 运行"
 	else bad "AOT $name 运行" "rc=$rc" "$run_out"; fi
 }
@@ -325,7 +347,7 @@ build_aot_expect_fail() {
 		bad "AOT $name 构建" "$(cat "$WORK/${name}_build.log" 2>/dev/null)"; return
 	fi
 	local run_out rc
-	run_out="$(cd "$out/bld" && ./$name 2>&1)"; rc=$?
+	run_out="$(cd "$out/bld" && "./$name${EXE_SUFFIX}" 2>&1)"; rc=$?
 	if [[ $rc -ne 0 && "$run_out" == *"$expected"* ]]; then ok "AOT $name 运行（预期失败：未声明赋值）"
 	else bad "AOT $name 运行（预期失败）" "rc=$rc" "$run_out"; fi
 }
@@ -352,7 +374,7 @@ build_aot_diag() {
 		bad "AOT $name 构建" "$(cat "$WORK/${name}_build.log" 2>/dev/null)"; return
 	fi
 	local err rc
-	err="$(cd "$out/bld" && ./$name 2>&1 >/dev/null)"; rc=$?
+	err="$(cd "$out/bld" && "./$name${EXE_SUFFIX}" 2>&1 >/dev/null)"; rc=$?
 	if [[ $mode == "release" ]]; then
 		if [[ $rc -eq 1 && "$err" == *"ValueError: bad input"* &&
 		      "$err" != *"Traceback"* && "$err" != *"File \""* && "$err" != *"line"* ]]; then

@@ -1,0 +1,152 @@
+name: Pycp CI
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pycp-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unix:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS ARM64
+            os: macos-15
+          - name: Linux x86_64
+            os: ubuntu-24.04
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build flex bison zsh coreutils
+
+      - name: Install macOS dependencies
+        if: runner.os == 'macOS'
+        run: |
+          brew install cmake ninja flex bison zsh coreutils
+          echo "$(brew --prefix coreutils)/libexec/gnubin" >> "$GITHUB_PATH"
+
+      - name: Show toolchain
+        run: |
+          cmake --version
+          c++ --version
+          bison --version
+          flex --version
+
+      - name: Configure
+        shell: bash
+        run: |
+          EXTRA=""
+          if [[ "${{ runner.os }}" == "macOS" ]]; then
+            EXTRA="-DBISON_EXECUTABLE=$(brew --prefix bison)/bin/bison -DFLEX_EXECUTABLE=/usr/bin/flex"
+          fi
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DPYCP_INSTALL_ENV=OFF $EXTRA
+
+      - name: Build
+        run: cmake --build build --parallel 3
+
+      - name: Unified test suite
+        shell: bash
+        run: bash tests/run.sh
+
+      - name: VM/AOT semantic consistency
+        shell: bash
+        run: bash tests/fixtures/object_centric/run.sh
+
+      - name: AOT equivalence (debug)
+        run: cmake --build build --target pycp-aot-equiv --parallel 3
+
+      - name: Upload test logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs-${{ matrix.os }}
+          path: |
+            build/**/*.log
+            *.log
+          if-no-files-found: ignore
+          retention-days: 14
+
+  windows-ucrt64:
+    name: Windows x86_64 (UCRT64)
+    runs-on: windows-2025
+    defaults:
+      run:
+        shell: msys2 {0}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            bison
+            flex
+            zsh
+            coreutils
+            diffutils
+            grep
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-make
+            mingw-w64-ucrt-x86_64-ninja
+
+      - name: Show toolchain
+        run: |
+          uname -a
+          gcc --version
+          g++ --version
+          cmake --version
+          bison --version
+          flex --version
+
+      - name: Configure
+        run: |
+          export CMAKE_GENERATOR="MinGW Makefiles"
+          cmake -S . -B build -G "MinGW Makefiles" -DCMAKE_BUILD_TYPE=Release \
+            -DPYCP_INSTALL_ENV=OFF
+
+      - name: Build
+        run: cmake --build build --parallel 2
+
+      - name: Windows runtime smoke test
+        run: |
+          export PATH="$PWD/build:$PWD/build/dist:$PWD/build/dist/lib:$PWD/build/backend:$PATH"
+          test -f build/pycp.exe
+          ./build/pycp.exe --help
+
+      - name: Unified test suite
+        run: bash tests/run.sh
+
+      - name: VM/AOT semantic consistency
+        run: bash tests/fixtures/object_centric/run.sh
+
+      - name: Upload test logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs-windows-ucrt64
+          path: |
+            build/**/*.log
+            *.log
+          if-no-files-found: ignore
+          retention-days: 14

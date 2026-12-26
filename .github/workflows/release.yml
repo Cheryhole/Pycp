@@ -1,0 +1,104 @@
+name: Pycp Release Artifacts
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  artifacts:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS ARM64
+            os: macos-15
+            asset: macos-arm64
+          - name: Linux x86_64
+            os: ubuntu-24.04
+            asset: linux-x64
+          - name: Windows x86_64
+            os: windows-2025
+            asset: windows-x64
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build flex bison zsh coreutils
+
+      - name: Install macOS dependencies
+        if: runner.os == 'macOS'
+        run: |
+          brew install cmake ninja flex bison zsh coreutils
+          echo "$(brew --prefix coreutils)/libexec/gnubin" >> "$GITHUB_PATH"
+
+      - uses: msys2/setup-msys2@v2
+        if: runner.os == 'Windows'
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            bison
+            flex
+            zsh
+            coreutils
+            diffutils
+            grep
+            zip
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-make
+            mingw-w64-ucrt-x86_64-ninja
+
+      - name: Configure and build (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          EXTRA=""
+          if [[ "${{ runner.os }}" == "macOS" ]]; then
+            EXTRA="-DBISON_EXECUTABLE=$(brew --prefix bison)/bin/bison -DFLEX_EXECUTABLE=/usr/bin/flex"
+          fi
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DPYCP_INSTALL_ENV=OFF $EXTRA
+          cmake --build build --parallel 3
+
+      - name: Configure and build (Windows UCRT64)
+        if: runner.os == 'Windows'
+        shell: msys2 {0}
+        run: |
+          export CMAKE_GENERATOR="MinGW Makefiles"
+          cmake -S . -B build -G "MinGW Makefiles" -DCMAKE_BUILD_TYPE=Release \
+            -DPYCP_INSTALL_ENV=OFF
+          cmake --build build --parallel 2
+
+      - name: Package dist (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          tar -czf "Pycp-${{ matrix.asset }}.tar.gz" -C build/dist .
+          shasum -a 256 "Pycp-${{ matrix.asset }}.tar.gz" > "Pycp-${{ matrix.asset }}.sha256"
+
+      - name: Package dist (Windows)
+        if: runner.os == 'Windows'
+        shell: msys2 {0}
+        run: |
+          cd build/dist && zip -r "../../Pycp-${{ matrix.asset }}.zip" . && cd ../..
+          sha256sum "Pycp-${{ matrix.asset }}.zip" > "Pycp-${{ matrix.asset }}.sha256"
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: pycp-${{ matrix.asset }}
+          path: |
+            Pycp-${{ matrix.asset }}.*
+          if-no-files-found: error
+          retention-days: 30

@@ -3,18 +3,31 @@ import io
 import os
 import pycp
 
+let win = os.getenv("OS") == "Windows_NT"
+
 let normal = os.run("echo ping")
 io.print("normal", normal["code"], normal["stdout"].strip())
 
+let slow = "/bin/sh -c 'sleep 5'"
+let slow_argv = ["/bin/sh", "-c", "echo argv"]
+let slow_tree = "/bin/sh -c 'sleep 5 & wait'"
+let big_cmd = "/bin/sh -c 'head -c 1048600 /dev/zero | tr \"\\0\" A; printf TAIL'"
+if (win) {
+    slow = "ping -n 6 127.0.0.1 >nul"
+    slow_argv = ["cmd", "/C", "echo argv"]
+    slow_tree = "start /B ping -n 6 127.0.0.1 >nul & ping -n 6 127.0.0.1 >nul"
+    big_cmd = "powershell -NoProfile -Command \"[Console]::Out.Write(('A' * 1048576)); [Console]::Out.Write('TAIL')\""
+}
+
 try {
-    os.run("/bin/sh -c 'sleep 5'", timeout = 0.2)
+    os.run(slow, timeout = 0.2)
     io.print("MUST NOT PRINT")
 } catch TimeoutError as e {
     io.print("timeout", e.type, e.message)
 }
 
 // argv 形式 + timeout（正常结束）
-let argv = os.run(["/bin/sh", "-c", "echo argv"], timeout = 2)
+let argv = os.run(slow_argv, timeout = 2)
 io.print("argv", argv["code"], argv["stdout"].strip())
 
 try {
@@ -31,15 +44,15 @@ try {
     io.print("nan rejected", e.type)
 }
 
-// 子进程树超时：shell 派生 sleep 孙进程，应随进程组一起终止。
+// 子进程树超时：shell 派生孙进程，应随进程组/Job Object 一起终止。
 try {
-    os.run("/bin/sh -c 'sleep 5 & wait'", timeout = 0.2)
+    os.run(slow_tree, timeout = 0.2)
     io.print("MUST NOT PRINT")
 } catch TimeoutError as e {
     io.print("grandchild timeout", e.type)
 }
 
 // 输出上限：保留尾部 1 MiB（stdout 超过上限时不耗尽内存/磁盘）。
-let big = os.run("/bin/sh -c 'head -c 1048600 /dev/zero | tr \"\\0\" A; printf TAIL'", timeout = 5)
+let big = os.run(big_cmd, timeout = 5)
 io.print("capped", big["code"], big["stdout"].length(), big["stdout"].substr(big["stdout"].length() - 4))
 io.print("OS TIMEOUT PASS")
