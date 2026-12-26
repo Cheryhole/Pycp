@@ -47,7 +47,7 @@ func _sort_strings(lst: List) -> List {
 }
 
 func validate_sdk_root(root: String) -> Map {
-	let res = {}
+	let res = #{}
 	res["valid"] = False
 	res["root"] = root
 	res["include_dir"] = os.join(root, "include")
@@ -58,7 +58,7 @@ func validate_sdk_root(root: String) -> Map {
 	res["root_dll"] = ""
 	res["builtin_modules"] = []
 	res["stdlib_static_libs"] = []
-	res["builtin_lib_map"] = {}
+	res["builtin_lib_map"] = #{}
 	res["tried"] = []
 
 	if (os.is_dir(root) == False) {
@@ -136,7 +136,7 @@ func locate() -> Map {
 		}
 	}
 
-	let result = {}
+	let result = #{}
 	result["valid"] = False
 	result["tried"] = []
 	for c in cands {

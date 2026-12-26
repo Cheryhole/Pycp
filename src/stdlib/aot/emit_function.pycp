@@ -8,7 +8,7 @@ from symbols import analyze_function, collect_stmt_targets
 from emit_common import next_temp, alloc_fn_idx, emitln, src_lit, is_debug, err_pos, aot_unsupported, cpp_id
 from emit_common import cpp_bool, fn_symbol, join_parts, block_terminates, has_keyword_params, needs_kw, collect_match_binds_block
 
-let _deps = {}
+let _deps = #{}
 
 func set_function_deps(emit_block_fn) -> None {
     _deps["emit_block"] = emit_block_fn
@@ -93,14 +93,14 @@ func emit_function(ctx: Map, fn: Object, idx: Integer, fn_name: String, indent: 
 	// 函数级帧守卫：异常展开时把本帧记入「已展开帧」，形成 AOT 侧回溯。
 	emitln(ctx, indent + "Pycp::AotSupport::FrameGuard __pycp_frame(" + src_lit(ctx) + ", " + cpp_string_literal(fn_name) + ");")
 
-	let declared = {}
+	let declared = #{}
 	for name in locals_.keys() {
 		if (name == "self") { continue }
 		emitln(ctx, indent + "Pycp::Object* " + cpp_id(pycp.String(name)) + " = nullptr;")
 		declared[pycp.String(name)] = True
 	}
 	// 兜底：把函数体内所有 match 绑定名也声明为局部。
-	let match_binds = {}
+	let match_binds = #{}
 	collect_match_binds_block(fn.body, match_binds)
 	for name in match_binds.keys() {
 		if (map_has(declared, name) == False) {
@@ -141,7 +141,7 @@ func emit_func_expr(ctx: Map, fn: Object, indent: String, locals_: Map) -> None 
 	// 那段区间与 __init_defaults__ 的序号会重叠）。
 	let idx = alloc_fn_idx(ctx)
 	let name = function_name(fn)
-	let entry = {}
+	let entry = #{}
 	entry["fn"] = fn
 	entry["idx"] = idx
 	entry["name"] = name

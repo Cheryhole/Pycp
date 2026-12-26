@@ -36,7 +36,7 @@ try {
 
 // 裸 catch 兜底 + 内建错误
 try {
-    let m = {"a": 1}
+    let m = #{"a": 1}
     io.print(m["missing"])
 } catch KeyError as e {
     io.print("builtin", e.type)

@@ -111,6 +111,10 @@ func walk_expr_children(e: Object, visit: Object) -> None {
     } elif (t == "BinaryExpression") {
         _w(e.left, visit)
         _w(e.right, visit)
+    } elif (t == "ComparisonChainExpression") {
+        _w(e.first, visit)
+        _wlist(e.ops, visit)
+        _wlist(e.operands, visit)
     } elif (t == "UnaryExpression") {
         _w(e.operand, visit)
     } elif (t == "AttributeExpression") {
@@ -126,6 +130,8 @@ func walk_expr_children(e: Object, visit: Object) -> None {
         _wlist(e.elements, visit)
     } elif (t == "MapLiteral") {
         _wlist(e.pairs, visit)
+    } elif (t == "Pair") {
+        _wpair(e, visit)
     } elif (t == "FunctionExpression") {
         _wlist(e.params, visit)
         _w(e.body, visit)
@@ -147,7 +153,7 @@ func walk_expr_children(e: Object, visit: Object) -> None {
 }
 
 func is_stmt_node(t: String) -> Boolean {
-    let kinds = {}
+    let kinds = #{}
     kinds["Program"] = True
     kinds["LetStatement"] = True
     kinds["AssignmentStatement"] = True

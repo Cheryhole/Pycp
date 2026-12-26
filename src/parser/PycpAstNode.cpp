@@ -291,6 +291,37 @@ std::string BinaryExpression::to_string() const {
 }
 
 // ============================================================
+// ComparisonChainExpression 实现
+// ============================================================
+ComparisonChainExpression::ComparisonChainExpression(Expression* f,
+                                                     std::vector<BinaryOp>* o,
+                                                     std::vector<Expression*>* args,
+                                                     int line)
+	: first(f), ops(o), operands(args) {
+	lineno = line;
+}
+
+ComparisonChainExpression::~ComparisonChainExpression() {
+	delete first;
+	if (ops != nullptr) delete ops;
+	if (operands != nullptr) {
+		for (Expression* e : *operands) delete e;
+		delete operands;
+	}
+}
+
+std::string ComparisonChainExpression::to_string() const {
+	std::string result = "<CompareChain: " + (first ? first->to_string() : "<null>");
+	if (ops != nullptr && operands != nullptr) {
+		for (std::size_t i = 0; i < ops->size() && i < operands->size(); ++i) {
+			result += " " + binary_op_to_string((*ops)[i]) + " " +
+			          ((*operands)[i] ? (*operands)[i]->to_string() : "<null>");
+		}
+	}
+	return result + ">";
+}
+
+// ============================================================
 // FunctionExpression 实现
 // ============================================================
 FunctionExpression::FunctionExpression(std::vector<Param> p,
@@ -732,7 +763,7 @@ FixedListLiteral::~FixedListLiteral() {
 }
 
 std::string FixedListLiteral::to_string() const {
-	std::string result = "f[";
+	std::string result = "#[";
 	if (elements != nullptr) {
 		for (std::size_t i = 0; i < elements->size(); ++i) {
 			if (i > 0) result += ", ";
@@ -761,7 +792,7 @@ MapLiteral::~MapLiteral() {
 }
 
 std::string MapLiteral::to_string() const {
-	std::string result = "{";
+	std::string result = "#{";
 	if (pairs != nullptr) {
 		for (std::size_t i = 0; i < pairs->size(); ++i) {
 			if (i > 0) result += ", ";

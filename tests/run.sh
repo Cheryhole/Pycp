@@ -35,6 +35,10 @@ run_vm "语言基础" language.pycp "LANGUAGE PASS"
 run_vm "loop 表达式值语义" loop_value.pycp "LOOP VALUE PASS"
 run_vm "f-string 插值" fstring.pycp "FSTRING PASS"
 run_vm "FixedList 字面量" fixedlist.pycp "FIXEDLIST PASS"
+run_vm "容器字面量" container_literals.pycp "CONTAINER LITERALS PASS"
+run_vm "预处理器与 # 前缀" preproc_hash.pycp "PREPROC HASH PASS"
+run_vm "Python 风格链式比较" comparison_chain.pycp "COMPARISON CHAIN PASS"
+run_vm "catch 完整路径类身份匹配" catch_path.pycp "CATCH PATH PASS"
 run_vm "pycp 作用域与 eval/exec" pycp_scope.pycp "SCOPE PASS"
 run_vm "字符串 NUL 与字节语义" string_nul.pycp "STRING NUL PASS"
 run_vm "Integer/Float 严格解析" integer_parse.pycp "INTEGER PARSE PASS"
@@ -105,6 +109,23 @@ if [[ $fat_rc -eq 1 && "$fat_out" == *"Traceback (most recent call last):"* &&
 else
 	bad "try! 打印回溯并终止" "rc=$fat_rc" "$fat_out"
 fi
+
+# 容器字面量与参数组合的编译期诊断（负例写入 $WORK，避免被 AOT 等价性 glob 收集）。
+diag_case() {
+	local name="$1" code="$2" expected="$3"
+	local f="$WORK/diag_${name}.pycp"
+	printf '%s\n' "$code" > "$f"
+	local out rc
+	out="$("$PYCP" "$f" 2>&1)"; rc=$?
+	if [[ $rc -ne 0 && "$out" == *"$expected"* ]]; then ok "诊断：$name"
+	else bad "诊断：$name" "rc=$rc" "$out"; fi
+}
+diag_case "裸 #" 'let x = #' "'#' must be followed by"
+diag_case "FixedList 未闭合" 'let x = #[1, 2' 'SyntaxError'
+diag_case "Map 未闭合" 'let x = #{"a": 1' 'SyntaxError'
+diag_case "*args 默认值" 'func f(*args: List = 10) {}' '*args cannot have a default value'
+diag_case "**kwargs 默认值" 'func g(**kwargs: Map = #{}) {}' '**kwargs cannot have a default value'
+diag_case "裸 * 后无 keyword-only" 'func h(*, **kwargs) {}' 'named arguments must follow bare *'
 
 # 裸 throw 在 catch 之外：编译期错误。
 bt_out="$("$PYCP" "$CASES/exceptions_bad_throw.pycp" 2>&1)"; bt_rc=$?
@@ -365,6 +386,9 @@ build_aot "aot_pkg/main.pycp" "$WORK/aot_pkg" "main" "AOT PKG PASS"
 build_aot "circular_import.pycp" "$WORK/aot_circular" "circular_import" "CIRCULAR IMPORT PASS"
 build_aot "import_order.pycp" "$WORK/aot_order" "import_order" "IMPORT ORDER PASS"
 build_aot "shadow_import.pycp" "$WORK/aot_shadow" "shadow_import" "SHADOW IMPORT PASS"
+build_aot "container_literals.pycp" "$WORK/aot_container_literals" "container_literals" "CONTAINER LITERALS PASS"
+build_aot "comparison_chain.pycp" "$WORK/aot_comparison_chain" "comparison_chain" "COMPARISON CHAIN PASS"
+build_aot "catch_path.pycp" "$WORK/aot_catch_path" "catch_path" "CATCH PATH PASS"
 build_aot "aot_rebind_from_import.pycp" "$WORK/aot_rebind" "aot_rebind_from_import" "fake"
 if grep -Fq "PycpModule_aot_rebind_from_import_Reset" "$WORK/aot_rebind/__pycp_main.gen.cpp"; then
 	ok "AOT 生成模块包含 Reset 入口"

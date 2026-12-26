@@ -52,7 +52,7 @@ try {
 
 // 5) 内建错误也能按类型捕获（e.message 已剥离 "Type: " 前缀）
 try {
-    let m = {"a": 1}
+    let m = #{"a": 1}
     io.print(m["missing"])
 } catch KeyError as e {
     io.print("builtin", e.type, e.message)

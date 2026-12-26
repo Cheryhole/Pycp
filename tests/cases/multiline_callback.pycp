@@ -7,7 +7,7 @@ func apply(fn: Object, v: Integer) -> Integer {
 }
 
 let r = apply(func(x: Integer) {
-    let m = {"a": x,
+    let m = #{"a": x,
              "b": x * 2}
     let inner = apply(func(y: Integer) {
         let z = y + 1
@@ -17,10 +17,10 @@ let r = apply(func(x: Integer) {
 }, 4)
 io.print("callback", r)
 
-let plain = {"u": 1,
+let plain = #{"u": 1,
              "v": 2}
 let items = [1,
              2,
-             {"w": 3}]
+             #{"w": 3}]
 io.print("plain", plain["u"], plain["v"], items[2]["w"])
 io.print("CALLBACK PASS")

@@ -12,7 +12,7 @@ from emit_common import EXPR_RVALUE, EXPR_CONTROL, make_expr_result, expr_code, 
 from emit_common import block_terminates, has_keyword_params, needs_kw, collect_match_binds_block, collect_match_binds_expr
 
 // 由 emit.pycp 协调入口注入，打破表达式 ↔ 语句/函数发射的循环导入。
-let _deps = {}
+let _deps = #{}
 
 func set_expr_deps(emit_block_fn, emit_func_expr_fn) -> None {
     _deps["emit_block"] = emit_block_fn
@@ -79,6 +79,9 @@ func emit_expr_result(ctx: Map, e: Object, indent: String, locals_: Map) -> Map 
 			return make_expr_result(ctx, "__scope.own(Pycp::GetAttr(g_module, " + cpp_string_literal(name) + "))", EXPR_OWNED, EXPR_LVALUE, line)
 		}
 		return make_expr_result(ctx, "__scope.retain(self[" + cpp_string_literal(name) + "])", EXPR_OWNED, EXPR_LVALUE, line)
+	}
+	if (t == "ComparisonChainExpression") {
+		return make_expr_result(ctx, emit_comparison_chain(ctx, e, indent, locals_), EXPR_OWNED, EXPR_CONTROL, line)
 	}
 	if (t == "BinaryExpression") {
 		let op = pycp.String(e.op)
@@ -249,6 +252,39 @@ func emit_expr_body(ctx: Map, e: Object, indent: String, locals_: Map) -> String
 	return "__scope.retain(Pycp::None::instance)"
 }
 
+// Python 风格链式比较：每个操作数只求值一次，前一次失败即短路。
+func emit_comparison_chain(ctx: Map, e: Object, indent: String, locals_: Map) -> String {
+	let prev = next_temp(ctx)
+	emitln(ctx, indent + "Pycp::Object* " + prev + " = " + emit_expr(ctx, e.first, indent, locals_) + ";")
+	let ok = next_temp(ctx)
+	emitln(ctx, indent + "bool " + ok + " = true;")
+	let cmp = #{}
+	cmp["EQUAL"] = "2"
+	cmp["NOT_EQUAL"] = "3"
+	cmp["LESS_THAN"] = "0"
+	cmp["LESS_EQUAL"] = "1"
+	cmp["GREATER_THAN"] = "4"
+	cmp["GREATER_EQUAL"] = "5"
+	for i in range(e.ops.length()) {
+		let op = pycp.String(e.ops[i])
+		emitln(ctx, indent + "if (" + ok + ") {")
+		let cur = next_temp(ctx)
+		emitln(ctx, indent + "    Pycp::Object* " + cur + " = " + emit_expr(ctx, e.operands[i], indent + "    ", locals_) + ";")
+		let expr = ""
+		if (op == "IS_IN") {
+			expr = "Pycp::Contains(" + cur + ", " + prev + ")"
+		} elif (map_has(cmp, op)) {
+			expr = "Pycp::Compare(" + prev + ", " + cur + ", " + cmp[op] + ")"
+		} else {
+			throw pycp.exceptions.ValueError("AOT unsupported comparison operator '" + op + "' at " + pycp.String(ctx["source"]))
+		}
+		emitln(ctx, indent + "    " + ok + " = Pycp::is_true(__scope.own(" + expr + "));")
+		emitln(ctx, indent + "    " + prev + " = __scope.retain(" + cur + ");")
+		emitln(ctx, indent + "}")
+	}
+	return "__scope.retain(" + ok + " ? Pycp::Boolean::True() : Pycp::Boolean::False())"
+}
+
 func emit_binary_result(ctx: Map, op: Object, left: Object, right: Object, indent: String, locals_: Map, line: Integer) -> Map {
 	// 由 ExprResult 的 ownership 决定是否需要 retain；两个操作数先落到
 	// 独立局部，保证 C++17 左到右求值。
@@ -273,7 +309,7 @@ func emit_binary_result(ctx: Map, op: Object, left: Object, right: Object, inden
 	elif (op == "LOGICAL_AND") { result = "__scope.own(Pycp::And(" + lv + ", " + rv + "))" }
 	elif (op == "LOGICAL_OR") { result = "__scope.own(Pycp::Or(" + lv + ", " + rv + "))" }
 	else {
-		let cmp = {}
+		let cmp = #{}
 		cmp["EQUAL"] = "2"
 		cmp["NOT_EQUAL"] = "3"
 		cmp["LESS_THAN"] = "0"
@@ -389,8 +425,13 @@ func emit_match(ctx: Map, e: Object, indent: String, locals_: Map) -> None {
 		}
 
 		emitln(ctx, indent + "if (" + matched + " == false and (" + cond + ")) {")
-		let rv = emit_expr(ctx, br.rhs, indent + "    ", locals_)
-		emitln(ctx, indent + "    " + result + " = " + rv + ";")
+		if (br.rhs_is_block == True) {
+			_deps["emit_block"](ctx, br.rhs, indent + "    ", locals_)
+			emitln(ctx, indent + "    " + result + " = __scope.retain(Pycp::None::instance);")
+		} else {
+			let rv = emit_expr(ctx, br.rhs, indent + "    ", locals_)
+			emitln(ctx, indent + "    " + result + " = " + rv + ";")
+		}
 		emitln(ctx, indent + "    " + matched + " = true;")
 		emitln(ctx, indent + "}")
 	}

@@ -1,0 +1,29 @@
+// Python 风格链式比较：中间操作数只求值一次、短路、结果恒为 Boolean。
+import io
+import pycp
+
+let calls = []
+func probe(tag: String, v: Integer) -> Integer {
+    calls.append(tag)
+    return v
+}
+
+let r1 = probe("a", 1) < probe("b", 2) < probe("c", 3)
+io.print(r1, pycp.typeof(r1), calls)
+calls.clear()
+
+// 第一比较失败：后续操作数不得求值。
+let r2 = probe("a", 5) < probe("b", 2) < probe("c", 3)
+io.print(r2, pycp.typeof(r2), calls)
+calls.clear()
+
+// 第二比较失败：c 已求值一次，d 不得求值。
+let r3 = probe("a", 1) < probe("b", 2) > probe("c", 1) < probe("d", 9)
+io.print(r3, calls)
+calls.clear()
+
+// 成员测试与相等链。
+io.print(1 in [1, 2] == True)
+io.print((1 < 2) == True)
+io.print(1 == 1 == 1, 1 == 1 == 2)
+io.print("COMPARISON CHAIN PASS")

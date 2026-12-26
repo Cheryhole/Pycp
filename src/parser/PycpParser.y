@@ -53,16 +53,17 @@ namespace {
 std::recursive_mutex g_parse_mutex;
 
 struct ParseContextGuard {
+	// lock 必须先声明：C++ 成员按声明顺序初始化，必须先持锁再读取全局状态。
+	std::unique_lock<std::recursive_mutex> lock;
 	std::string saved_path;
 	bool saved_lexer_error;
 	int saved_lineno;
-	std::unique_lock<std::recursive_mutex> lock;
 
 	ParseContextGuard(const char* new_path, int initial_line, bool reset_errors)
-	    : saved_path(g_current_source_path),
+	    : lock(g_parse_mutex),
+	      saved_path(g_current_source_path),
 	      saved_lexer_error(g_lexer_error),
-	      saved_lineno(Pycplineno),
-	      lock(g_parse_mutex) {
+	      saved_lineno(Pycplineno) {
 		if (new_path != nullptr) g_current_source_path = new_path;
 		g_lexer_error = false;
 		Pycplineno = initial_line;
@@ -183,6 +184,7 @@ static Pycp::Ast::FunctionExpression* make_func_expr(
 		bool seen_default = false;  // 位置段已出现带默认值的形参
 		std::size_t bare_star_pos = 0;
 		bool has_bare_star = false;
+		bool kwonly_after_bare_star = false;
 		std::unordered_set<std::string> seen_names;
 		for (Pycp::Ast::Param* item : *params) {
 			if (item == nullptr) continue;
@@ -205,6 +207,10 @@ static Pycp::Ast::FunctionExpression* make_func_expr(
 				if (seen_star) {
 					report_syntax_error(item->line, "*args may only appear once", -1);
 				}
+				if (item->default_value != nullptr) {
+					report_syntax_error(item->line,
+					                    "*args cannot have a default value", -1);
+				}
 				seen_star = true;
 				break;
 			case Pycp::Ast::ParamKind::BareStar:
@@ -216,11 +222,16 @@ static Pycp::Ast::FunctionExpression* make_func_expr(
 				bare_star_pos = pv.size();
 				break;
 			case Pycp::Ast::ParamKind::VarKeyword:
+				if (item->default_value != nullptr) {
+					report_syntax_error(item->line,
+					                    "**kwargs cannot have a default value", -1);
+				}
 				seen_kw = true;
 				break;
 			default:   // Positional：位置段形参，或星号之后的关键字-only 形参
 				if (seen_star) {
 					item->kind = Pycp::Ast::ParamKind::KeywordOnly;
+					if (has_bare_star) kwonly_after_bare_star = true;
 				} else if (item->default_value != nullptr) {
 					seen_default = true;
 				} else if (seen_default) {
@@ -236,8 +247,8 @@ static Pycp::Ast::FunctionExpression* make_func_expr(
 			delete item;
 		}
 		delete params;
-		// 3) 裸 * 之后必须至少有一个形参（否则关键字-only 段为空）。
-		if (has_bare_star && bare_star_pos + 1 >= pv.size()) {
+		// 3) 裸 * 之后必须至少有一个命名 keyword-only 形参（**kwargs 不算）。
+		if (has_bare_star && !kwonly_after_bare_star) {
 			report_syntax_error(line, "named arguments must follow bare *", -1);
 		}
 	}
@@ -346,6 +357,45 @@ static Pycp::Ast::FunctionExpression* make_func_expr(
 		delete args; // 实参已移动进 CallExpression
 		return call;
 	}
+
+	static bool is_comparison_op(Pycp::Ast::BinaryOp op) {
+		switch (op) {
+			case Pycp::Ast::BinaryOp::LESS_THAN:
+			case Pycp::Ast::BinaryOp::GREATER_THAN:
+			case Pycp::Ast::BinaryOp::LESS_EQUAL:
+			case Pycp::Ast::BinaryOp::GREATER_EQUAL:
+			case Pycp::Ast::BinaryOp::EQUAL:
+			case Pycp::Ast::BinaryOp::NOT_EQUAL:
+			case Pycp::Ast::BinaryOp::IS_IN:
+				return true;
+			default: return false;
+		}
+	}
+
+	// 构建 Python 风格链式比较：中间操作数只求值一次，且短路。
+	// 首次比较生成二元 BinaryExpression；后续比较把它提升为 ComparisonChainExpression
+	// 并追加运算符/操作数，避免嵌套 `(a < b) < c`。
+	static Pycp::Ast::Expression* make_comparison_chain(
+	    Pycp::Ast::Expression* lhs, Pycp::Ast::BinaryOp op,
+	    Pycp::Ast::Expression* rhs, int line) {
+		if (auto* be = dynamic_cast<Pycp::Ast::BinaryExpression*>(lhs)) {
+			if (is_comparison_op(be->op)) {
+				auto* ops = new std::vector<Pycp::Ast::BinaryOp>{be->op, op};
+				auto* operands = new std::vector<Pycp::Ast::Expression*>{be->right, rhs};
+				Pycp::Ast::Expression* first = be->left;
+				be->left = nullptr;
+				be->right = nullptr;
+				delete be;
+				return new Pycp::Ast::ComparisonChainExpression(first, ops, operands, line);
+			}
+		}
+		if (auto* cc = dynamic_cast<Pycp::Ast::ComparisonChainExpression*>(lhs)) {
+			cc->ops->push_back(op);
+			cc->operands->push_back(rhs);
+			return cc;
+		}
+		return new Pycp::Ast::BinaryExpression(op, lhs, rhs, line);
+	}
 }
 
 %token NEWLINE
@@ -369,8 +419,8 @@ static Pycp::Ast::FunctionExpression* make_func_expr(
 //   LT_FSTRING_BEGIN (LT_FSTRING_TEXT | LT_FSTRING_EXPR_BEGIN expr LT_FSTRING_EXPR_END)* LT_FSTRING_END
 %token LT_FSTRING_BEGIN LT_FSTRING_EXPR_BEGIN LT_FSTRING_EXPR_END LT_FSTRING_END
 %token <text> LT_FSTRING_TEXT
-// FixedList 字面量前缀 token：`f` / `F` 紧跟 `[`（与 f-string 前缀同级）。
-%token LT_FIXEDLIST_BEGIN
+// 容器字面量前缀 token：`#[` FixedList，`#{` Map。
+%token LT_FIXEDLIST_BEGIN LT_MAP_BEGIN
 
 // 位运算优先级（低 -> 高）：| < ^ < & < 位移 < 加减 < 乘除。
 %left OP_BIT_OR
@@ -382,7 +432,7 @@ static Pycp::Ast::FunctionExpression* make_func_expr(
 %right OP_POWER
 %right UMINUS
 %left OP_LPARENTHESES OP_RPARENTHESES
-%nonassoc OP_LT OP_GT OP_LE OP_GE OP_EQ OP_NE KW_IN
+%left OP_LT OP_GT OP_LE OP_GE OP_EQ OP_NE KW_IN
 // 模块路径归约优先级：低于 OP_DOT，使 `import a.b` 遇到 '.' 时优先移进
 // （继续读点号路径），而不是先归约成单段模块名。该符号只用于定优先级，
 // 词法层永远不会产出。
@@ -437,7 +487,7 @@ static Pycp::Ast::FunctionExpression* make_func_expr(
 %type <try_clauses> try_clauses
 %type <statements> opt_try_else
 %type <string_ptrs> catch_types catch_type_list
-%type <text> catch_type opt_as_name
+%type <text> catch_type dotted_path opt_as_name
 %type <node> try_operand try_operand_base
 %type <node> loop_statement
 %type <node> loop_expression
@@ -459,7 +509,7 @@ static Pycp::Ast::FunctionExpression* make_func_expr(
 %type <node> or_expression
 %type <node> and_expression
 %type <node> not_expression
-%type <node> comparison_expression
+%type <node> comparison_expression comparison_chain
 %type <node> shift_expression
 %type <node> bit_and_expression bit_xor_expression bit_or_expression
 %type <node> additive_expression
@@ -1444,13 +1494,18 @@ catch_type_list: catch_type {
 		}
 ;
 
-// 单个异常类型名：`ValueError` 或 `pycp.ValueError`（只保留末段用于匹配）。
-catch_type: IDENTIFIER {
+// 异常类型路径：任意长度点分路径，保存完整路径供类身份匹配。
+catch_type: dotted_path {
+			$$ = $1;
+		}
+;
+
+dotted_path: IDENTIFIER {
 			$$ = new std::string(*$1);
 			delete $1;
 		}
-		| IDENTIFIER OP_DOT IDENTIFIER {
-			$$ = new std::string(*$3);
+		| dotted_path OP_DOT IDENTIFIER {
+			$$ = new std::string(*$1 + "." + *$3);
 			delete $1;
 			delete $3;
 		}
@@ -1674,11 +1729,15 @@ pattern_atom: additive_expression {
 		}
 ;
 
-// match 分支的语句体：结构同 code_block，但**不允许空块**。
-// 原因：`=>` 之后既可能是语句块也可能是 map 字面量（`{` 同时是两者的起始），
-// 若允许空块，`=> { }` 会与空 map 字面量 `{}` 产生 shift/reduce 冲突。
-// 不允许空块后，`=> {}` 稳定解析为「空 Map 字面量」这一表达式分支值。
-match_rhs_block: OP_LBRACE statements OP_RBRACE {
+// match 分支的语句体：结构同 code_block，允许空块 `{}`。
+// Map 字面量使用 `#{`，在词法层与代码块区分，不再有 `=> {}` 歧义。
+match_rhs_block: OP_LBRACE OP_RBRACE {
+			$$ = new std::vector<Statement*>();
+		}
+		| OP_LBRACE newlines OP_RBRACE {
+			$$ = new std::vector<Statement*>();
+		}
+		| OP_LBRACE statements OP_RBRACE {
 			$$ = $2;
 		}
 		| OP_LBRACE newlines statements OP_RBRACE {
@@ -1936,66 +1995,55 @@ shift_expression: additive_expression
 // 比较表达式：用于条件判断。优先级低于位移运算，
 // 因此 `a + 1 > b * 2` 会被正确解析为 (a+1) > (b*2)。
 comparison_expression: bit_or_expression
-	| comparison_expression OP_LT bit_or_expression {
-		$$ = new BinaryExpression(
-			BinaryOp::LESS_THAN,
-			static_cast<Expression*>($1),
-			static_cast<Expression*>($3),
-			@$.first_line
-		);
-	}
-	| comparison_expression OP_GT bit_or_expression {
-		$$ = new BinaryExpression(
-			BinaryOp::GREATER_THAN,
-			static_cast<Expression*>($1),
-			static_cast<Expression*>($3),
-			@$.first_line
-		);
-	}
-	| comparison_expression OP_LE bit_or_expression {
-		$$ = new BinaryExpression(
-			BinaryOp::LESS_EQUAL,
-			static_cast<Expression*>($1),
-			static_cast<Expression*>($3),
-			@$.first_line
-		);
-	}
-	| comparison_expression OP_GE bit_or_expression {
-		$$ = new BinaryExpression(
-			BinaryOp::GREATER_EQUAL,
-			static_cast<Expression*>($1),
-			static_cast<Expression*>($3),
-			@$.first_line
-		);
-	}
-	| comparison_expression OP_EQ bit_or_expression {
-		$$ = new BinaryExpression(
-			BinaryOp::EQUAL,
-			static_cast<Expression*>($1),
-			static_cast<Expression*>($3),
-			@$.first_line
-		);
-	}
-	| comparison_expression OP_NE bit_or_expression {
-		$$ = new BinaryExpression(
-			BinaryOp::NOT_EQUAL,
-			static_cast<Expression*>($1),
-			static_cast<Expression*>($3),
-			@$.first_line
-		);
-	}
-	// 成员测试：`value in container`（左=value、右=container）。
-	// 与其它比较同级、nonassoc（`a in b in c` 不合法，同现有比较链）。
-	| comparison_expression KW_IN bit_or_expression {
-		$$ = new BinaryExpression(
-			BinaryOp::IS_IN,
-			static_cast<Expression*>($1),
-			static_cast<Expression*>($3),
-			@$.first_line
-		);
-	}
+	| comparison_chain { $$ = $1; }
 ;
 
+// 比较链：首个比较生成二元 BinaryExpression，后续经 make_comparison_chain 提升为链。
+// 括号表达式先归约为 bit_or_expression，不会被误当作同层链而拆解。
+comparison_chain:
+	bit_or_expression OP_LT bit_or_expression {
+		$$ = new BinaryExpression(BinaryOp::LESS_THAN, static_cast<Expression*>($1), static_cast<Expression*>($3), @$.first_line);
+	}
+	| comparison_chain OP_LT bit_or_expression {
+		$$ = make_comparison_chain(static_cast<Expression*>($1), BinaryOp::LESS_THAN, static_cast<Expression*>($3), @$.first_line);
+	}
+	| bit_or_expression OP_GT bit_or_expression {
+		$$ = new BinaryExpression(BinaryOp::GREATER_THAN, static_cast<Expression*>($1), static_cast<Expression*>($3), @$.first_line);
+	}
+	| comparison_chain OP_GT bit_or_expression {
+		$$ = make_comparison_chain(static_cast<Expression*>($1), BinaryOp::GREATER_THAN, static_cast<Expression*>($3), @$.first_line);
+	}
+	| bit_or_expression OP_LE bit_or_expression {
+		$$ = new BinaryExpression(BinaryOp::LESS_EQUAL, static_cast<Expression*>($1), static_cast<Expression*>($3), @$.first_line);
+	}
+	| comparison_chain OP_LE bit_or_expression {
+		$$ = make_comparison_chain(static_cast<Expression*>($1), BinaryOp::LESS_EQUAL, static_cast<Expression*>($3), @$.first_line);
+	}
+	| bit_or_expression OP_GE bit_or_expression {
+		$$ = new BinaryExpression(BinaryOp::GREATER_EQUAL, static_cast<Expression*>($1), static_cast<Expression*>($3), @$.first_line);
+	}
+	| comparison_chain OP_GE bit_or_expression {
+		$$ = make_comparison_chain(static_cast<Expression*>($1), BinaryOp::GREATER_EQUAL, static_cast<Expression*>($3), @$.first_line);
+	}
+	| bit_or_expression OP_EQ bit_or_expression {
+		$$ = new BinaryExpression(BinaryOp::EQUAL, static_cast<Expression*>($1), static_cast<Expression*>($3), @$.first_line);
+	}
+	| comparison_chain OP_EQ bit_or_expression {
+		$$ = make_comparison_chain(static_cast<Expression*>($1), BinaryOp::EQUAL, static_cast<Expression*>($3), @$.first_line);
+	}
+	| bit_or_expression OP_NE bit_or_expression {
+		$$ = new BinaryExpression(BinaryOp::NOT_EQUAL, static_cast<Expression*>($1), static_cast<Expression*>($3), @$.first_line);
+	}
+	| comparison_chain OP_NE bit_or_expression {
+		$$ = make_comparison_chain(static_cast<Expression*>($1), BinaryOp::NOT_EQUAL, static_cast<Expression*>($3), @$.first_line);
+	}
+	| bit_or_expression KW_IN bit_or_expression {
+		$$ = new BinaryExpression(BinaryOp::IS_IN, static_cast<Expression*>($1), static_cast<Expression*>($3), @$.first_line);
+	}
+	| comparison_chain KW_IN bit_or_expression {
+		$$ = make_comparison_chain(static_cast<Expression*>($1), BinaryOp::IS_IN, static_cast<Expression*>($3), @$.first_line);
+	}
+;
 additive_expression: multiplicative_expression
     | additive_expression OP_PLUS multiplicative_expression {
 			$$ = new BinaryExpression(
@@ -2084,10 +2132,8 @@ of_expression: IDENTIFIER KW_OF of_expression {
 		}
 		| primary_expression;
 
-// `try` / `try?` / `try!` 的操作数：只接受「标识符或括号表达式 + 后缀链」
-// （属性 / 下标 / 调用）。刻意不允许以 map 字面量 `{` 起始，使语句开头的
-// `try {` 只能归约为块形式（try_statement），从语法层面消除歧义；
-// map 字面量作操作数时加括号即可：`try f({"k": 1})`。
+// `try` / `try?` / `try!` 的操作数：标识符、括号表达式、容器字面量 + 后缀链。
+// `try {` 恒为 try_statement 的块形式；Map 字面量以 `#{` 起始，可直接作操作数。
 try_operand: try_operand_base {
 			$$ = $1;
 		}
@@ -2115,6 +2161,18 @@ try_operand_base: IDENTIFIER {
 		}
 		| OP_LPARENTHESES expression OP_RPARENTHESES {
 			$$ = $2;
+		}
+		| LT_MAP_BEGIN map_literal OP_RBRACE {
+			$$ = new MapLiteral(
+				static_cast<std::vector<std::pair<Expression*, Expression*>>*>($2),
+				@$.first_line
+			);
+		}
+		| LT_FIXEDLIST_BEGIN arguments OP_RBRACKET {
+			$$ = new FixedListLiteral(
+				static_cast<std::vector<Expression*>*>($2),
+				@$.first_line
+			);
 		}
 ;
 
@@ -2158,14 +2216,14 @@ primary_expression: LT_INTEGER {
 			);
 		}
 		| LT_FIXEDLIST_BEGIN arguments OP_RBRACKET {
-			// FixedList 字面量：f[a, b, c] 或空 f[]（与 f-string 前缀同级）
+			// FixedList 字面量：#[a, b, c] 或空 #[]
 			$$ = new FixedListLiteral(
 				static_cast<std::vector<Expression*>*>($2),
 				@$.first_line
 			);
 		}
-		| OP_LBRACE map_literal OP_RBRACE {
-			// map 字面量：{k: v, ...} 或空 {}
+		| LT_MAP_BEGIN map_literal OP_RBRACE {
+			// map 字面量：#{k: v, ...} 或空 #{}
 			$$ = new MapLiteral(
 				static_cast<std::vector<std::pair<Expression*, Expression*>>*>($2),
 				@$.first_line

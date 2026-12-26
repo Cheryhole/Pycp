@@ -6,7 +6,7 @@ io.print(1 < 2, 1 <= 1, 2 > 1, 2 >= 2, 1 == 1, 1 != 2)
 io.print(True and False, True or False, not False, !True)
 
 let l = [1, 2, 3]
-let m = {"a": 1}
+let m = #{"a": 1}
 io.print(2 in l, "a" in m.keys(), "a" in m)
 
 class Inner {

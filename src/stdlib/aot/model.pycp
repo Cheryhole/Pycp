@@ -47,7 +47,7 @@ func param_kind(p: Object) -> String {
 
 // 生成 CompileArgs 用的一行源码（spec 项由 emit 拼接，这里只给种类与默认值节点）。
 func param_spec(p: Object) -> Map {
-	let res = {}
+	let res = #{}
 	res["name"] = pycp.String(p.name)
 	res["kind"] = param_kind(p)
 	res["default"] = p.default

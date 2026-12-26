@@ -7,8 +7,8 @@ import pycp
 from util import map_has, list_has, join_sep
 
 func build_plan(modules_list: List, deps_map: Map, entry: Object, default_kind: String, overrides: Map, strict_names: List, cli_static_names: List) -> Map {
-	let out_kinds = {}
-	let out_reasons = {}
+	let out_kinds = #{}
+	let out_reasons = #{}
 	let conflicts = []
 
 	for m in modules_list {
@@ -74,7 +74,7 @@ func build_plan(modules_list: List, deps_map: Map, entry: Object, default_kind: 
 		if (changed == False) { break }
 	}
 
-	let result = {}
+	let result = #{}
 	result["kinds"] = out_kinds
 	result["reasons"] = out_reasons
 	result["conflicts"] = conflicts

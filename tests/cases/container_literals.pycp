@@ -1,0 +1,41 @@
+// 新容器字面量：#[...] FixedList、#{...} Map、{...} 仅代码块。
+import io
+import pycp
+
+let f = [10, 20, 30]
+let fixed = [40, 50, 60]
+let map = #{"name": "Pycp"}
+
+io.print(f[0], fixed[1], map["name"])
+io.print(#[], #[].length(), #{}, #{}.length())
+
+let nested = #{
+    "list": [1, 2],
+    "fixed": #[3, 4],
+    "map": #{"enabled": True},
+    "items": [1,
+              2,
+              #{"w": 3}]
+}
+io.print(nested["list"][1], nested["fixed"][0], nested["map"]["enabled"], nested["items"][2]["w"])
+
+func make_config() -> Map {
+    return #{"version": 1, "tag": #["a", "b"]}
+}
+io.print(make_config()["version"], make_config()["tag"][1])
+
+let choice = 1
+match choice {
+    1 => #{"result": "one"}
+    2 => #[2, 3]
+    _ => {}
+}
+match choice {
+    1 => {
+        io.print("block")
+    }
+    _ => {}
+}
+
+io.print(f"interp { #{\"k\": 1}[\"k\"] }")
+io.print("CONTAINER LITERALS PASS")

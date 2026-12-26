@@ -22,7 +22,7 @@ check(9007199254740992 == 9007199254740992.0, "precision exact")
 check(-9007199254740993 < -9007199254740992.0, "precision lt")
 
 // 3) Map 数值键：Integer/Boolean/Float/Decimal 同一数值键
-let m = {}
+let m = #{}
 m[1] = "int"
 m[True] = "bool"
 m[1.0] = "float"
@@ -31,7 +31,7 @@ check(m.length() == 1, "numeric key collapsed")
 check(m[pycp.Decimal("1.00")] == "dec" and m[1] == "dec", "numeric key value")
 check(m[True] == "dec" and m[1.0] == "dec", "numeric key aliases")
 
-let d = {}
+let d = #{}
 d[pycp.Decimal("1.0")] = "a"
 check(d[pycp.Decimal("1.00")] == "a", "decimal key")
 check(pycp.String(pycp.typeof(pycp.Decimal("1") < pycp.Decimal("2"))) == "<class \"Boolean\">", "decimal bool typeof")
@@ -123,7 +123,7 @@ check(pycp.Decimal("NaN") != 1.0 and (pycp.Decimal("NaN") < 1.0) == False, "deci
 let precise = pycp.Decimal("12345678901234567890123456789012345")
 check(precise.__string__() == "12345678901234567890123456789012345", "decimal construct precision")
 check((precise + pycp.Decimal("0")).__string__() == "1.234567890123456789012345679e+34", "decimal arithmetic precision")
-let zm = {}
+let zm = #{}
 zm[0.0] = "z"
 check(zm[-0.0] == "z" and (pycp.Float("-0.0") == 0.0), "zero key")
 

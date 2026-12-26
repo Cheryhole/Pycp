@@ -788,9 +788,10 @@ inline Object* NewClosureKw(std::string_view name, PycpCFunction fn,
 // =============================================================
 namespace AotSupport {
 
-// 异常类型匹配：沿异常类型链查找，父类型可捕获子类型；"Exception" 匹配一切。
+// 异常类型路径匹配：完整点分路径（如 pycp.exceptions.ValueError）按 Class
+// 身份与继承链匹配；单段名兼容原生 C++ 异常的 type_chain 匹配。
 inline bool ExceptionNameIs(const ::Pycp::Exception& e, const char* name) {
-	return e.matches_type(name != nullptr ? name : "");
+	return ::Pycp::ExceptionMatchesTypePath(e, name != nullptr ? name : "");
 }
 
 // 联合匹配：任一名字命中即可（`catch (A | B) as e`）。

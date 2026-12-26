@@ -172,6 +172,20 @@ public:
 		return "$tmp_" + std::to_string(next_temp_id++) + "_" + hint;
 	}
 
+// 比较运算符 -> 字节码（二元与链式比较共用）。
+static void emit_compare_op(Emitter& em, BinaryOp op) {
+	switch (op) {
+		case BinaryOp::LESS_THAN:    em.emit(Op::COMPARE_OP, static_cast<int32_t>(CompareOp::LT)); break;
+		case BinaryOp::GREATER_THAN: em.emit(Op::COMPARE_OP, static_cast<int32_t>(CompareOp::GT)); break;
+		case BinaryOp::LESS_EQUAL:   em.emit(Op::COMPARE_OP, static_cast<int32_t>(CompareOp::LE)); break;
+		case BinaryOp::GREATER_EQUAL:em.emit(Op::COMPARE_OP, static_cast<int32_t>(CompareOp::GE)); break;
+		case BinaryOp::EQUAL:        em.emit(Op::COMPARE_OP, static_cast<int32_t>(CompareOp::EQ)); break;
+		case BinaryOp::NOT_EQUAL:    em.emit(Op::COMPARE_OP, static_cast<int32_t>(CompareOp::NE)); break;
+		case BinaryOp::IS_IN:        em.emit(Op::CONTAINS_OP); break;
+		default: throw Pycp::Exception("Codegen: unknown comparison op.");
+	}
+}
+
 private:
 	std::vector<std::size_t> co_stack;
 	int current_lineno = -1; // 当前正在编译的 AST 节点行号
@@ -499,6 +513,42 @@ static void compile_expr(Emitter& em, Expression* e, Scope& scope) {
 				case BinaryOp::BIT_AND:      em.emit(Op::BINARY_BIT_AND); break;
 				default: throw Pycp::Exception("Codegen: unknown binary op.");
 			}
+			break;
+		}
+		case NodeType::COMPARISON_CHAIN_EXPRESSION: {
+			// Python 风格链式比较：first 求值一次存入隐藏槽，后续每个操作数
+			// 与前一个操作数比较，失败即短路返回 False，全部成功返回 True。
+			ComparisonChainExpression* cc = static_cast<ComparisonChainExpression*>(e);
+			compile_expr(em, cc->first, scope);
+			const std::string prev = em.new_temp("cmp");
+			scope.add(prev);
+			em.emit(Op::STORE_VAR, static_cast<int32_t>(em.intern_name(prev)));
+			std::vector<std::size_t> false_jumps;
+			std::size_t n = 0;
+			if (cc->ops != nullptr && cc->operands != nullptr) {
+				n = std::min(cc->ops->size(), cc->operands->size());
+			}
+			for (std::size_t i = 0; i < n; ++i) {
+				em.emit(Op::LOAD_VAR, static_cast<int32_t>(em.intern_name(prev)));
+				compile_expr(em, (*cc->operands)[i], scope);
+				// 复制当前操作数到隐藏槽 prev，供下一轮比较复用（只求值一次）。
+				em.emit(Op::DUP_TOP);
+				em.emit(Op::STORE_VAR, static_cast<int32_t>(em.intern_name(prev)));
+				Emitter::emit_compare_op(em, (*cc->ops)[i]);
+				// 假 → 短路到统一 LOAD_FALSE；真 → 继续下一轮比较。
+				false_jumps.push_back(em.emit(Op::JUMP_IF_FALSE));
+			}
+			std::size_t done_jump = 0;
+			if (n == 0) {
+				false_jumps.push_back(em.emit(Op::JUMP));
+			} else {
+				em.emit(Op::LOAD_TRUE);
+				done_jump = em.emit(Op::JUMP);
+			}
+			const std::size_t false_target = em.here();
+			for (std::size_t j : false_jumps) em.patch_jump(j, false_target);
+			em.emit(Op::LOAD_FALSE);
+			if (n > 0) em.patch_jump(done_jump, em.here());
 			break;
 		}
 		case NodeType::FUNCTION_EXPRESSION: {

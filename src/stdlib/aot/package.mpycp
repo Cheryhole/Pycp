@@ -202,7 +202,7 @@ func main(argv: List) -> Integer {
 	let show_imports = args["show_imports"]
 	let static_import = (pycp.String(args["aot_static_import"]) == "on")
 	let cli_mode = pycp.String(args["mode"])
-	let overrides = {}
+	let overrides = #{}
 	let cm = args["compile_module"]
 	if cm != None {
 		for item in cm {
@@ -260,7 +260,7 @@ func main(argv: List) -> Integer {
 	}
 
 	// 2) 合并形态覆盖。
-	let plan_overrides = {}
+	let plan_overrides = #{}
 	if (module_kinds != None) {
 		for mk in module_kinds.keys() { plan_overrides[pycp.String(mk)] = module_kinds[mk] }
 	}
@@ -286,7 +286,7 @@ func main(argv: List) -> Integer {
 
 	// 4) 依赖图（模块集内）。
 	let names = sorted_map_keys(modules_map)
-	let deps_map = {}
+	let deps_map = #{}
 	for nm in names {
 		let rmod = modules_map[nm]
 		let dl = []
@@ -319,7 +319,7 @@ func main(argv: List) -> Integer {
 	// 注：上一步的 bytecode.load_set 已经把每个模块完整编译过一遍（取依赖表），
 	// 因此 codegen 的编译期校验（如 `break <value>` 只能出现在 `loop { }` 内、
 	// break/continue 只能在循环内）在 AOT 路径上同样生效，无需在此重复校验。
-	let parsed = {}
+	let parsed = #{}
 	for nm in names {
 		let rmod = modules_map[nm]
 		let src_path = pycp.String(rmod.source_path)
@@ -329,9 +329,9 @@ func main(argv: List) -> Integer {
 
 	// 6.1) 收集包根重导出表：显式 `from sub import name` 优先，
 	// 再自动补充子模块的公开名（过滤下划线开头）。
-	let reexports = {}
+	let reexports = #{}
 	for pkg in pkgs {
-		reexports[pycp.String(pkg)] = {}
+		reexports[pycp.String(pkg)] = #{}
 	}
 	for pkg in pkgs {
 		let pn = pycp.String(pkg)
@@ -406,7 +406,7 @@ func main(argv: List) -> Integer {
 	}
 
 	// 6.3) 发射 C++。
-	let sources = {}
+	let sources = #{}
 	for nm in names {
 		let rmod = modules_map[nm]
 		let src_path = pycp.String(rmod.source_path)
@@ -423,7 +423,7 @@ func main(argv: List) -> Integer {
 		}
 		let is_entry = (nm == entry_name)
 		let is_program = (program_entry == nm)
-		let rex = {}
+		let rex = #{}
 		if (map_has(reexports, nm)) { rex = reexports[nm] }
 		sources[nm] = emit_one_module(nm, src_path, parsed[nm], is_entry, is_program, names, list_has(pkgs, nm), rex, aot_mode)
 	}
@@ -453,7 +453,7 @@ func main(argv: List) -> Integer {
 	let cmake_modules = []
 	for nm in names {
 		if (nm == entry_name) { continue }
-		let mf = {}
+		let mf = #{}
 		mf["name"] = nm
 		if (map_has(kinds, nm)) { mf["kind"] = kinds[nm] } else { mf["kind"] = default_kind }
 		mf["source_file"] = module_cpp_filename(entry_name, nm, pkgs)
@@ -478,7 +478,7 @@ func main(argv: List) -> Integer {
 		aux_sources.append("__pycp_modules_reg.gen.cpp")
 	}
 
-	let spec = {}
+	let spec = #{}
 	spec["sdk"] = sdk_info
 	spec["runtime_link"] = runtime_link
 	spec["name"] = exe_name

@@ -764,7 +764,7 @@ Object* VM::execute(CodeObject* co,
 				const std::string& want = module_->symtab[idx];
 				OwnedArg v(pop());
 				ExceptionInstance* ei = dynamic_cast<ExceptionInstance*>(v.get());
-				const bool matched = ei != nullptr && ei->matches_type(want);
+				const bool matched = ei != nullptr && ei->matches_type_path(want);
 				push(matched ? Boolean::True() : Boolean::False());
 				break;
 			}

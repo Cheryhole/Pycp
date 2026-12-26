@@ -59,7 +59,8 @@ enum class NodeType : uint16_t {
 	TRY_EXPRESSION = 43,       // `try <postfix>` / `try? <postfix>` / `try! <postfix>`
 	TRY_CLAUSE = 44,           // try 的单个 catch 子句
 	FSTRING_LITERAL = 45,      // `f"..."` / `F"..."` 字面量（片段列表）
-	FIXED_LIST_LITERAL = 46    // `f[...]` / `F[...]` FixedList 字面量
+	FIXED_LIST_LITERAL = 46,   // `#[...]` FixedList 字面量
+	COMPARISON_CHAIN_EXPRESSION = 47 // Python 风格链式比较（中间操作数只求值一次）
 };
 
 enum class UnaryOp : uint16_t {
@@ -348,6 +349,26 @@ struct BinaryExpression : Expression {
 	~BinaryExpression() override;
 
 	NodeType get_type() const override { return NodeType::BINARY_EXPRESSION; }
+	std::string to_string() const override;
+};
+
+// ============================================================
+// ComparisonChainExpression 节点（Python 风格链式比较）
+// ============================================================
+//   first    : 第一个操作数（求值一次）
+//   ops      : 比较运算符列（与 operands 等长，至少 1 项）
+//   operands : 后续操作数列；operands[i-1] 同时作为第 i 次比较的左操作数，
+//              因此每个中间操作数只求值一次，且比较按短路顺序执行。
+struct ComparisonChainExpression : Expression {
+	Expression* first;
+	std::vector<BinaryOp>* ops;
+	std::vector<Expression*>* operands;
+
+	ComparisonChainExpression(Expression* f, std::vector<BinaryOp>* o,
+	                          std::vector<Expression*>* args, int line = -1);
+	~ComparisonChainExpression() override;
+
+	NodeType get_type() const override { return NodeType::COMPARISON_CHAIN_EXPRESSION; }
 	std::string to_string() const override;
 };
 
@@ -673,9 +694,9 @@ struct ListLiteral : Expression {
 };
 
 // ============================================================
-// FixedListLiteral 节点（FixedList 字面量：f[a, b, c]）
+// FixedListLiteral 节点（FixedList 字面量：#[a, b, c]）
 // ============================================================
-//   elements : 元素表达式列表（可能为空，即 f[]）。
+//   elements : 元素表达式列表（可能为空，即 #[]）。
 //   语义与 ListLiteral 一致，仅容器类型不同（不可变 FixedList）。
 struct FixedListLiteral : Expression {
 	std::vector<Expression*>* elements;
@@ -688,7 +709,7 @@ struct FixedListLiteral : Expression {
 };
 
 // ============================================================
-// MapLiteral 节点（map 字面量：{k1: v1, k2: v2} 或空 {}）
+// MapLiteral 节点（map 字面量：#{k1: v1, k2: v2} 或空 #{}）
 // ============================================================
 //   pairs : 键值对表达式列表（每对为 key/value 表达式，可为空）。
 //           每个 pair 的 key/value 为普通表达式，运行时可哈希性由

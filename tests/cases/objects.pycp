@@ -10,7 +10,7 @@ func add(a: Integer, b: Integer = 2) -> Integer {
 }
 
 func collect(*items: List, **opts: Map) -> Map {
-    return {"items": items, "opts": opts}
+    return #{"items": items, "opts": opts}
 }
 
 func make(k: Integer) {

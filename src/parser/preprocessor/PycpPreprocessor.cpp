@@ -233,6 +233,8 @@ bool IsDirectiveLine(const std::string& line) {
     const std::string trimmed = TrimLeft(line);
     if (trimmed.empty() || trimmed[0] != '#') return false;
     if (IsLineDirective(line)) return false;
+    // #[...] / #{...} 是容器字面量，不是预处理指令行。
+    if (trimmed.size() > 1 && (trimmed[1] == '[' || trimmed[1] == '{')) return false;
     const std::string first = FirstWordAfterHash(trimmed);
     // #lineno / #filename（无空格）是代码内联展开，不是指令；
     // # lineno / # filename（有空格）才是指令。
@@ -482,6 +484,16 @@ bool ProcessLine(const std::string& line,
     if (IsLineDirective(line)) {
         if (!is_block_skipped) out += line;
         return !is_block_skipped;
+    }
+    // 行首 #[ / #{ 是容器字面量，不是预处理指令。
+    if (trimmed.size() > 1 && (trimmed[1] == '[' || trimmed[1] == '{')) {
+        if (!is_block_skipped) {
+            const std::size_t before = out.size();
+            std::vector<std::string> active;
+            ExpandText(line, in_block_comment, replacements, line_no, source_path, out, active);
+            return out.size() > before;
+        }
+        return false;
     }
 
     // 行首 #lineno / #filename（无空格）：作为普通表达式展开，而非指令。

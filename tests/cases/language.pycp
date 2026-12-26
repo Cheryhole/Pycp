@@ -16,7 +16,7 @@ io.print("abc"[1], "abc"[-1], "abc".contains("b"), pycp.String("-").join(["a", "
 io.print(1 < 2 < 3)
 
 let lst = [1, 2, 3]
-let m = {"a": 1}
+let m = #{"a": 1}
 lst.append(4)
 m["b"] = 2
 io.print(lst.length(), lst[0], lst[-1], 2 in lst, "a" in m.keys(), 1 in m.values())

@@ -226,7 +226,7 @@ the corresponding magic methods. The unary bitwise complement `~` is not support
 1. Logical OR (left-assoc, short-circuit): `or`
 2. Logical AND (left-assoc, short-circuit): `and`
 3. Logical negation (prefix, right-assoc): `not` `!`
-4. Comparison / membership (non-associative): `<` `>` `<=` `>=` `==` `!=` `in`
+4. Comparison / membership (chained, short-circuit): `<` `>` `<=` `>=` `==` `!=` `in`
 5. Bitwise OR (left-assoc): `|`
 6. Bitwise XOR (left-assoc): `^`
 7. Bitwise AND (left-assoc): `&`
@@ -251,8 +251,10 @@ Because `not` is looser than comparison, `not 2 == 1` parses as `not (2 == 1)`.
 Because `and` binds tighter than `or`, `True or False and False` parses as
 `True or (False and False)` and evaluates to `True`.
 
-Comparison chaining is supported, but it is ordinary left-associative parsing:
-`a < b < c` evaluates as `(a < b) < c`, not Python's short-circuit chain.
+Comparison chaining uses Python semantics: `a < b < c` is equivalent to
+`a < b and b < c`, with short-circuit evaluation and each intermediate operand
+(`b`) evaluated only once. The result is always a `Boolean`. Use parentheses to
+force pairwise comparison, e.g. `(a < b) == False`.
 
 ## Not supported
 

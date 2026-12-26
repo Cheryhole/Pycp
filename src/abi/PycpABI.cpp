@@ -875,6 +875,54 @@ void ImportCache_Finalize() {
 	}
 }
 
+// 解析完整点分类型路径到 Class*：从最长模块前缀开始尝试 ImportModule，
+// 再沿属性链获取最终 Class 对象。
+static Class* resolve_exception_class_path(const std::string& path) {
+	std::vector<std::string> parts;
+	std::size_t start = 0;
+	while (start <= path.size()) {
+		const std::size_t dot = path.find('.', start);
+		if (dot == std::string::npos) {
+			parts.push_back(path.substr(start));
+			break;
+		}
+		parts.push_back(path.substr(start, dot - start));
+		start = dot + 1;
+	}
+	if (parts.empty()) return nullptr;
+	for (std::size_t split = parts.size(); split > 0; --split) {
+		std::string modname = parts[0];
+		for (std::size_t i = 1; i < split; ++i) modname += "." + parts[i];
+		Module* mod = ImportModule(modname);
+		if (mod == nullptr) continue;
+		OwnedObject cur(mod);
+		Incref(cur.get());
+		bool ok = true;
+		for (std::size_t i = split; i < parts.size(); ++i) {
+			OwnedObject next(GetAttr(cur.get(), parts[i]));
+			if (next.get() == nullptr) { ok = false; break; }
+			cur = std::move(next);
+		}
+		if (ok) return dynamic_cast<Class*>(cur.get());
+	}
+	return nullptr;
+}
+
+bool ExceptionMatchesTypePath(const Exception& e, const std::string& path) {
+	if (path.empty()) return false;
+	Class* target = resolve_exception_class_path(path);
+	if (target != nullptr && e.logical_type_class() != nullptr) {
+		// 类身份 + 继承链匹配：不同模块同名异常不会误捕获。
+		for (Class* c = e.logical_type_class(); c != nullptr; c = c->get_parent()) {
+			if (c == target) return true;
+		}
+		return false;
+	}
+	const std::size_t dot = path.find_last_of('.');
+	const std::string leaf = dot == std::string::npos ? path : path.substr(dot + 1);
+	return ExceptionChainMatches(e.type_chain, leaf);
+}
+
 // =============================================================
 //  ①进程内符号 / 静态注册表 → ②cwd → ③脚本目录 → ④exe 目录/stdlib。
 //

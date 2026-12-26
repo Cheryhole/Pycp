@@ -13,15 +13,15 @@ func check(cond: Boolean, name: String) {
 let i1 = 100
 let i2 = 100
 check(i1 == i2, "integer eq")
-check(i1 != i2 == False, "integer ne")
+check((i1 != i2) == False, "integer ne")
 let s1 = "abc"
 let s2 = "abc"
 check(s1 == s2, "string eq")
-check(s1 != s2 == False, "string ne")
+check((s1 != s2) == False, "string ne")
 let d1 = pycp.Decimal("1.0")
 let d2 = pycp.Decimal("1.00")
 check(d1 == d2, "decimal eq")
-check(d1 != d2 == False, "decimal ne")
+check((d1 != d2) == False, "decimal ne")
 check(None == None, "none identity")
 check(pycp.Ellipsis == pycp.Ellipsis, "ellipsis identity")
 let uninit_a
@@ -33,19 +33,19 @@ check(uninit_a == uninit_b, "uninitialized lets share None")
 // 2) EQ-001：Integer/Float 大数精确比较（双向 + 容器内）。
 let big = 9007199254740993
 let bigf = 9007199254740992.0
-check(big == bigf == False, "big eq")
+check((big == bigf) == False, "big eq")
 check(big != bigf, "big ne")
-check(bigf == big == False, "big reverse eq")
+check((bigf == big) == False, "big reverse eq")
 check(bigf != big, "big reverse ne")
 let bl = [big]
 let bf = [bigf]
-check(bl == bf == False, "big in list")
-let bm = {"x": big}
-let bfmap = {"x": bigf}
-check(bm == bfmap == False, "big in map")
+check((bl == bf) == False, "big in list")
+let bm = #{"x": big}
+let bfmap = #{"x": bigf}
+check((bm == bfmap) == False, "big in map")
 
 // 3) EQ-006：数值哈希合同 / Map 跨类型键。
-let hm = {}
+let hm = #{}
 hm[1] = "int"
 hm[True] = "bool"
 hm[1.0] = "float"
@@ -57,45 +57,45 @@ check(hm[True] == "decimal", "numeric key bool lookup")
 // 4) EQ-004：NaN 全不等、有序比较全 False，优先于身份短路。
 let dn = pycp.Decimal("NaN")
 let dn2 = pycp.Decimal("NaN")
-check(dn == dn == False, "decimal nan self eq")
+check((dn == dn) == False, "decimal nan self eq")
 check(dn != dn, "decimal nan self ne")
-check(dn == dn2 == False, "decimal nan eq")
+check((dn == dn2) == False, "decimal nan eq")
 check(dn != dn2, "decimal nan ne")
-check((dn < dn2) == False, "decimal nan lt")
-check((dn <= dn2) == False, "decimal nan le")
-check((dn > dn2) == False, "decimal nan gt")
-check((dn >= dn2) == False, "decimal nan ge")
-check((dn < 1) == False, "decimal nan vs int")
+check(((dn < dn2)) == False, "decimal nan lt")
+check(((dn <= dn2)) == False, "decimal nan le")
+check(((dn > dn2)) == False, "decimal nan gt")
+check(((dn >= dn2)) == False, "decimal nan ge")
+check(((dn < 1)) == False, "decimal nan vs int")
 let fn = pycp.Float("nan")
-check(fn == fn == False, "float nan self eq")
+check((fn == fn) == False, "float nan self eq")
 check(fn != fn, "float nan self ne")
-check((fn < fn) == False, "float nan lt")
-check((fn >= 1.0) == False, "float nan ge")
-check(fn == dn == False, "float/decimal nan eq")
+check(((fn < fn)) == False, "float nan lt")
+check(((fn >= 1.0)) == False, "float nan ge")
+check((fn == dn) == False, "float/decimal nan eq")
 check(fn != dn, "float/decimal nan ne")
 
 // 5) EQ-005：容器递归相等、循环引用不无限递归。
 let l1 = [1, ["x"]]
 let l2 = [1, ["x"]]
 check(l1 == l2, "nested list eq")
-check(l1 != l2 == False, "nested list ne")
-let m1 = {"x": [1, 2]}
-let m2 = {"x": [1, 2]}
+check((l1 != l2) == False, "nested list ne")
+let m1 = #{"x": [1, 2]}
+let m2 = #{"x": [1, 2]}
 check(m1 == m2, "nested map eq")
 let c1 = [0]
 c1[0] = c1
 let c2 = [0]
 c2[0] = c2
 check(c1 == c2, "cyclic list eq")
-check(c1 != c2 == False, "cyclic list ne")
+check((c1 != c2) == False, "cyclic list ne")
 let c3 = [0]
 c3.append(c3)
 let c4 = [1]
 c4.append(c4)
-check(c3 == c4 == False, "cyclic list neq")
-let mc1 = {}
+check((c3 == c4) == False, "cyclic list neq")
+let mc1 = #{}
 mc1["self"] = mc1
-let mc2 = {}
+let mc2 = #{}
 mc2["self"] = mc2
 check(mc1 == mc2, "cyclic map eq")
 
@@ -108,7 +108,7 @@ class EqBool {
 let eb1 = EqBool()
 let eb2 = EqBool()
 check(eb1 == eb2, "custom bool eq")
-check(eb1 != eb2 == False, "custom bool ne complement")
+check((eb1 != eb2) == False, "custom bool ne complement")
 check(pycp.typeof(eb1 == eb2) == pycp.Boolean, "custom result is Boolean")
 check(eb1 == 1, "custom vs builtin")
 check(1 == eb1, "builtin vs custom reflected")
@@ -120,7 +120,7 @@ class EqTruthy {
 }
 let et = EqTruthy()
 check(et == 1, "custom truthy string")
-check(et != 1 == False, "custom truthy complement")
+check((et != 1) == False, "custom truthy complement")
 check(pycp.typeof(et == 1) == pycp.Boolean, "custom truthy normalized")
 
 class EqFalsy {
@@ -129,7 +129,7 @@ class EqFalsy {
     }
 }
 let ef = EqFalsy()
-check(ef == 1 == False, "custom falsy string")
+check((ef == 1) == False, "custom falsy string")
 check(ef != 1, "custom falsy complement")
 
 class OnlyNe {
@@ -139,13 +139,13 @@ class OnlyNe {
 }
 let on = OnlyNe()
 check(on == 1, "only __not_equal__ implies eq")
-check(on != 1 == False, "only __not_equal__ ne")
+check((on != 1) == False, "only __not_equal__ ne")
 
 class Plain {
 }
 let p1 = Plain()
 let p2 = Plain()
-check(p1 == p2 == False, "plain instance identity")
+check((p1 == p2) == False, "plain instance identity")
 check(p1 != p2, "plain instance identity ne")
 check(p1 == p1, "plain instance self eq")
 
@@ -174,7 +174,7 @@ class AlwaysFalse {
 let at = AlwaysTrue()
 let af = AlwaysFalse()
 check(at == af, "both defined: left priority")
-check(af == at == False, "both defined: left priority reverse")
+check((af == at) == False, "both defined: left priority reverse")
 
 class ThrowEq {
     func __equal__(self, other) -> Boolean {

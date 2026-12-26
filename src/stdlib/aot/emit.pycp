@@ -61,7 +61,7 @@ func emit_top_stmt(ctx: Map, st: Object, indent: String) -> None {
 			if (kwv == True) { flags = "Pycp::FnFlags::HasKeywords" }
 			emitln(ctx, indent + "mod->set_function(" + cpp_string_literal(prop) + ", Pycp::NewFunction(" + cpp_string_literal(disp) + ", &" + fn_symbol(idx) + ", " + flags + "));")
 		} else {
-			let locals_ = {}
+			let locals_ = #{}
 			let val = "__scope.result(__scope.retain(Pycp::None::instance))"
 			if (v != None) {
 				val = emit_expr(ctx, v, indent, locals_)
@@ -82,7 +82,7 @@ func emit_top_stmt(ctx: Map, st: Object, indent: String) -> None {
 				if (kwv == True) { flags = "Pycp::FnFlags::HasKeywords" }
 				emitln(ctx, indent + "mod->set_function(" + cpp_string_literal(prop) + ", Pycp::NewFunction(" + cpp_string_literal(disp) + ", &" + fn_symbol(idx) + ", " + flags + "));")
 			} else {
-				let locals_ = {}
+				let locals_ = #{}
 				let val = emit_expr(ctx, v, indent, locals_)
 				// 裸赋值要求名字已绑定（对齐 VM 的 STORE_VAR_ASSIGN）；
 				// 装饰器赋值是声明语义，直接绑定。
@@ -96,7 +96,7 @@ func emit_top_stmt(ctx: Map, st: Object, indent: String) -> None {
 			// 复用 emit_stmt 的 SetAttr / SetItem 路径（顶层 locals_ 传空 Map，
 			// 模块全局名经 GetAttr(g_module, ...) 解析）。
 			// 之前此处无 else，这两种目标会被静默丢弃（生成代码里一行都没有）。
-			let locals_ = {}
+			let locals_ = #{}
 			emit_stmt(ctx, st, indent, locals_)
 		}
 	} elif (t == "ClassDefinition") {
@@ -153,7 +153,7 @@ func emit_top_stmt(ctx: Map, st: Object, indent: String) -> None {
 	} elif (t == "FromImportStatement") {
 		emit_from_import(ctx, st, indent)
 	} else {
-		let locals_ = {}
+		let locals_ = #{}
 		emit_stmt(ctx, st, indent, locals_)
 	}
 }
@@ -162,7 +162,7 @@ func emit_top_stmt(ctx: Map, st: Object, indent: String) -> None {
 // 完整模块发射
 // ---------------------------------------------------------------------
 
-func emit_module(ctx: Map, module_name: String, program: Object, is_entry: Boolean, is_program: Boolean, known_modules: Object, is_package: Boolean, reexports: Map = {}) -> None {
+func emit_module(ctx: Map, module_name: String, program: Object, is_entry: Boolean, is_program: Boolean, known_modules: Object, is_package: Boolean, reexports: Map = #{}) -> None {
 	ctx["known_modules"] = known_modules
 	// 两阶段：先把全部代码生成到临时流（此过程会填充常量池），
 	// 再把「头部 + 完整常量池 + 临时流」拼成最终文件。
@@ -183,7 +183,7 @@ func emit_module(ctx: Map, module_name: String, program: Object, is_entry: Boole
 
 	// 收集源码显式 import 绑定名；其余 ctx["imports"] 项为编译器隐式依赖
 	// （如 f-string 的 sstream），按集中隐式依赖发射。
-	let explicit_imports = {}
+	let explicit_imports = #{}
 	for st in stmts(program) {
 		if (node_type(st) == "ImportStatement") {
 			let full = pycp.String(st.module_name)
@@ -404,7 +404,7 @@ func prescan_program(ctx: Map, program: Object) -> None {
 	}
 }
 
-func emit_one_module(name: String, source_path: String, program: Object, is_entry: Boolean, is_program: Boolean, known_modules: Object, is_package: Boolean, reexports: Map = {}, mode: String = "release") -> String {
+func emit_one_module(name: String, source_path: String, program: Object, is_entry: Boolean, is_program: Boolean, known_modules: Object, is_package: Boolean, reexports: Map = #{}, mode: String = "release") -> String {
 	validate_program(program, source_path)
 	let globals_ = collect_globals(program)
 	let ctx = new_ctx(pycp.String(name), pycp.String(source_path), globals_, mode)
@@ -437,7 +437,7 @@ func emit_one_module(name: String, source_path: String, program: Object, is_entr
 		}
 	}
 	// 模块级可能被重新绑定的名字：用于保守化模块方法直连快路径。
-	let rebound = {}
+	let rebound = #{}
 	for st in stmts(program) {
 		collect_stmt_targets(st, rebound)
 		if (node_type(st) == "ClassDefinition") {

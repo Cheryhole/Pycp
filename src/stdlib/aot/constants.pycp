@@ -8,8 +8,8 @@ from util import map_has
 from model import literal_key, literal_cpp
 
 func new_pool() -> Map {
-	let p = {}
-	p["index"] = {}      // key -> 下标
+	let p = #{}
+	p["index"] = #{}      // key -> 下标
 	p["exprs"] = []     // 每个键对应的 C++ 构造表达式
 	return p
 }

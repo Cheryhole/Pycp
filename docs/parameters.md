@@ -57,7 +57,8 @@ f(1, opt=20, kwonly=5, extra=9)
 
 - `**kwargs` must be the last parameter.
 - `*args` and the bare `*` may each appear at most once.
-- A bare `*` must be followed by at least one keyword-only parameter.
+- A bare `*` must be followed by at least one named keyword-only parameter (`**kwargs` alone does not satisfy this).
+- `*args` and `**kwargs` may not have default values.
 - A parameter without a default may not follow one with a default.
 - Parameter names must be unique.
 

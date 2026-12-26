@@ -38,14 +38,14 @@ A `FixedList` is an **immutable, fixed-length** sequence (the analog of Python's
 
 - variadic `*args` collection in function calls — see [parameters.md](parameters.md);
 - explicit construction `FixedList(items...)`;
-- the **`f[...]` literal** (`f[1, 2]`, `f[]`) — see
-  [literals.md](literals.md#fixedlist-literal-f); elements evaluate left to right
-  like `[...]`, but the result is immutable. `f[` is always a prefix, so index a
-  variable named `f` with `(f)[0]`.
+- the **`#[...]` literal** (`#[1, 2]`, `#[]`) — see
+  [literals.md](literals.md#fixedlist-literal-); elements evaluate left to right
+  like `[...]`, but the result is immutable. `#` is not an identifier, so `f` /
+  `fixed` / `map` remain ordinary variables and `f[0]` is normal indexing.
 
 ```pycp
 let pair = FixedList(1, 2)
-let lit = f[1, 2]
+let lit = #[1, 2]
 let a = pair[0]
 let combined = pair + FixedList(3)   // returns a new FixedList
 ```
@@ -58,11 +58,11 @@ let combined = pair + FixedList(3)   // returns a new FixedList
 ## Map
 
 A `Map` is a mutable key/value mapping (the analog of Python's `dict`). Literal syntax
-uses braces.
+uses `#{...}`; plain `{...}` is always a code block.
 
 ```pycp
-let m = {"a": 1, "b": 2}
-let empty = {}
+let m = #{"a": 1, "b": 2}
+let empty = #{}
 m["c"] = 3
 let val = m["a"]
 let has = m.has("a")             // or: "a" in m.keys()
@@ -98,7 +98,7 @@ import pycp
 io.print(1 in [1, 2, 3])                  // True   (List)
 io.print(1 in pycp.FixedList([1, 2, 3]))  // True   (FixedList)
 io.print("ell" in "hello")                // True   (String substring)
-let m = {"a": 1, "b": 2}
+let m = #{"a": 1, "b": 2}
 io.print("a" in m.keys())                 // True   (Map key)
 io.print(1 in m.values())                 // True   (Map value)
 ```
@@ -121,7 +121,7 @@ See [operators.md](operators.md) and [magic-methods.md](magic-methods.md).
 
 ## Container literals & line continuation
 
-Inside `[]` and `{}`, newlines are ignored, so multi-line literals are allowed:
+Inside `[]`, `#[...]` and `#{...}`, newlines are ignored, so multi-line literals are allowed:
 
 ```pycp
 let matrix = [
@@ -136,6 +136,6 @@ A trailing comma is permitted in list and map literals.
 
 - There is no tuple-vs-list distinction in mutation expectations at the type level;
   use `FixedList` when you need immutability.
-- `Map` literal syntax `{}` is distinct from a code block `{}`; context decides which
-  is meant (expression vs. statement position).
+- `Map` literal syntax is `#{...}`, always distinct from a code block `{...}`; the
+  lexer does not infer meaning from expression context.
 - Comprehensions are **not** part of the core language.

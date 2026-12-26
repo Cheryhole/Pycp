@@ -66,8 +66,9 @@ attribute/index chains, operators, single-line list/map literals, `try?` /
 inside the f-string:
 
 ```pycp
-let table = {"k": 7}
-io.print(f"{table[\"k\"]}")        # strings inside a placeholder use \" quotes
+let table = #{"k": 7}
+io.print(f"{table['k']}")          # single quotes are allowed inside a "..." f-string
+io.print(f"{table[\"k\"]}")        # escaped double quotes still work
 io.print(f"{\"quoted\" + \"!\"}")   # quoted!
 ```
 
@@ -116,21 +117,22 @@ List, FixedList, and Map literals are described in
 [containers.md](containers.md) because they involve type-level behavior rather than
 pure syntax.
 
-### FixedList literal (`f[...]`)
+### FixedList literal (`#[...]`) and Map literal (`#{...}`)
 
-An `f` (or `F`) immediately before `[` creates an immutable `FixedList`:
+`#[` immediately before `]`-terminated elements creates an immutable `FixedList`;
+`#{` creates a `Map`. Plain `{...}` is always a code block:
 
 ```pycp
-let pair = f[1, 2]        // FixedList, not List
-let empty = f[]           // empty FixedList
-let nested = f[[1, 2], f[3]]
+let pair = #[1, 2]        // FixedList, not List
+let empty = #[]           // empty FixedList
+let nested = #[[1, 2], #[3]]
+let map = #{"name": "Pycp"}
+let empty_map = #{}
 ```
 
-Elements are ordinary expressions evaluated left to right; `f[...]` is the
+Elements are ordinary expressions evaluated left to right; `#[...]` is the
 `FixedList` counterpart of `[...]`. There is no spread (`*seq`) and no `{expr}`
 interpolation — write the expressions directly.
 
-**Breaking change:** `f[` is always the literal prefix, so `f[0]` produces a
-single-element `FixedList` rather than indexing a variable named `f`. To index
-such a variable, parenthesise it: `(f)[0]`. This mirrors the existing `f"..."`
-prefix; `f(...)`, `obj.f[0]`, and `pycp.FixedList([...])` are unaffected.
+`#` is not an identifier, so `f`, `fixed`, `map` remain ordinary variables and
+`f[0]` / `fixed[0]` / `map["name"]` are normal indexing expressions.

@@ -42,24 +42,13 @@ int _line_directive_has_num = 0;
 int _line_directive_has_file = 0;
 int _line_ret_state = 0;
 
-// 括号嵌套深度与"表达式上下文"标志（list/map 跨行支持）：
-//   brk_depth   : 当前处于多少个未闭合的 ( [ { 之内。>0 时换行被抑制（隐式行续接）。
-//   brk_expr_ctx: 仅用于 INITIAL 状态下区分 { 是 map literal（紧跟表达式）还是
-//                 code_block（紧跟语句）。map 起始 { 进入 BRACKET_BODY 抑制换行，
-//                 code_block 的 { 保持原 EXPECT_ELIF 流程（顶层换行仍为语句分隔符）。
-//                 注意：`=>`（match 分支箭头）同样置 0，使 `=> {` 的 `{` 走代码块
-//                 路径（分支体是语句块）；代价是 map 字面量作分支值需写 `=> ({...})`。
-//                 异常关键字同理：`try` / `catch` 之后跟代码块（置 0），
-//                 `throw` / `try?` / `try!` 之后跟表达式（置 1）。
-int brk_depth = 0;
-int brk_expr_ctx = 0;
-// 花括号种类栈：0 = map 字面量 / 纯表达式括号内的 {，1 = 语句块 {。
-// BRACKET_BODY 默认吞掉所有换行以支撑跨行 list/map；但回调函数体是语句块，
+// 括号嵌套深度（list / fixedlist / map / 表达式括号跨行支持）：
+//   brk_depth : 当前处于多少个未闭合的 ( [ #[ #{ { 之内。>0 时换行被抑制（隐式行续接）。
+// 花括号种类栈：0 = 容器字面量 / 纯表达式括号内的 {，1 = 语句块 {。
+// BRACKET_BODY 默认吞掉所有换行以支撑跨行容器；但回调函数体是语句块，
 // 其中的换行必须作为 NEWLINE 返回，否则多行回调的语句分隔符会丢失。
+int brk_depth = 0;
 std::vector<int> brace_kinds;
-/* BRACKET_BODY 里的 `{` 可能是 map 字面量（跟在 =/,/(/[ 之后，brk_expr_ctx=1），
- * 也可能是语句块（跟在 func(...) / if / try / catch / => 之后，brk_expr_ctx=0）。
- * 只有语句块内的换行需要作为 NEWLINE 返回，否则多行回调的语句分隔符会丢失。 */
 
 // f-string 词法状态（插值不新建状态机，复用 BRACKET_BODY）：
 //   _fstr_interp : 当前是否位于 f-string 插值 `{ ... }` 内
@@ -95,9 +84,16 @@ int _fstr_string = 0;
 
 %%
 
+<BRACKET_BODY>"#{"	{ brk_depth++; brace_kinds.push_back(0); return LT_MAP_BEGIN; }
+<BRACKET_BODY>"#["	{ brk_depth++; brace_kinds.push_back(0); return LT_FIXEDLIST_BEGIN; }
+<BRACKET_BODY>"#"	{
+		std::cerr << Pycp::Diag::FormatLocation(g_current_source_path, Pycplineno, -1)
+		          << "SyntaxError: '#' must be followed by '[' or '{'." << std::endl;
+		g_lexer_error = true;
+		return 0;
+	}
 <BRACKET_BODY>"{"	{
-		int kind = (brk_expr_ctx == 0) ? 1 : 0;
-		brace_kinds.push_back(kind);
+		brace_kinds.push_back(1);
 		brk_depth++;
 		return OP_LBRACE;
 	}
@@ -108,18 +104,17 @@ int _fstr_string = 0;
 		// 返回 EXPR_END 并把词法状态切回字面量文本态。
 		if (_fstr_interp != 0 && brk_depth == _fstr_base) {
 			_fstr_interp = 0;
-			brk_expr_ctx = 0;
 			_string_buffer.clear();   // 插值内的字符串可能复用过该缓冲区
 			BEGIN(FSTRING);
 			return LT_FSTRING_EXPR_END;
 		}
-		if (brk_depth == 0) { BEGIN(INITIAL); brk_expr_ctx = 0; }
+		if (brk_depth == 0) { BEGIN(INITIAL); }
 		return OP_RBRACE;
 	}
 <BRACKET_BODY>"["	{ brk_depth++; brace_kinds.push_back(0); return OP_LBRACKET; }
-<BRACKET_BODY>"]"	{ brk_depth--; if (!brace_kinds.empty()) brace_kinds.pop_back(); if (brk_depth == 0) { BEGIN(INITIAL); brk_expr_ctx = 0; } return OP_RBRACKET; }
+<BRACKET_BODY>"]"	{ brk_depth--; if (!brace_kinds.empty()) brace_kinds.pop_back(); if (brk_depth == 0) { BEGIN(INITIAL); } return OP_RBRACKET; }
 <BRACKET_BODY>"("	{ brk_depth++; brace_kinds.push_back(0); return OP_LPARENTHESES; }
-<BRACKET_BODY>")"	{ brk_depth--; if (!brace_kinds.empty()) brace_kinds.pop_back(); if (brk_depth == 0) { BEGIN(INITIAL); brk_expr_ctx = 0; } return OP_RPARENTHESES; }
+<BRACKET_BODY>")"	{ brk_depth--; if (!brace_kinds.empty()) brace_kinds.pop_back(); if (brk_depth == 0) { BEGIN(INITIAL); } return OP_RPARENTHESES; }
 	/* f-string 内的换行一律报错（首版要求单行）；其它括号上下文维持既有行为。 */
 <BRACKET_BODY>\n	{
 		if (_fstr_interp != 0) {
@@ -175,6 +170,18 @@ int _fstr_string = 0;
 		_fstr_string = 1;   // 收尾用 \"（见 <STRING>\\\" 规则）
 		BEGIN(STRING);
 	}
+	/* f-string 插值内允许单引号字符串：f"{table['k']}"。 */
+<BRACKET_BODY>\'	{
+		if (_fstr_interp == 0) {
+			std::cerr << Pycp::Diag::FormatLocation(g_current_source_path, Pycplineno, -1)
+			          << "Unexpected character: " << Pycptext << std::endl;
+			g_lexer_error = true;
+			return 0;
+		}
+		_string_buffer.clear();
+		_fstr_string = 2;   // 单引号字符串：收尾用裸 '（见 <STRING>\' 规则）
+		BEGIN(STRING);
+	}
 	/* 转换后缀 !s / !r：仅在紧跟右花括号或冒号时判定，避免影响 !flag
  * 这类合法前缀逻辑非（感叹号后不是 s/r，或后面不是右花括号/冒号）。 */
 <BRACKET_BODY>"!s"/[}:]	{
@@ -198,36 +205,36 @@ int _fstr_string = 0;
 		return OP_BANG;
 	}
 
-func     { brk_expr_ctx = 0; return KW_FUNC; }
-return   { brk_expr_ctx = 1; return KW_RETURN; }
-if       { brk_expr_ctx = 1; return KW_IF; }
-elif     { brk_expr_ctx = 1; return KW_ELIF; }
+func     { return KW_FUNC; }
+return   { return KW_RETURN; }
+if       { return KW_IF; }
+elif     { return KW_ELIF; }
 else     { return KW_ELSE; }
-None     { brk_expr_ctx = 0; return KW_NONE; }
-True     { brk_expr_ctx = 0; return KW_TRUE; }
-False    { brk_expr_ctx = 0; return KW_FALSE; }
+None     { return KW_NONE; }
+True     { return KW_TRUE; }
+False    { return KW_FALSE; }
 import   { return KW_IMPORT; }
 from     { return KW_FROM; }
 as       { return KW_AS; }
 class    { return KW_CLASS; }
 inherits { return KW_INHERITS; }
-loop     { brk_expr_ctx = 0; return KW_LOOP; }
-match    { brk_expr_ctx = 0; return KW_MATCH; }
-break    { brk_expr_ctx = 1; return KW_BREAK; }
-continue { brk_expr_ctx = 1; return KW_CONTINUE; }
+loop     { return KW_LOOP; }
+match    { return KW_MATCH; }
+break    { return KW_BREAK; }
+continue { return KW_CONTINUE; }
 delete   { return KW_DELETE; }
 for      { return KW_FOR; }
-in       { brk_expr_ctx = 1; return KW_IN; }
-or       { brk_expr_ctx = 1; return KW_OR; }
-and      { brk_expr_ctx = 1; return KW_AND; }
-not      { brk_expr_ctx = 1; return KW_NOT; }
-of       { brk_expr_ctx = 1; return KW_OF; }
+in       { return KW_IN; }
+or       { return KW_OR; }
+and      { return KW_AND; }
+not      { return KW_NOT; }
+of       { return KW_OF; }
 let      { return KW_LET; }
-try\?    { brk_expr_ctx = 1; return KW_TRY_NONE; }
-try!     { brk_expr_ctx = 1; return KW_TRY_FATAL; }
-try      { brk_expr_ctx = 0; return KW_TRY; }
-catch    { brk_expr_ctx = 0; return KW_CATCH; }
-throw    { brk_expr_ctx = 1; return KW_THROW; }
+try\?    { return KW_TRY_NONE; }
+try!     { return KW_TRY_FATAL; }
+try      { return KW_TRY; }
+catch    { return KW_CATCH; }
+throw    { return KW_THROW; }
 
 	/* f-string 前缀：小写或大写 f 紧跟双引号。flex 最长匹配保证它优先于标识符 f
  * （2 字符 > 1 字符），故 `let f = 1`、`f(x)` 等既有写法不受影响。
@@ -244,26 +251,34 @@ throw    { brk_expr_ctx = 1; return KW_THROW; }
 	return LT_FSTRING_BEGIN;
 }
 
-	/* FixedList 字面量前缀：小写或大写 f 紧跟左方括号。与 f"..." 同级，
-	 * 2 字符最长匹配优先于标识符 f：`f[0]` 是单元素 FixedList，
-	 * 索引变量 f 需写 `(f)[0]`。括号状态与普通 `[` 完全一致。 */
-[fF]\[ {
-	brk_depth = 1;
-	brk_expr_ctx = 1;
+	/* 容器字面量前缀：#[  FixedList，#{  Map。
+	 * 与 f"..." 不同，# 不占用普通标识符，f / fixed / map 均可自由索引。 */
+"#[" {
+	++brk_depth;
 	brace_kinds.push_back(0);
 	BEGIN(BRACKET_BODY);
 	return LT_FIXEDLIST_BEGIN;
 }
+"#{" {
+	++brk_depth;
+	brace_kinds.push_back(0);
+	BEGIN(BRACKET_BODY);
+	return LT_MAP_BEGIN;
+}
+"#" {
+	std::cerr << Pycp::Diag::FormatLocation(g_current_source_path, Pycplineno, -1)
+	          << "SyntaxError: '#' must be followed by '[' or '{'." << std::endl;
+	g_lexer_error = true;
+	return 0;
+}
 
 [a-zA-Z_][a-zA-Z0-9_]* { // identifier
 	Pycplval.text = new std::string(Pycptext);
-	brk_expr_ctx = 0;
 	return IDENTIFIER;
 }
 
 [0-9]+ { // integer
 	Pycplval.text = new std::string(Pycptext);
-	brk_expr_ctx = 0;
 	return LT_INTEGER;
 }
 
@@ -279,14 +294,12 @@ throw    { brk_expr_ctx = 1; return KW_THROW; }
 		g_lexer_error = true;
 		return 0;
 	}
-	brk_expr_ctx = 0;
 	return LT_INTEGER;
 }
 
 [0-9]+\.[0-9]+ { // float literal（1.23 / 0.34 等；flex 最长匹配优先，
                  // 不影响 obj.attr 成员访问与 0x 十六进制规则）
 	Pycplval.text = new std::string(Pycptext);
-	brk_expr_ctx = 0;
 	return LT_FLOAT;
 }
 
@@ -296,14 +309,12 @@ throw    { brk_expr_ctx = 1; return KW_THROW; }
 	//   d/D -> LT_DECIMAL（如 "0.1d" -> "0.1"，保留原文以精确构造 Decimal）
 	char suffix = Pycptext[Pycpleng - 1];
 	Pycplval.text = new std::string(Pycptext, Pycpleng - 1);
-	brk_expr_ctx = 0;
 	return (suffix == 'f' || suffix == 'F') ? LT_FLOAT : LT_DECIMAL;
 }
 
 [0-9]+[fFdD] { // 整数形式 + 后缀：1f -> Float(1.0)，2d -> Decimal("2")
 	char suffix = Pycptext[Pycpleng - 1];
 	Pycplval.text = new std::string(Pycptext, Pycpleng - 1);
-	brk_expr_ctx = 0;
 	return (suffix == 'f' || suffix == 'F') ? LT_FLOAT : LT_DECIMAL;
 }
 <INITIAL,EXPECT_ELIF,MEMBER_ACCESS,BRACKET_BODY>"//"[ \t]*"__pycp_pp#"[^\n]*\n	{ /* line directive: // __pycp_pp# <lineno> "<file>"; consume whole line, set Pycplineno after '\n' auto-increment. <*> so it works after '}' (EXPECT_ELIF) etc. */
@@ -341,30 +352,24 @@ throw    { brk_expr_ctx = 1; return KW_THROW; }
 	return 0;
 }
 
-"+"    { brk_expr_ctx = 1; return OP_PLUS; }
-"->"   { brk_expr_ctx = 0; return OP_TYPE_ARROW; }  // 返回类型标注（区别于 =>）
-"-"    { brk_expr_ctx = 1; return OP_MINUS; }
-"**"   { brk_expr_ctx = 1; return OP_POWER; }
-"*"    { brk_expr_ctx = 1; return OP_MULTIPLY; }
-"/"    { brk_expr_ctx = 1; return OP_DIVIDE; }
-"("    { brk_depth = 1; brk_expr_ctx = 1; brace_kinds.push_back(0); BEGIN(BRACKET_BODY); return OP_LPARENTHESES; }
+"+"    { return OP_PLUS; }
+"->"   { return OP_TYPE_ARROW; }  // 返回类型标注（区别于 =>）
+"-"    { return OP_MINUS; }
+"**"   { return OP_POWER; }
+"*"    { return OP_MULTIPLY; }
+"/"    { return OP_DIVIDE; }
+"("    { ++brk_depth; brace_kinds.push_back(0); BEGIN(BRACKET_BODY); return OP_LPARENTHESES; }
 ")"    { return OP_RPARENTHESES; }
-"["    { brk_depth = 1; brk_expr_ctx = 1; brace_kinds.push_back(0); BEGIN(BRACKET_BODY); return OP_LBRACKET; }
+"["    { ++brk_depth; brace_kinds.push_back(0); BEGIN(BRACKET_BODY); return OP_LBRACKET; }
 "]"    { return OP_RBRACKET; }
 "{"    {
-	// brk_expr_ctx != 0 → map 字面量：进入 BRACKET_BODY 抑制跨行换行；
-	// 否则是语句块：压入代码括号种类，供其中（含嵌套回调）的换行恢复为 NEWLINE。
-	if (brk_expr_ctx != 0) {
-		brace_kinds.push_back(0);
-		brk_depth = 1; brk_expr_ctx = 0; BEGIN(BRACKET_BODY);
-	} else {
-		brace_kinds.push_back(1);
-	}
+	/* 左花括号始终表示代码块：压入代码括号种类，供其中（含嵌套回调）的换行恢复为 NEWLINE。
+	 * Map 字面量使用 # + 左花括号，在词法层即与代码块区分。 */
+	brace_kinds.push_back(1);
 	return OP_LBRACE;
 }
 "}"    {
 	if (!brace_kinds.empty()) { brace_kinds.pop_back(); }
-	brk_expr_ctx = 0;
 	BEGIN(EXPECT_ELIF);
 	return OP_RBRACE;
 }
@@ -380,27 +385,27 @@ throw    { brk_expr_ctx = 1; return KW_THROW; }
 <EXPECT_ELIF>[a-zA-Z_][a-zA-Z0-9_]*	{ BEGIN(INITIAL); yyless(0); return NEWLINE; }
 <EXPECT_ELIF>.	{ BEGIN(INITIAL); unput(Pycptext[0]); return NEWLINE; }
 <EXPECT_ELIF><<EOF>>	{ BEGIN(INITIAL); return NEWLINE; }
-"=>"    { brk_expr_ctx = 0; return OP_ARROW; }
-"="    { brk_expr_ctx = 1; return OP_EQUALS; }
-"=="   { brk_expr_ctx = 1; return OP_EQ; }
-"!="   { brk_expr_ctx = 1; return OP_NE; }
-"<<"   { brk_expr_ctx = 1; return OP_LSHIFT; }
-">>"   { brk_expr_ctx = 1; return OP_RSHIFT; }
-"|"    { brk_expr_ctx = 1; return OP_BIT_OR; }
-"^"    { brk_expr_ctx = 1; return OP_BIT_XOR; }
-"&"    { brk_expr_ctx = 1; return OP_BIT_AND; }
-"<"    { brk_expr_ctx = 1; return OP_LT; }
-">"    { brk_expr_ctx = 1; return OP_GT; }
-"<="   { brk_expr_ctx = 1; return OP_LE; }
-">="   { brk_expr_ctx = 1; return OP_GE; }
-","    { brk_expr_ctx = 1; return OP_COMMA; }
-"!"    { brk_expr_ctx = 1; return OP_BANG; }
+"=>"    { return OP_ARROW; }
+"="    { return OP_EQUALS; }
+"=="   { return OP_EQ; }
+"!="   { return OP_NE; }
+"<<"   { return OP_LSHIFT; }
+">>"   { return OP_RSHIFT; }
+"|"    { return OP_BIT_OR; }
+"^"    { return OP_BIT_XOR; }
+"&"    { return OP_BIT_AND; }
+"<"    { return OP_LT; }
+">"    { return OP_GT; }
+"<="   { return OP_LE; }
+">="   { return OP_GE; }
+","    { return OP_COMMA; }
+"!"    { return OP_BANG; }
 ":"    { return OP_COLON; }
-"..."  { brk_expr_ctx = 0; return ELLIPSIS; }  // 必须早于 "."，否则会被拆成三个 OP_DOT
+"..."  { return ELLIPSIS; }  // 必须早于 "."，否则会被拆成三个 OP_DOT
 "."    { BEGIN(MEMBER_ACCESS); return OP_DOT; }
 "@"    { return OP_AT; }
 
-<MEMBER_ACCESS>[a-zA-Z_][a-zA-Z0-9_]* { Pycplval.text = new std::string(Pycptext); brk_expr_ctx = 0; BEGIN(brk_depth > 0 ? BRACKET_BODY : INITIAL); return IDENTIFIER; }
+<MEMBER_ACCESS>[a-zA-Z_][a-zA-Z0-9_]* { Pycplval.text = new std::string(Pycptext); BEGIN(brk_depth > 0 ? BRACKET_BODY : INITIAL); return IDENTIFIER; }
 <MEMBER_ACCESS>[^a-zA-Z0-9_] { BEGIN(brk_depth > 0 ? BRACKET_BODY : INITIAL); yyless(0); }
 
 \"   {
@@ -433,7 +438,6 @@ throw    { brk_expr_ctx = 1; return KW_THROW; }
 	} else {
 		Pycplval.text = new std::string(_string_buffer);
 		BEGIN(brk_depth > 0 ? BRACKET_BODY : INITIAL);
-		brk_expr_ctx = 0;
 		return LT_STRING;
 	}
 }
@@ -456,7 +460,6 @@ throw    { brk_expr_ctx = 1; return KW_THROW; }
 		Pycplval.text = new std::string(_string_buffer);
 		_string_buffer.clear();   // 该缓冲区随后由 f-string 文本片段复用
 		BEGIN(brk_depth > 0 ? BRACKET_BODY : INITIAL);
-		brk_expr_ctx = 0;
 		return LT_STRING;
 	}
 	_string_buffer += '"';
@@ -469,7 +472,20 @@ throw    { brk_expr_ctx = 1; return KW_THROW; }
 	_string_buffer += Pycp::Lexer::decode_escape(seq);
 }
 
-<STRING>[^\\\"\n]+ {
+<STRING>\' {
+	// f-string 插值内的单引号字符串（_fstr_string = 2）以裸 ' 收尾；
+	// 普通双引号字符串内的 ' 是普通字符。
+	if (_fstr_string == 2) {
+		_fstr_string = 0;
+		Pycplval.text = new std::string(_string_buffer);
+		_string_buffer.clear();
+		BEGIN(BRACKET_BODY);
+		return LT_STRING;
+	}
+	_string_buffer += '\'';
+}
+
+<STRING>[^\\\"\'\n]+ {
 	_string_buffer += Pycptext;
 }
 
@@ -497,7 +513,6 @@ throw    { brk_expr_ctx = 1; return KW_THROW; }
 		return LT_FSTRING_TEXT;
 	}
 	BEGIN(brk_depth > 0 ? BRACKET_BODY : INITIAL);
-	brk_expr_ctx = 0;
 	return LT_FSTRING_END;
 }
 
@@ -525,7 +540,6 @@ throw    { brk_expr_ctx = 1; return KW_THROW; }
 	_fstr_base = brk_depth;
 	brk_depth = brk_depth + 1;
 	brace_kinds.push_back(0);
-	brk_expr_ctx = 1;
 	BEGIN(BRACKET_BODY);
 	return LT_FSTRING_EXPR_BEGIN;
 }
@@ -604,7 +618,6 @@ void PycpLexerResetState() {
 	_line_directive_has_file = 0;
 	_line_ret_state = 0;
 	brk_depth = 0;
-	brk_expr_ctx = 0;
 	brace_kinds.clear();
 	_fstr_interp = 0;
 	_fstr_base = 0;

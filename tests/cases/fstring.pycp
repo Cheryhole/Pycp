@@ -22,7 +22,7 @@ io.print(f"{1 + 2 * 3} {1 < 2} {1 << 3} {!flag}")
 
 // 5) 容器、下标、方法链（插值内的字符串用 \" 定界）
 let items = [10, 20, 30]
-let table = {"k": 7}
+let table = #{"k": 7}
 io.print(f"{items[1]} {table[\"k\"]} {items.length()}")
 
 // 6) 插值内直接写字符串字面量
@@ -58,7 +58,8 @@ io.print([f"a{1}", f"b{2}"])
 io.print(f"x{1}", f"y{2}")
 
 // 11) 插值内出现 map 字面量（冒号在更深层，不触发格式说明符报错）
-io.print(f"{ {\"k\": 1}[\"k\"] }")
+io.print(f"{ #{\"k\": 1}[\"k\"] }")
+io.print(f"{ #{\"k\": 7}['k'] }")
 
 // 12) 类方法内使用（AOT 走 self 代理与模块命名空间两种取值）
 class Box {

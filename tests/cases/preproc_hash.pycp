@@ -1,0 +1,11 @@
+import io
+// 行首 #[ / #{ 不是预处理指令；#lineno / #filename 仍由预处理器展开。
+let fixed = #[
+    1,
+    2
+]
+let m = #{
+    "k": 7
+}
+io.print(fixed[1], m["k"], #lineno, #filename)
+io.print("PREPROC HASH PASS")

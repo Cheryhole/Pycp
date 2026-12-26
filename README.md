@@ -135,8 +135,8 @@ AOT 经 `-m aot` 进入：`pycp -m aot <entry.pycp | 模块文件夹> [out_dir] 
 ### 容器
 
 - `List`：`[a, b, c]`、下标读写、负索引、`length()`、`+` 拼接
-- `FixedList`：不可变定长序列（对应 Python tuple）
-- `Map`：`{k: v, ...}` 键值映射（对应 Python dict）
+- `FixedList`：`#[a, b, c]` 不可变定长序列（对应 Python tuple）
+- `Map`：`#{k: v, ...}` 键值映射（对应 Python dict）；`{...}` 仅表示代码块
 
 ### 模块
 

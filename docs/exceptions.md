@@ -46,11 +46,14 @@ try {
 | `catch (ValueError | IndexError) as e { }` | match any listed type |
 | `catch { }` | bare catch: match everything, must be the **last** clause |
 
-- Matching follows the exception's **type chain**: a parent type catches its
-  descendants. The chain starts with the actual type name and ends with
-  `Exception`, so `catch ValueError` also catches `MyError inherits ValueError`.
-- `catch pycp.exceptions.ValueError` and `catch ValueError` are equivalent —
-  only the last dotted segment is used as the match target.
+- Matching uses the exception's **Class identity and inheritance chain**: a
+  parent type catches its descendants, so `catch ValueError` also catches
+  `MyError inherits ValueError`.
+- Dotted paths of any length are preserved (e.g. `catch pycp.exceptions.ValueError`)
+  and resolved to a `Class` object; `catch pycp.exceptions.ValueError` does **not**
+  match an unrelated `ValueError` class defined in another module. Single-segment
+  names resolve in the current scope / `pycp.exceptions`, and also match native
+  C++ exceptions by `type_chain` name.
 - `catch Exception` is the root catch and matches every Pycp exception.
 - A typed clause placed after a bare `catch` is unreachable, so it is rejected at
   parse time: `bare catch must be the last clause`.
@@ -191,12 +194,12 @@ let forced = try! config.load()      // aborts the process on failure
 let plain = try io.read("a.txt")     // identical to io.read("a.txt")
 ```
 
-The operand is a **postfix chain**: an identifier or a parenthesised expression
-followed by `.attr`, `[index]` and `(args)`. Because of that, `try {` always starts
-a `try` block; to pass a map literal, parenthesise it:
+The operand is a **postfix chain**: an identifier, a parenthesised expression, or
+a container literal followed by `.attr`, `[index]` and `(args)`. `try {` always
+starts a `try` block; a Map literal can be used directly:
 
 ```pycp
-risky(try ({ "k": 1 }))
+risky(try #{ "k": 1 })
 ```
 
 `try?` / `try!` bind tighter than binary operators: `try? f() + 1` parses as

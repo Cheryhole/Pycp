@@ -120,7 +120,7 @@ type.
 
 ## FixedList literals
 
-`f[...]` / `F[...]` lowers like `[...]` plus a conversion: the generator emits a
+`#[...]` lowers like `[...]` plus a conversion: the generator emits a
 temporary `Pycp::List`, appends each element in order, then calls
 `Pycp::Call(g_pycp, "FixedList", tmp)` to obtain the immutable sequence. No new
 runtime API or bytecode is involved. `g_pycp` is initialised by the module

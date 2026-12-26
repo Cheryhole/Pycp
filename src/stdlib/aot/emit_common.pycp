@@ -7,27 +7,27 @@ from model import node_type, stmts, function_specs
 from constants import new_pool
 
 func new_ctx(module_name: String, source_path: String, globals: Map, mode: String) -> Map {
-	let ctx = {}
+	let ctx = #{}
 	ctx["module"] = module_name
 	ctx["source"] = source_path
 	ctx["globals"] = globals
 	ctx["mode"] = mode
 	ctx["pool"] = new_pool()
-	ctx["imports"] = {}        // 绑定名 -> 规范模块名
-	ctx["rebound_names"] = {}  // 模块级可能被重新绑定的名字
+	ctx["imports"] = #{}        // 绑定名 -> 规范模块名
+	ctx["rebound_names"] = #{}  // 模块级可能被重新绑定的名字
 	ctx["known_modules"] = []  // 已知模块名（from-import 相对解析）
-	ctx["func_ids"] = {}       // 函数名 -> 生成函数序号
+	ctx["func_ids"] = #{}       // 函数名 -> 生成函数序号
 	ctx["func_names"] = []
 	ctx["temp"] = 0
 	ctx["out"] = sstream.StringStream()
 	ctx["forward"] = sstream.StringStream()
 	ctx["pending"] = []      // 待提升的嵌套函数
 	ctx["classes"] = []      // 类定义节点
-	ctx["class_index"] = {}   // 类名 -> ctx["classes"] 下标（prescan 登记，避免重复发射）
-	ctx["fn_index"] = {}      // 函数键 -> 生成序号（prescan 建立）
+	ctx["class_index"] = #{}   // 类名 -> ctx["classes"] 下标（prescan 登记，避免重复发射）
+	ctx["fn_index"] = #{}      // 函数键 -> 生成序号（prescan 建立）
 	ctx["fn_keys"] = []       // 与 func_names 下标一一对应的生成键（区分同名类方法）
-	ctx["fn_kw"] = {}         // 函数名 -> 是否需要关键字签名（前向声明用）
-	ctx["kw_calls"] = {}      // 函数名 -> 是否存在关键字实参调用点
+	ctx["fn_kw"] = #{}         // 函数名 -> 是否需要关键字签名（前向声明用）
+	ctx["kw_calls"] = #{}      // 函数名 -> 是否存在关键字实参调用点
 	ctx["fn_counter"] = 0        // 全局函数序号计数器：所有符号（模块函数/方法/闭包/__init_defaults__）
 	                             // 都经 alloc_fn_idx 单调分配，保证同一模块内符号唯一
 	// 循环上下文（对齐 codegen 的 LoopCtx）：按层索引记录各层循环的值槽临时名。
@@ -182,7 +182,7 @@ func make_expr_result(ctx: Map, code: String, ownership: String, category: Strin
 	ctx["expr_kind"] = ownership
 	ctx["expr_category"] = category
 	ctx["expr_line"] = line
-	return { "code": code, "ownership": ownership, "category": category, "line": line }
+	return #{ "code": code, "ownership": ownership, "category": category, "line": line }
 }
 
 func expr_code(r: Object) -> String { return pycp.String(r["code"]) }
@@ -289,11 +289,19 @@ func collect_match_binds_expr(e: Object, out: Map) -> None {
 	} elif (t == "BinaryExpression") {
 		collect_match_binds_expr(e.left, out)
 		collect_match_binds_expr(e.right, out)
+	} elif (t == "ComparisonChainExpression") {
+		collect_match_binds_expr(e.first, out)
+		for x in e.operands { collect_match_binds_expr(x, out) }
 	} elif (t == "UnaryExpression") {
 		collect_match_binds_expr(e.operand, out)
 	} elif (t == "TryExpression") {
 		collect_match_binds_expr(e.operand, out)
 	} elif (t == "ListLiteral" or t == "FixedListLiteral") {
 		for x in e.elements { collect_match_binds_expr(x, out) }
+	} elif (t == "MapLiteral") {
+		for p in e.pairs {
+			collect_match_binds_expr(p.key, out)
+			collect_match_binds_expr(p.value, out)
+		}
 	}
 }

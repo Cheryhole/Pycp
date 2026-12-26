@@ -1,30 +1,30 @@
-// f[...] FixedList 字面量（VM 与 AOT 必须逐字节一致）。
-// 注意破坏性变更：`f[` 一律是字面量前缀，索引变量 f 写 `(f)[0]`。
+// #[...] FixedList 字面量（VM 与 AOT 必须逐字节一致）。
+// 普通标识符 f / fixed 均可自由声明并索引：f[0] 就是索引访问。
 import io
 import pycp
 
 // 1) 基础：多元素、空字面量、类型与长度
 let x = 2
-let a = f[1, x + 1, 3]
+let a = #[1, x + 1, 3]
 io.print(a, pycp.typeof(a), a.length())
-io.print(f[], f[].length())
+io.print(#[], #[].length())
 
 // 2) 元素按书写顺序求值（副作用可见）
 func tag(v: Integer) -> Integer {
     io.print("eval", v)
     return v
 }
-let order = f[tag(1), tag(2)]
+let order = #[tag(1), tag(2)]
 io.print(order)
 
 // 3) 嵌套（List 内 FixedList、FixedList 内 List）
-let nested = f[[1, 2], f[3]]
+let nested = #[[1, 2], #[3]]
 io.print(nested)
 
-// 4) 消歧：f[0] 是单元素 FixedList，索引需写 (f)[0]
+// 4) 消歧：普通变量 f 与 fixed 的索引访问
 let f = [10, 20]
-io.print(f[0])
-io.print((f)[0])
+let fixed = [40, 50]
+io.print(f[0], fixed[1], f[0] + fixed[0])
 
 // 5) 不可变：下标写抛 TypeError
 try {
@@ -33,7 +33,7 @@ try {
     io.print("write rejected")
 }
 
-// 6) 属性后下标 obj.f[0] 仍是下标访问（不经 f[ 前缀）
+// 6) 属性后下标 obj.items[0] 仍是下标访问
 class Box {
     func __initialize__(self) {
         self.items = [7, 8]
@@ -52,7 +52,7 @@ io.print(f"{a}")
 // 8) 闭包捕获 FixedList 字面量里的自由变量（AOT 符号 walker）
 func make(v: Integer) -> Function {
     return func() {
-        return f[v, v + 1]
+        return #[v, v + 1]
     }
 }
 let closure = make(9)

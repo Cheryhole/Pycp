@@ -144,6 +144,13 @@ Object* MakeExceptionInstance(const Exception& e) {
 	                              logical_type);
 }
 
+bool ExceptionInstance::matches_type_path(const std::string& path) const {
+	Exception e(error_type_, "", -1, error_type_ + ": " + message_);
+	e.type_chain = type_chain_;
+	e.set_logical_type_class(logical_type_);
+	return ExceptionMatchesTypePath(e, path);
+}
+
 [[noreturn]] void RaiseFromInstance(Object* inst, const std::string& file, int line) {
 	if (inst == nullptr) {
 		throw TypeError(file, line, "cannot throw a null exception object.");

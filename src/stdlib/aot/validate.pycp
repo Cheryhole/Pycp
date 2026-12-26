@@ -5,7 +5,7 @@ from model import node_type, node_line, stmts
 from visitor import walk_ast
 from util import str_len
 
-let _v_state = {}
+let _v_state = #{}
 
 func _check_disallowed(node: Object) -> None {
     let t = node_type(node)

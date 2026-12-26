@@ -1,0 +1,33 @@
+// catch 完整点分路径 + 类身份匹配（不同模块同名异常不误捕获）。
+import io
+import pycp
+import catch_path_other
+
+let caught = ""
+try {
+    throw pycp.exceptions.ValueError("builtin")
+} catch pycp.exceptions.ValueError as e {
+    caught = "builtin:" + e.__string__()
+}
+io.print(caught)
+
+caught = ""
+try {
+    throw catch_path_other.ValueError("other")
+} catch pycp.exceptions.ValueError {
+    caught = "wrongly matched builtin ValueError"
+} catch catch_path_other.ValueError as e {
+    caught = "other"
+}
+io.print(caught)
+
+caught = ""
+try {
+    throw catch_path_other.ValueError("fallthrough")
+} catch (pycp.exceptions.ValueError | pycp.exceptions.IndexError) {
+    caught = "wrong union"
+} catch {
+    caught = "bare"
+}
+io.print(caught)
+io.print("CATCH PATH PASS")

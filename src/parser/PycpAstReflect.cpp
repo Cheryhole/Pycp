@@ -370,6 +370,17 @@ public:
 			o->SetField("right", Maybe(be->right));
 			return o;
 		}
+		if (auto* cc = dynamic_cast<ComparisonChainExpression*>(n)) {
+			ApiNode* o = Make("ComparisonChainExpression", cc);
+			o->SetField("first", Maybe(cc->first));
+			List* ops = List::New();
+			if (cc->ops != nullptr) {
+				for (BinaryOp op : *(cc->ops)) ops->append(Str(BinaryOpName(op)));
+			}
+			o->SetField("ops", ops);
+			o->SetField("operands", ExprList(cc->operands));
+			return o;
+		}
 		if (auto* fe = dynamic_cast<FunctionExpression*>(n)) {
 			ApiNode* o = Make("FunctionExpression", fe);
 			o->SetField("name", Str(fe->name));

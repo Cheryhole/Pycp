@@ -187,10 +187,9 @@ match cmd {
   and wrapping it in parentheses changes the meaning — `("A" or "B")` is parsed as a
   single pattern atom whose value is the *logical* `or` of the two (i.e. `"A"`), not as
   an alternatives list.
-- There is **no empty statement block**: `=> { }` parses as an empty `Map` literal
-  (an expression branch). For a branch that must do nothing, use a no-op expression
-  such as `_ => 0` — the value is computed and discarded in statement mode.
-- A `match` written inside `()` / `[]` / `{}` cannot use multi-line branch bodies:
+- `=> { }` is now a valid empty statement block; `=> #{ }` is an empty `Map`
+  literal expression branch. Both are unambiguous in the lexer.
+- A `match` written inside `()` / `[]` / `#[...]` / `#{...}` cannot use multi-line branch bodies:
   newlines are suppressed inside brackets (implicit line continuation) while branches
   are separated by newlines. Compute the `match` into a variable first.
 - Branches are separated by newlines only; commas are not accepted.

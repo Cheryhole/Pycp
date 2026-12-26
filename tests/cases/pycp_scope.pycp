@@ -28,7 +28,7 @@ try {
     io.print("statement rejected")
 }
 try {
-    pycp.eval("x + 1", l = {})
+    pycp.eval("x + 1", l = #{})
 } catch {
     io.print("bad scope rejected")
 }

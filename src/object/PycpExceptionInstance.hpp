@@ -36,6 +36,8 @@ class PYCP_API ExceptionInstance : public Object {
 		bool matches_type(const std::string& want) const {
 			return ExceptionChainMatches(type_chain_, want);
 		}
+		// 完整点分路径匹配（类身份 + 继承链，见 abi/PycpABI.cpp）。
+		bool matches_type_path(const std::string& path) const;
 		// 已格式化的回溯帧文本（每帧一行 "  File ..."，最外层在前）；
 		// 空表示无回溯信息（`try!` 输出时不打印 Traceback 标题）。
 		const std::string& traceback_text() const { return traceback_text_; }

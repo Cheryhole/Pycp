@@ -9,7 +9,7 @@ import sstream
 from util import map_has
 from model import node_type, stmts, expr_name
 
-func _name_set() -> Map { return {} }
+func _name_set() -> Map { return #{} }
 
 func _add(set: Object, name: String) -> None {
 	if (name == "") { return None }
@@ -50,6 +50,9 @@ func collect_expr_match_binds(e: Object, out: Map) -> None {
 	} elif (t == "BinaryExpression") {
 		collect_expr_match_binds(e.left, out)
 		collect_expr_match_binds(e.right, out)
+	} elif (t == "ComparisonChainExpression") {
+		collect_expr_match_binds(e.first, out)
+		for x in e.operands { collect_expr_match_binds(x, out) }
 	} elif (t == "UnaryExpression") {
 		collect_expr_match_binds(e.operand, out)
 	} elif (t == "CallExpression") {
@@ -157,6 +160,9 @@ func collect_expr_uses(e: Object, out: Map) -> None {
 	} elif (t == "BinaryExpression") {
 		collect_expr_uses(e.left, out)
 		collect_expr_uses(e.right, out)
+	} elif (t == "ComparisonChainExpression") {
+		collect_expr_uses(e.first, out)
+		for x in e.operands { collect_expr_uses(x, out) }
 	} elif (t == "UnaryExpression") {
 		collect_expr_uses(e.operand, out)
 	} elif (t == "CallExpression") {
@@ -280,7 +286,7 @@ func analyze_function(fn: Object, globals: Map, parent_locals: Object) -> Map {
 		}
 	}
 
-	let res = {}
+	let res = #{}
 	res["locals"] = locals_
 	res["uses"] = uses
 	res["free"] = free
@@ -329,6 +335,9 @@ func _walk_expr_binds(e: Object, out: Map) -> None {
 	} elif (t == "BinaryExpression") {
 		_walk_expr_binds(e.left, out)
 		_walk_expr_binds(e.right, out)
+	} elif (t == "ComparisonChainExpression") {
+		_walk_expr_binds(e.first, out)
+		for x in e.operands { _walk_expr_binds(x, out) }
 	} elif (t == "UnaryExpression") {
 		_walk_expr_binds(e.operand, out)
 	} elif (t == "CallExpression") {
@@ -342,8 +351,13 @@ func _walk_expr_binds(e: Object, out: Map) -> None {
 				_walk_expr_binds(part.value, out)
 			}
 		}
-	} elif (t == "FixedListLiteral") {
+	} elif (t == "ListLiteral" or t == "FixedListLiteral") {
 		for x in e.elements { _walk_expr_binds(x, out) }
+	} elif (t == "MapLiteral") {
+		for p in e.pairs {
+			_walk_expr_binds(p.key, out)
+			_walk_expr_binds(p.value, out)
+		}
 	}
 }
 

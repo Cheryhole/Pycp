@@ -1,7 +1,8 @@
 # Preprocessor
 
 The preprocessor runs before the main lexer/parser. Directives begin with `#` at the
-start of a line. (A lone `#` is **not** a comment — see
+start of a line, except `#[` and `#{` which start FixedList / Map literals and are
+passed through to the lexer. (A lone `#` is **not** a comment — see
 [comments.md](comments.md).)
 
 ## Text replacement & macros

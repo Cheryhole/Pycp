@@ -20,7 +20,7 @@ let ss = sstream.StringStream()
 ss << "s" << 1
 io.print(ss.str())
 io.print(maths.floor(2.9), maths.sqrt(9))
-io.print(json.dump({"a": 1}))
+io.print(json.dump(#{"a": 1}))
 let node = ast.parse("x = 1\n", "t.pycp")
 io.print(ast.dump(node))
 bytecode.compile("x = 1\n", "t.pycp")

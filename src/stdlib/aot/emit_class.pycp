@@ -43,7 +43,7 @@ func emit_class(ctx: Map, cdef: Object, idx: Integer) -> None {
 		let init_guard = next_temp(ctx)
 		emitln(ctx, "    Pycp::scopes::ScopeGuard " + init_guard + "(self, g_module);")
 		emitln(ctx, "    Pycp::AotSupport::FrameGuard __pycp_frame(" + src_lit(ctx) + ", \"__init_defaults__\");")
-		let locals_ = {}
+		let locals_ = #{}
 		// 成员默认值同样是独立控制流边界：清空循环上下文（防御性，通常已为 0）。
 		let saved_loop_depth2 = ctx["loop_depth"]
 		ctx["loop_depth"] = 0

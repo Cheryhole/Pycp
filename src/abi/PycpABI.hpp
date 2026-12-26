@@ -34,6 +34,7 @@
 #include "object/PycpManager.hpp"
 #include "object/PycpModule.hpp"
 #include "object/PycpList.hpp"
+#include "object/PycpException.hpp"
 
 #include <string>
 #include <cstddef>
@@ -252,6 +253,11 @@ PYCP_API Module* GetOrCreateImportPlaceholder(const std::string& name);
 PYCP_API void FinalizeImportPlaceholder(const std::string& name, Module* mod);
 PYCP_API void AbortImportPlaceholder(const std::string& name, Module* mod);
 PYCP_API void ImportCache_Finalize();
+
+// 按完整点分类型路径匹配异常（如 pycp.exceptions.ValueError）：
+// 解析路径到 Class 对象，按类身份与继承链匹配；无逻辑类的原生 C++ 异常
+// 退化为按末段名匹配 type_chain。
+PYCP_API bool ExceptionMatchesTypePath(const Exception& e, const std::string& path);
 
 // =============================================================
 // 执行环境（Environment）接口 —— VM 与 AOT 统一使用

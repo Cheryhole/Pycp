@@ -37,12 +37,12 @@ func module_target(name: String) -> String {
 }
 
 func static_closure(start: Integer, modules: List, deps: Object) -> String {
-	let kinds = {}
+	let kinds = #{}
 	for mt in modules {
 		kinds[mt["name"]] = mt["kind"]
 	}
 	let out = []
-	let visited = {}
+	let visited = #{}
 	let stack = []
 	let d = deps[start]
 	if (d != None) {
@@ -91,13 +91,13 @@ func emit_cmake(spec: Map) -> String {
 		}
 	}
 
-	let deps = {}
+	let deps = #{}
 	for mt in modules {
 		deps[mt["name"]] = mt["deps"]
 	}
 	deps[exe] = entry_deps
 
-	let closure = {}
+	let closure = #{}
 	closure[exe] = static_closure(exe, modules, deps)
 	for mt in modules {
 		closure[mt["name"]] = static_closure(pycp.String(mt["name"]), modules, deps)
