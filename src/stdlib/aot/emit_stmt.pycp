@@ -6,7 +6,7 @@ from util import cpp_string_literal, map_has
 from model import node_type, stmts
 from emit_common import next_temp, loop_push, loop_pop, loop_top, emitln, src_lit, emit_line_mark, err_pos, aot_unsupported
 from emit_common import cpp_id, cpp_bool, join_parts, is_declaration_assign
-from emit_expr import emit_expr
+from emit_expr import emit_expr, emit_value_temp
 from emit_function import emit_func_expr
 
 func emit_block(ctx: Map, block: Object, indent: String, locals_: Map) -> None {
@@ -55,13 +55,15 @@ func emit_stmt(ctx: Map, st: Object, indent: String, locals_: Map) -> None {
 				}
 			}
 		} elif (tt == "AttributeExpression") {
-			let base = emit_expr(ctx, target.target, indent, locals_)
-			let val = emit_expr(ctx, st.value, indent, locals_)
+			// base → value，逐个落入临时，避免 C++17 实参求值顺序未指定。
+			let base = emit_value_temp(ctx, target.target, indent, locals_)
+			let val = emit_value_temp(ctx, st.value, indent, locals_)
 			emitln(ctx, indent + "Pycp::SetAttr(" + base + ", " + cpp_string_literal(pycp.String(target.attr)) + ", " + val + ");")
 		} elif (tt == "IndexExpression") {
-			let base = emit_expr(ctx, target.target, indent, locals_)
-			let idx = emit_expr(ctx, target.index, indent, locals_)
-			let val = emit_expr(ctx, st.value, indent, locals_)
+			// 对齐 VM codegen：base → index → value，逐个落入独立临时。
+			let base = emit_value_temp(ctx, target.target, indent, locals_)
+			let idx = emit_value_temp(ctx, target.index, indent, locals_)
+			let val = emit_value_temp(ctx, st.value, indent, locals_)
 			emitln(ctx, indent + "Pycp::SetItem(" + base + ", " + idx + ", " + val + ");")
 		} else {
 			aot_unsupported(ctx, "assignment target", target)

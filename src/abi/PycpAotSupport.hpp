@@ -508,13 +508,15 @@ constexpr bool HasFlag(FnFlags value, FnFlags bit) noexcept {
 // 读：FrameContext/Module 走非抛出查找（Borrowed）；其余对象走 GetAttr（Owned，
 //     缓存在 Scope 内，析构时统一释放）。
 // 写：FrameContext 走 set()；其余对象走 SetAttr（借用 + 内部增持）。
-class Scope {
+// 注意：不能命名为 Pycp::Scope——object/PycpScope.hpp 已有脚本侧 Scope 类，
+// static AOT 单二进制下同名类会触发 ODR 冲突（析构函数按错误布局解释 state_）。
+class AotScope {
 public:
-	explicit Scope(Object* ns) : ns_(ns) {}
-	Scope(const Scope&) = delete;
-	Scope& operator=(const Scope&) = delete;
+	explicit AotScope(Object* ns) : ns_(ns) {}
+	AotScope(const AotScope&) = delete;
+	AotScope& operator=(const AotScope&) = delete;
 
-	~Scope() {
+	~AotScope() {
 		for (Object* v : owned_) Decref(v);
 	}
 
@@ -523,7 +525,7 @@ public:
 
 	class Slot {
 	public:
-		Slot(Scope* scope, std::string_view name) : scope_(scope), name_(name) {}
+		Slot(AotScope* scope, std::string_view name) : scope_(scope), name_(name) {}
 
 		operator Object*() const { return scope_->get(name_); }
 
@@ -533,7 +535,7 @@ public:
 		}
 
 	private:
-		Scope* scope_;
+		AotScope* scope_;
 		std::string_view name_;
 	};
 
@@ -608,7 +610,7 @@ inline void RequireModuleBinding(Object* mod, const char* name,
 
 // 裸赋值检查（函数体）：先确认绑定存在，再写入；位置参数在 release
 // 传空文件 / -1，只保留错误类型与简述。
-inline void AotAssignExisting(Scope& self, std::string_view name, Object* value,
+inline void AotAssignExisting(AotScope& self, std::string_view name, Object* value,
                               const char* src, int line) {
 	const std::string key(name);
 	if (!self.has(name)) {
@@ -820,15 +822,9 @@ namespace detail {
 
 // 当前活跃的帧（FrameGuard 压栈/弹栈）与已展开帧（异常传播时记录）。
 // 均为 thread_local：多线程各自独立，互不干扰。
-inline std::vector<::Pycp::Exception::TraceFrame>& LiveFrames() {
-	static thread_local std::vector<::Pycp::Exception::TraceFrame> frames;
-	return frames;
-}
-
-inline std::vector<::Pycp::Exception::TraceFrame>& PendingFrames() {
-	static thread_local std::vector<::Pycp::Exception::TraceFrame> frames;
-	return frames;
-}
+// 与 scopes::Stack() 一样在运行时 TU 中导出定义，保证跨 DLL 单一 TLS 实例。
+PYCP_API std::vector<::Pycp::Exception::TraceFrame>& LiveFrames();
+PYCP_API std::vector<::Pycp::Exception::TraceFrame>& PendingFrames();
 
 inline ::Pycp::Exception::TraceFrame MakeFrame(const char* file, const char* func,
                                                int line = -1) {

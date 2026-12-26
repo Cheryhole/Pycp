@@ -24,6 +24,15 @@ func emit_expr(ctx: Map, e: Object, indent: String, locals_: Map) -> String {
 	return ensure_owned_expr(ctx, emit_expr_result(ctx, e, indent, locals_))
 }
 
+// C++17 函数实参求值顺序未指定：当同一调用含多个带副作用的 Pycp 操作数时，
+// 必须逐个求值并落入独立临时，保证与 VM 字节码左到右顺序一致。
+func emit_value_temp(ctx: Map, e: Object, indent: String, locals_: Map) -> String {
+	let v = emit_expr(ctx, e, indent, locals_)
+	let tmp = next_temp(ctx)
+	emitln(ctx, indent + "Pycp::Object* " + tmp + " = " + v + ";")
+	return tmp
+}
+
 // and/or 不能通过已求值的二元函数模拟：必须生成条件控制流，保留短路与
 // 原操作数语义。返回值仍是注册到 __scope 的 Pycp::Object*。
 func emit_logical_short_circuit(ctx: Map, op: String, e: Object, indent: String, locals_: Map) -> String {
@@ -115,8 +124,8 @@ func emit_expr_legacy(ctx: Map, e: Object, indent: String, locals_: Map) -> Stri
 		return "__scope.own(Pycp::GetAttr(" + base + ", " + cpp_string_literal(pycp.String(e.attr)) + "))"
 	}
 	if (t == "IndexExpression") {
-		let base = emit_expr(ctx, e.target, indent, locals_)
-		let idx = emit_expr(ctx, e.index, indent, locals_)
+		let base = emit_value_temp(ctx, e.target, indent, locals_)
+		let idx = emit_value_temp(ctx, e.index, indent, locals_)
 		return "__scope.retain(Pycp::GetItem(" + base + ", " + idx + "))"
 	}
 	return emit_expr_body(ctx, e, indent, locals_)
@@ -150,8 +159,8 @@ func emit_expr_body(ctx: Map, e: Object, indent: String, locals_: Map) -> String
 		let tmp = next_temp(ctx)
 		emitln(ctx, indent + "Pycp::Object* " + tmp + " = __scope.own(Pycp::Map::New());")
 		for p in e.pairs {
-			let ke = emit_expr(ctx, p.key, indent, locals_)
-			let ve = emit_expr(ctx, p.value, indent, locals_)
+			let ke = emit_value_temp(ctx, p.key, indent, locals_)
+			let ve = emit_value_temp(ctx, p.value, indent, locals_)
 			emitln(ctx, indent + "static_cast<Pycp::Map*>(" + tmp + ")->__set_item__(" + ke + ", " + ve + ");")
 		}
 		return tmp

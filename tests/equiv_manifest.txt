@@ -1,0 +1,83 @@
+# Pycp AOT 等价性显式入口清单。
+# 格式：<status> <tests/ 相对路径> [说明]
+# status:
+#   entry          VM/AOT 必须一致通过
+#   xfail          debug 与 release 均允许已知运行/输出差异
+#   xfail-release  仅 release 允许已知差异（回溯位置省略等）
+#   skip           预先声明的能力边界，不计入等价性执行
+#   skip-static    仅 static 模式预先声明跳过，shared 模式仍必须通过
+#   helper         辅助模块 / 包内模块 / 负例 / -p 夹具，不作为独立入口
+# 新增 tests/*.pycp 必须在清单中登记 否则 configure 阶段报错。
+
+helper benchmarks/fixtures/attr_call.pycp
+helper benchmarks/fixtures/int_arith.pycp
+helper benchmarks/fixtures/iteration.pycp
+helper benchmarks/fixtures/map_view.pycp
+helper benchmarks/fixtures/recursion.pycp
+helper benchmarks/fixtures/string_concat.pycp
+helper fixtures/object_centric/short_circuit.pycp
+
+entry cases/aot_entry.pycp
+helper cases/aot_bad_delete.pycp
+helper cases/aot_bad_import_in_func.pycp
+xfail-release cases/aot_error.pycp release 省略位置信息
+entry cases/aot_exceptions.pycp
+entry cases/aot_issue_fixes.pycp
+entry cases/aot_module_state.pycp
+helper cases/aot_pkg/lib_pkg/sub.pycp
+helper cases/aot_pkg/lib_pkg/util.pycp
+entry cases/aot_pkg/main.pycp
+entry cases/aot_rebind_from_import.pycp
+helper cases/aot_rebind_helper.pycp
+entry cases/bare_return.pycp
+entry cases/catch_path.pycp
+helper cases/catch_path_other.pycp
+helper cases/circ_a.pycp
+helper cases/circ_b.pycp
+skip-static cases/circular_import.pycp 静态运行时不支持循环模块链接
+entry cases/comparison_chain.pycp
+entry cases/container_literals.pycp
+helper cases/diagnostics_bad.pycp
+entry cases/equality_semantics.pycp
+helper cases/exc_mod_a.pycp
+helper cases/exc_mod_b.pycp
+entry cases/exception_inheritance.pycp
+entry cases/exception_safety.pycp
+entry cases/exception_typeof.pycp
+entry cases/exceptions.pycp
+helper cases/exceptions_bad_throw.pycp
+xfail-release cases/exceptions_fatal.pycp release 省略回溯
+xfail-release cases/exceptions_uncaught.pycp release 省略回溯
+xfail-release cases/fail_init.pycp release 省略回溯
+entry cases/fixedlist.pycp
+entry cases/frame_raii.pycp
+entry cases/fstring.pycp
+entry cases/gc_lifecycle.pycp
+helper cases/imp_side.pycp
+xfail cases/import_lib.pycp 包搜索路径历史差异
+entry cases/import_order.pycp
+xfail cases/import_prog.pycp 包搜索路径历史差异
+helper cases/init_failure.pycp
+entry cases/integer_parse.pycp
+entry cases/language.pycp
+entry cases/loop_value.pycp
+entry cases/map_view.pycp
+entry cases/modules_stdlib.pycp
+entry cases/multiline_callback.pycp
+entry cases/numeric_semantics.pycp
+entry cases/objects.pycp
+entry cases/operators.pycp
+entry cases/os_timeout.pycp
+helper cases/packages/lib_pkg/sub.pycp
+helper cases/packages/lib_pkg/util.pycp
+entry cases/preproc_hash.pycp
+helper cases/preprocessor.pycp preprocessor -p 夹具，非独立入口
+helper cases/project/helpers.pycp
+xfail-release cases/project/main.pycp release 省略位置信息
+helper cases/project/stats.pycp
+entry cases/pycp_scope.pycp
+entry cases/shadow_import.pycp
+helper cases/shadow_mod.pycp
+entry cases/string_nul.pycp
+entry cases/time_stdlib.pycp
+xfail-release cases/undeclared_assign.pycp release 省略位置信息

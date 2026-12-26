@@ -35,6 +35,7 @@ func stmts(block: Object) -> List {
 
 func param_kind(p: Object) -> String {
 	let k = pycp.String(p.kind)
+	if (k == "BareStar") { return "BareStar" }
 	if (k == "VarPositional") { return "Rest" }
 	if (k == "VarKeyword") { return "VarKeyword" }
 	if (k == "KeywordOnly") {

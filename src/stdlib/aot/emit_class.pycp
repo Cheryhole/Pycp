@@ -38,7 +38,7 @@ func emit_class(ctx: Map, cdef: Object, idx: Integer) -> None {
 		emitln(ctx, "static Pycp::Object* " + init_sym + "(Pycp::Object* pycp_self, Pycp::FixedList* pycp_argv) {")
 		emitln(ctx, "    static const Pycp::Extension::ArgTable spec = Pycp::Extension::CompileArgs(\"__init_defaults__\", {});")
 		emitln(ctx, "    Pycp::Extension::ArgResult __pycp_args = spec.BindLanguage(pycp_argv);")
-		emitln(ctx, "    Pycp::Scope self{ pycp_self != nullptr ? pycp_self : g_module };")
+		emitln(ctx, "    Pycp::AotScope self{ pycp_self != nullptr ? pycp_self : g_module };")
 		emitln(ctx, "    Pycp::OwnedScope __scope;")
 		let init_guard = next_temp(ctx)
 		emitln(ctx, "    Pycp::scopes::ScopeGuard " + init_guard + "(self, g_module);")

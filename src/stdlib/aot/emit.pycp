@@ -209,7 +209,7 @@ func emit_module(ctx: Map, module_name: String, program: Object, is_entry: Boole
 	emitln(ctx, "        mod->set_variable(\"__name__\", Pycp::String::FromString(" + cpp_string_literal(module_name) + ", " + pycp.String(str_len(module_name)) + "));")
 	emitln(ctx, "        Pycp::OwnedScope __scope;")
 	emitln(ctx, "        Pycp::AotSupport::FrameGuard __pycp_frame(" + src_lit(ctx) + ", \"<module>\");")
-	emitln(ctx, "        Pycp::Scope self{ mod };")
+	emitln(ctx, "        Pycp::AotScope self{ mod };")
 	let module_guard = next_temp(ctx)
 	emitln(ctx, "        Pycp::scopes::ScopeGuard " + module_guard + "(self, g_module);")
 	emitln(ctx, "        struct __PycpModuleInitGuard { Pycp::Module*& mod_; bool ok_ = false; explicit __PycpModuleInitGuard(Pycp::Module*& m) : mod_(m) {} ~__PycpModuleInitGuard() { if (!ok_) Pycp::AbortImportPlaceholder(" + cpp_string_literal(module_name) + ", mod_); } } __pycp_init_guard(mod);")

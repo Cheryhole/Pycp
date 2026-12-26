@@ -140,6 +140,7 @@ function(pycp_equiv_run out_prefix working_dir)
 		RESULT_VARIABLE _rc
 		OUTPUT_VARIABLE _out
 		ERROR_VARIABLE _err
+		TIMEOUT 120
 	)
 	set(${out_prefix}_RC  "${_rc}"  PARENT_SCOPE)
 	set(${out_prefix}_OUT "${_out}" PARENT_SCOPE)
@@ -159,12 +160,20 @@ set(_xfail_patterns "")
 if(XFAIL)
 	pycp_equiv_split(_xfail_patterns "${XFAIL}")
 endif()
+set(_skip_static_patterns "")
+if(SKIP_STATIC)
+	pycp_equiv_split(_skip_static_patterns "${SKIP_STATIC}")
+endif()
 
 set(_total 0)
 set(_passed 0)
 set(_failed 0)
+set(_failed_generate 0)
+set(_failed_build 0)
+set(_failed_run 0)
 set(_skipped 0)
 set(_xfail 0)
+set(_xpass 0)
 set(_failure_report "")
 # 全局 (用例, 模式) 序号：所有工作进程按同一顺序遍历同一列表，故该序号在
 # 各进程内一致，可安全用作「第 i 个任务归哪个 worker」的分片依据。
@@ -203,6 +212,19 @@ foreach(_case IN LISTS _cases)
 		endif()
 
 		math(EXPR _total "${_total} + 1")
+		set(_skip_case 0)
+		foreach(_pat IN LISTS _skip_static_patterns)
+			if(_case_abs MATCHES "${_pat}$")
+				set(_skip_case 1)
+				break()
+			endif()
+		endforeach()
+		if(_mode STREQUAL "static" AND _skip_case)
+			math(EXPR _skipped "${_skipped} + 1")
+			string(APPEND _failure_report
+				"[SKIP] ${_case_name} [${_mode}/${AOT_MODE}]: 清单声明的静态模式能力边界\n")
+			continue()
+		endif()
 		set(_proj "${WORK_DIR}/${_case_name}_${_mode}_${AOT_MODE}")
 
 		# 2a) 生成 AOT 项目
@@ -212,7 +234,8 @@ foreach(_case IN LISTS _cases)
 		file(REMOVE_RECURSE "${_proj}")
 
 		if(_mode STREQUAL "static")
-			set(_emit_args --compile-runtime=static)
+			# two-runtime guard：静态运行时必须同时要求静态编译所有模块。
+			set(_emit_args --compile-runtime=static --compile-modules=static)
 		else()
 			set(_emit_args --compile-runtime=shared)
 		endif()
@@ -223,12 +246,15 @@ foreach(_case IN LISTS _cases)
 			RESULT_VARIABLE _emit_rc
 			OUTPUT_VARIABLE _emit_out
 			ERROR_VARIABLE _emit_err
+			TIMEOUT 120
 		)
 		if(NOT _emit_rc EQUAL 0)
-			math(EXPR _skipped "${_skipped} + 1")
+			math(EXPR _failed "${_failed} + 1")
+			math(EXPR _failed_generate "${_failed_generate} + 1")
 			string(APPEND _failure_report
-				"[SKIP] ${_case_name} [${_mode}/${AOT_MODE}]: -m aot 失败 (rc=${_emit_rc})\n"
-				"       ${_emit_err}\n")
+				"[FAIL] ${_case_name} [${_mode}/${AOT_MODE}]: -m aot 生成失败 (rc=${_emit_rc})\n"
+				"       stdout: ${_emit_out}\n"
+				"       stderr: ${_emit_err}\n")
 			continue()
 		endif()
 
@@ -238,19 +264,23 @@ foreach(_case IN LISTS _cases)
 		set(_gen_args -G "${GENERATOR}")
 		pycp_equiv_run(_cfg "${_proj}" "${CMAKE_COMMAND}" -S . -B build ${_gen_args})
 		if(NOT _cfg_RC EQUAL 0)
-			math(EXPR _skipped "${_skipped} + 1")
+			math(EXPR _failed "${_failed} + 1")
+			math(EXPR _failed_build "${_failed_build} + 1")
 			string(APPEND _failure_report
-				"[SKIP] ${_case_name} [${_mode}/${AOT_MODE}]: cmake 配置失败 (rc=${_cfg_RC})\n"
-				"       ${_cfg_ERR}\n")
+				"[FAIL] ${_case_name} [${_mode}/${AOT_MODE}]: cmake 配置失败 (rc=${_cfg_RC})\n"
+				"       stdout: ${_cfg_OUT}\n"
+				"       stderr: ${_cfg_ERR}\n")
 			continue()
 		endif()
 
 		pycp_equiv_run(_bld "${_proj}/build" "make" -j16)
 		if(NOT _bld_RC EQUAL 0)
-			math(EXPR _skipped "${_skipped} + 1")
+			math(EXPR _failed "${_failed} + 1")
+			math(EXPR _failed_build "${_failed_build} + 1")
 			string(APPEND _failure_report
-				"[SKIP] ${_case_name} [${_mode}/${AOT_MODE}]: 构建失败 (rc=${_bld_RC})\n"
-				"       ${_bld_ERR}\n")
+				"[FAIL] ${_case_name} [${_mode}/${AOT_MODE}]: 构建失败 (rc=${_bld_RC})\n"
+				"       stdout: ${_bld_OUT}\n"
+				"       stderr: ${_bld_ERR}\n")
 			continue()
 		endif()
 
@@ -261,9 +291,10 @@ foreach(_case IN LISTS _cases)
 			if(NOT EXISTS "${_exe}.exe")
 				# MinGW 也可能产出不带后缀的可执行文件
 				if(NOT EXISTS "${_exe}")
-					math(EXPR _skipped "${_skipped} + 1")
+					math(EXPR _failed "${_failed} + 1")
+					math(EXPR _failed_build "${_failed_build} + 1")
 					string(APPEND _failure_report
-						"[SKIP] ${_case_name} [${_mode}/${AOT_MODE}]: artifact not found ${_exe}(.exe)\n")
+						"[FAIL] ${_case_name} [${_mode}/${AOT_MODE}]: artifact not found ${_exe}(.exe)\n")
 					continue()
 				endif()
 			else()
@@ -296,12 +327,20 @@ foreach(_case IN LISTS _cases)
 
 		if(_diffs STREQUAL "")
 			math(EXPR _passed "${_passed} + 1")
+			foreach(_pat IN LISTS _xfail_patterns)
+				if(_case_abs MATCHES "${_pat}")
+					math(EXPR _xpass "${_xpass} + 1")
+					string(APPEND _failure_report
+						"[XPASS] ${_case_name} [${_mode}/${AOT_MODE}]: 预期失败已通过，请清理清单中的 XFAIL 登记\n")
+					break()
+				endif()
+			endforeach()
 		else()
 			# 已知缺陷用例：解释器自身行为未定义（如循环导入退出崩溃），
 			# AOT 与其不一致属预期，记录为 XFAIL 而不算 FAIL。
 			set(_is_xfail 0)
 			foreach(_pat IN LISTS _xfail_patterns)
-				if(_case_name MATCHES "${_pat}")
+				if(_case_abs MATCHES "${_pat}")
 					set(_is_xfail 1)
 					break()
 				endif()
@@ -312,6 +351,7 @@ foreach(_case IN LISTS _cases)
 					"[XFAIL] ${_case_name} [${_mode}/${AOT_MODE}]（已知缺陷，预期不一致）\n${_diffs}")
 			else()
 				math(EXPR _failed "${_failed} + 1")
+				math(EXPR _failed_run "${_failed_run} + 1")
 				string(APPEND _failure_report
 					"[FAIL] ${_case_name} [${_mode}/${AOT_MODE}]\n${_diffs}")
 			endif()
@@ -346,6 +386,7 @@ if(JOBS GREATER 1)
 	string(REPLACE ";" "|" _cases_pipe "${_cases}")
 	string(REPLACE ";" "|" _modes_pipe "${_modes}")
 	string(REPLACE ";" "|" _xfail_pipe "${_xfail_patterns}")
+	string(REPLACE ";" "|" _skip_static_pipe "${_skip_static_patterns}")
 
 	message(STATUS "Parallel run: ${JOBS} worker processes (shard logs ${WORK_DIR}/_worker_*.log)")
 
@@ -369,6 +410,7 @@ if(JOBS GREATER 1)
 				"\"-DWORK_DIR=${WORK_DIR}\""
 				"\"-DGENERATOR=${GENERATOR}\""
 				"\"-DXFAIL=${_xfail_pipe}\""
+				"\"-DSKIP_STATIC=${_skip_static_pipe}\""
 				"\"-DWORKER=1\""
 				"\"-DWORKER_INDEX=${_i}\""
 				"\"-DWORKER_COUNT=${JOBS}\""
@@ -410,6 +452,7 @@ if(JOBS GREATER 1)
 				"\"-DWORK_DIR=${WORK_DIR}\""
 				"\"-DGENERATOR=${GENERATOR}\""
 				"\"-DXFAIL=${_xfail_pipe}\""
+				"\"-DSKIP_STATIC=${_skip_static_pipe}\""
 				"\"-DWORKER=1\""
 				"\"-DWORKER_INDEX=${_i}\""
 				"\"-DWORKER_COUNT=${JOBS}\""
@@ -479,11 +522,12 @@ endif()
 # 汇总
 # =====================================================================
 message(STATUS "============ Pycp AOT / interpreter equivalence ============")
-message(STATUS "Total   : ${_total}")
-message(STATUS "Passed  : ${_passed}")
-message(STATUS "Mismatch: ${_failed}")
-message(STATUS "XFAIL   : ${_xfail} (known defects, mismatch expected)")
-message(STATUS "Skipped : ${_skipped} (generate/build failure, not an equivalence issue)")
+message(STATUS "Total           : ${_total}")
+message(STATUS "Passed          : ${_passed}")
+message(STATUS "Failed          : ${_failed} (generate=${_failed_generate}, build=${_failed_build}, mismatch=${_failed_run})")
+message(STATUS "XFAIL           : ${_xfail} (declared known differences)")
+message(STATUS "XPASS           : ${_xpass} (clean up manifest entries)")
+message(STATUS "Declared skipped: ${_skipped}")
 message(STATUS "==========================================================")
 
 if(NOT _failure_report STREQUAL "")
@@ -492,11 +536,11 @@ endif()
 
 if(NOT _failed EQUAL 0)
 	message(FATAL_ERROR
-		"pycp-aot-equiv: ${_failed} case(s) behave differently under AOT and the "
-		"interpreter; see the diff details above.")
+		"pycp-aot-equiv: ${_failed} case(s) failed (generate/build/run); "
+		"see the diff details above.")
 endif()
 if(_total EQUAL 0)
 	message(FATAL_ERROR "pycp-aot-equiv: no case was actually executed.")
 endif()
 
-message(STATUS "pycp-aot-equiv: all ${_passed} case(s) behave identically.")
+message(STATUS "pycp-aot-equiv: all ${_passed} case(s) behave identically (${_xfail} XFAIL, ${_xpass} XPASS).")

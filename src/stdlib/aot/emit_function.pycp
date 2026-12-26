@@ -3,6 +3,7 @@ from pycp import range
 import pycp
 import sstream
 from util import cpp_string_literal, map_has, str_len
+from constants import pool_add_literal, c_ref
 from model import node_type, function_specs, function_name, has_self_param
 from symbols import analyze_function, collect_stmt_targets
 from emit_common import next_temp, alloc_fn_idx, emitln, src_lit, is_debug, err_pos, aot_unsupported, cpp_id
@@ -24,23 +25,33 @@ func emit_arg_specs(ctx: Map, specs: Object, start_idx: Integer, indent: String)
 		if (name == "self" and si == 0) { continue }
 		let kind = pycp.String(sp["kind"])
 		let def = sp["default"]
-		out << indent << "Pycp::Extension::Arg::"
-		if (kind == "Rest") {
-			out << "Rest(" << cpp_string_literal(name) << ")"
-		} elif (kind == "VarKeyword") {
-			out << "RestKeywords(" << cpp_string_literal(name) << ")"
-		} elif (kind == "KeywordOnly") {
-			out << "Required(" << cpp_string_literal(name) << ")"
-		} elif (kind == "KeywordOnlyDefault") {
-			let idx = -1
-			if (def != None) { idx = pool_add_literal(ctx["pool"], def) }
-			out << "Optional(" << cpp_string_literal(name) << ", " << c_ref(idx) << ")"
-		} elif (kind == "Optional") {
-			let idx = -1
-			if (def != None) { idx = pool_add_literal(ctx["pool"], def) }
-			out << "Optional(" << cpp_string_literal(name) << ", " << c_ref(idx) << ")"
+		if (kind == "BareStar") { continue }
+		if (kind == "KeywordOnly" or kind == "KeywordOnlyDefault") {
+			// 关键字-only 段在 Extension 内核中用 ArgKind::Keyword 表示，
+			// 不能映射为位置段 Required/Optional（否则 `a = 3, *, b = 5` 会报错）。
+			let def_cpp = "nullptr"
+			if (kind == "KeywordOnlyDefault") {
+				if (def != None) {
+					def_cpp = c_ref(pool_add_literal(ctx["pool"], def))
+				} else {
+					def_cpp = "Pycp::None::instance"
+				}
+			}
+			out << indent << "Pycp::Extension::ArgSpec{" << cpp_string_literal(name)
+			out << ", " << def_cpp << ", Pycp::Extension::ArgKind::Keyword}"
 		} else {
-			out << "Required(" << cpp_string_literal(name) << ")"
+			out << indent << "Pycp::Extension::Arg::"
+			if (kind == "Rest") {
+				out << "Rest(" << cpp_string_literal(name) << ")"
+			} elif (kind == "VarKeyword") {
+				out << "RestKeywords(" << cpp_string_literal(name) << ")"
+			} elif (kind == "Optional") {
+				let idx = -1
+				if (def != None) { idx = pool_add_literal(ctx["pool"], def) }
+				out << "Optional(" << cpp_string_literal(name) << ", " << c_ref(idx) << ")"
+			} else {
+				out << "Required(" << cpp_string_literal(name) << ")"
+			}
 		}
 		if (si + 1 < specs.length()) { out << "," }
 		out << "\n"
@@ -81,9 +92,9 @@ func emit_function(ctx: Map, fn: Object, idx: Integer, fn_name: String, indent: 
 
 	// self = 该函数所处命名空间（module / class / frame）。
 	if (has_self == True or free.length() > 0) {
-		emitln(ctx, indent + "Pycp::Scope self{ pycp_self != nullptr ? pycp_self : g_module };")
+		emitln(ctx, indent + "Pycp::AotScope self{ pycp_self != nullptr ? pycp_self : g_module };")
 	} else {
-		emitln(ctx, indent + "Pycp::Scope self{ g_module };")
+		emitln(ctx, indent + "Pycp::AotScope self{ g_module };")
 	}
 	emitln(ctx, indent + "Pycp::OwnedScope __scope;")
 	// 作用域守卫：让 pycp.local_scope()/global_scope()/eval/exec 在 AOT 下
@@ -93,9 +104,16 @@ func emit_function(ctx: Map, fn: Object, idx: Integer, fn_name: String, indent: 
 	// 函数级帧守卫：异常展开时把本帧记入「已展开帧」，形成 AOT 侧回溯。
 	emitln(ctx, indent + "Pycp::AotSupport::FrameGuard __pycp_frame(" + src_lit(ctx) + ", " + cpp_string_literal(fn_name) + ");")
 
+	// 裸 `*` 的占位形参（name 为 None）不进 C++ 局部变量与实参绑定。
+	let skipped = #{}
+	for sp in specs {
+		if (pycp.String(sp["kind"]) == "BareStar") {
+			skipped[pycp.String(sp["name"])] = True
+		}
+	}
 	let declared = #{}
 	for name in locals_.keys() {
-		if (name == "self") { continue }
+		if (name == "self" or map_has(skipped, name)) { continue }
 		emitln(ctx, indent + "Pycp::Object* " + cpp_id(pycp.String(name)) + " = nullptr;")
 		declared[pycp.String(name)] = True
 	}
@@ -103,7 +121,7 @@ func emit_function(ctx: Map, fn: Object, idx: Integer, fn_name: String, indent: 
 	let match_binds = #{}
 	collect_match_binds_block(fn.body, match_binds)
 	for name in match_binds.keys() {
-		if (map_has(declared, name) == False) {
+		if (map_has(declared, name) == False and map_has(skipped, name) == False) {
 			emitln(ctx, indent + "Pycp::Object* " + cpp_id(pycp.String(name)) + " = nullptr;")
 			declared[pycp.String(name)] = True
 		}
@@ -120,7 +138,7 @@ func emit_function(ctx: Map, fn: Object, idx: Integer, fn_name: String, indent: 
 	for si in range(specs.length()) {
 		let sp = specs[si]
 		let name = pycp.String(sp["name"])
-		if (name == "self") {
+		if (name == "self" or map_has(skipped, name)) {
 			continue
 		}
 		emitln(ctx, indent + cpp_id(name) + " = __scope.retain(__pycp_args[" + cpp_string_literal(name) + "]);")
@@ -180,10 +198,16 @@ func emit_func_expr(ctx: Map, fn: Object, indent: String, locals_: Map) -> None 
 }
 
 // 冲刷待发射的嵌套函数（在模块级输出）。
+// 递归按动态下标冲刷：发射外层闭包时可能追加新的内层匿名函数到 pending，
+// 故不能用 range(初始长度)，否则前向声明找不到定义（链接失败）。
+func flush_pending_from(ctx: Map, i: Integer) -> None {
+	if (i >= ctx["pending"].length()) { return }
+	let e = ctx["pending"][i]
+	emit_function(ctx, e["fn"], e["idx"], pycp.String(e["name"]), "    ")
+	flush_pending_from(ctx, i + 1)
+}
+
 func flush_pending(ctx: Map) -> None {
-	for i in range(ctx["pending"].length()) {
-		let e = ctx["pending"][i]
-		emit_function(ctx, e["fn"], e["idx"], pycp.String(e["name"]), "    ")
-	}
+	flush_pending_from(ctx, 0)
 	ctx["pending"] = []
 }

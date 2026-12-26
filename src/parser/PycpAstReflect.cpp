@@ -16,7 +16,7 @@
 
 // 由 Flex/Bison 生成的解析器提供（字符串解析 + 错误计数 + 当前源路径）。
 extern Pycp::Ast::Node* parse(const std::string& src);
-extern Pycp::Ast::Node* parse_text(const std::string& src, const std::string& path, int initial_line);
+extern Pycp::Ast::Node* parse_source_text(const std::string& src, const std::string& path);
 
 namespace Pycp {
 namespace Ast {
@@ -628,7 +628,7 @@ private:
 } // anonymous namespace
 
 Object* ParseToObjects(const std::string& source, const std::string& filename) {
-	Node* ast = parse_text(source, filename, 1);
+	Node* ast = parse_source_text(source, filename);
 	if (ast == nullptr) {
 		delete ast;
 		throw Pycp::Exception(""); // 词法/语法错误已由 parser 打印

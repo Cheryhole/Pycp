@@ -995,8 +995,12 @@ Module* ImportModule(const std::string& name, BC::Module** out_source,
 		}
 		if (diagnostics != nullptr) {
 			const std::string shown = dir.empty() ? std::string("./") : dir;
-			*diagnostics += "\n  - " + std::string(label) + ": " + shown +
-			                name + Pycp::EXT_PYCP + "/" + Pycp::EXT_CPYCP +
+			const std::string sep =
+			    (!shown.empty() && shown.back() != '/' && shown.back() != '\\')
+			        ? "/" : "";
+			*diagnostics += "\n  - " + std::string(label) + ": " +
+			                shown + sep + name + Pycp::EXT_PYCP + " or " +
+			                shown + sep + name + Pycp::EXT_CPYCP +
 			                " or same-named shared library: not found";
 		}
 		return Probe::kMiss;

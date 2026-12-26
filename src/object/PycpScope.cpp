@@ -1,4 +1,5 @@
 #include "object/PycpScope.hpp"
+#include "abi/PycpScope.hpp"
 
 #include "object/PycpBoolean.hpp"
 #include "object/PycpException.hpp"
@@ -7,6 +8,14 @@
 #include "object/PycpString.hpp"
 
 namespace Pycp {
+
+// 单一运行时 TLS 实体：所有 VM / AOT / 原生扩展经 PYCP_API 访问同一份栈。
+namespace scopes {
+PYCP_API std::vector<Frame>& Stack() {
+	static thread_local std::vector<Frame> stack;
+	return stack;
+}
+} // namespace scopes
 
 namespace {
 
@@ -73,7 +82,9 @@ FixedList* Scope::__inspect__() {
 	if (state_ != nullptr && state_->valid) {
 		List* ks = state_->keys();
 		for (std::size_t i = 0; i < ks->size(); ++i) {
-			names.push_back(ks->at(i));
+			Object* k = ks->at(i);
+			Incref(k); // FixedList::New 接管引用：先增持，避免 Decref(ks) 后悬垂
+			names.push_back(k);
 		}
 		Decref(ks);
 	}

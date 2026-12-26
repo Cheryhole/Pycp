@@ -129,21 +129,23 @@ else
 fi
 
 # 容器字面量与参数组合的编译期诊断（负例写入 $WORK，避免被 AOT 等价性 glob 收集）。
+# id 仅含 ASCII 安全字符，用于临时文件名；name 是输出中的可读名称。
 diag_case() {
-	local name="$1" code="$2" expected="$3"
-	local f="$WORK/diag_${name}.pycp"
+	local id="$1" name="$2" code="$3" expected="$4"
+	local f="$WORK/diag_${id}.pycp"
 	printf '%s\n' "$code" > "$f"
 	local out rc
 	out="$("$PYCP" "$f" 2>&1)"; rc=$?
 	if [[ $rc -ne 0 && "$out" == *"$expected"* ]]; then ok "诊断：$name"
 	else bad "诊断：$name" "rc=$rc" "$out"; fi
 }
-diag_case "裸 #" 'let x = #' "'#' must be followed by"
-diag_case "FixedList 未闭合" 'let x = #[1, 2' 'SyntaxError'
-diag_case "Map 未闭合" 'let x = #{"a": 1' 'SyntaxError'
-diag_case "*args 默认值" 'func f(*args: List = 10) {}' '*args cannot have a default value'
-diag_case "**kwargs 默认值" 'func g(**kwargs: Map = #{}) {}' '**kwargs cannot have a default value'
-diag_case "裸 * 后无 keyword-only" 'func h(*, **kwargs) {}' 'named arguments must follow bare *'
+diag_case "bare_hash" "裸 #" 'let x = #' "'#' must be followed by"
+diag_case "fixedlist_unclosed" "FixedList 未闭合" 'let x = #[1, 2' 'SyntaxError'
+diag_case "map_unclosed" "Map 未闭合" 'let x = #{"a": 1' 'SyntaxError'
+diag_case "args_default" "*args 默认值" 'func f(*args: List = 10) {}' '*args cannot have a default value'
+diag_case "kwargs_default" "**kwargs 默认值" 'func g(**kwargs: Map = #{}) {}' '**kwargs cannot have a default value'
+diag_case "bare_star_empty" "裸 * 后无 keyword-only" 'func h(*, **kwargs) {}' 'named arguments must follow bare *'
+diag_case "import_diag_path" "导入诊断路径" 'import nonexistent_pkg_mod' './nonexistent_pkg_mod.pycp or ./nonexistent_pkg_mod.cpycp'
 
 # 裸 throw 在 catch 之外：编译期错误。
 bt_out="$("$PYCP" "$CASES/exceptions_bad_throw.pycp" 2>&1)"; bt_rc=$?
@@ -404,6 +406,7 @@ build_aot "exception_inheritance.pycp" "$WORK/aot_exception_inheritance" "except
 build_aot "exception_typeof.pycp" "$WORK/aot_exception_typeof" "exception_typeof" "EXCEPTION TYPEOF PASS" "--compile-modules=static"
 build_aot "aot_issue_fixes.pycp" "$WORK/aot_issue_fixes" "aot_issue_fixes" "AOT ISSUES PASS"
 build_aot "aot_module_state.pycp" "$WORK/aot_module_state" "aot_module_state" "MODULE STATE PASS"
+build_aot "objects.pycp" "$WORK/aot_objects" "objects" "OBJECTS PASS"
 build_aot "aot_pkg/main.pycp" "$WORK/aot_pkg" "main" "AOT PKG PASS"
 build_aot "circular_import.pycp" "$WORK/aot_circular" "circular_import" "CIRCULAR IMPORT PASS"
 build_aot "import_order.pycp" "$WORK/aot_order" "import_order" "IMPORT ORDER PASS"

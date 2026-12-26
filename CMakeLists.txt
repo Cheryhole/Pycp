@@ -457,12 +457,10 @@ add_dependencies(pycp-dist
 # =====================================================================
 set(PYCP_EQUIV_JOBS "" CACHE STRING
     "pycp-aot-equiv 并行工作进程数（空 = 按 CPU 核数自动，上限 8）")
-file(GLOB_RECURSE _pycp_equiv_cases "${CMAKE_CURRENT_SOURCE_DIR}/tests/*.pycp")
-set(_pycp_equiv_case_list "")
-foreach(_c IN LISTS _pycp_equiv_cases)
-    string(APPEND _pycp_equiv_case_list "${_c}|")
-endforeach()
-list(LENGTH _pycp_equiv_cases _pycp_equiv_case_count)
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/PycpAotEquivalenceCases.cmake)
+string(REPLACE ";" "|" _pycp_equiv_xfail_debug_str "${_pycp_equiv_xfail_debug}")
+string(REPLACE ";" "|" _pycp_equiv_xfail_release_str "${_pycp_equiv_xfail_release}")
+string(REPLACE ";" "|" _pycp_equiv_skip_static_str "${_pycp_equiv_skip_static}")
 
 add_custom_target(pycp-aot-equiv
     COMMAND ${CMAKE_COMMAND}
@@ -472,10 +470,11 @@ add_custom_target(pycp-aot-equiv
         -DMODES=shared$<SEMICOLON>static
         # debug 为主验收：完整 File/line/in 回溯 + 未声明变量 NameError。
         -DAOT_MODE=debug
+        -DSKIP_STATIC=${_pycp_equiv_skip_static_str}
         # 并行分片：空 -> 脚本按 CPU 核数自动决定
         -DJOBS=${PYCP_EQUIV_JOBS}
-        # 已知缺陷用例降级为 XFAIL（与 tests/modules/import_tests/run.sh 一致）。
-        -DXFAIL=circular_import|mod_circ|preprocessings|import_unknown|miss_main|shadow_main|argv_demo|import_lib|import_prog
+        # 已知缺陷用例降级为 XFAIL（来自显式清单）。
+        -DXFAIL=${_pycp_equiv_xfail_debug_str}
         -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/PycpAotEquivalence.cmake
     COMMENT "Comparing debug AOT vs interpreter behaviour on ${_pycp_equiv_case_count} test case(s)"
     VERBATIM
@@ -491,8 +490,9 @@ add_custom_target(pycp-aot-equiv-release
         -DWORK_DIR=${CMAKE_BINARY_DIR}/aot-equiv-release
         -DMODES=shared$<SEMICOLON>static
         -DAOT_MODE=release
+        -DSKIP_STATIC=${_pycp_equiv_skip_static_str}
         -DJOBS=${PYCP_EQUIV_JOBS}
-        -DXFAIL=circular_import|mod_circ|preprocessings|import_unknown|miss_main|shadow_main|argv_demo|import_lib|import_prog|exceptions_fatal|exceptions_uncaught|undeclared_assign|fail_init|aot_error|^main$
+        -DXFAIL=${_pycp_equiv_xfail_release_str}
         -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/PycpAotEquivalence.cmake
     COMMENT "Comparing release AOT vs interpreter behaviour (baseline differences are XFAIL)"
     VERBATIM

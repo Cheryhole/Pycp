@@ -2332,6 +2332,26 @@ Node* parse_text(const std::string& text, const std::string& path, int initial_l
 	return _final_asttree;
 }
 
+// 面向文件源码的预处理解析入口（供 ast.parse / AOT 第二趟使用）：
+// 与 parsef 使用完全相同的预处理和诊断行号映射规则。
+Node* parse_source_text(const std::string& text, const std::string& path){
+	Node* _final_asttree = nullptr;
+	ParseContextGuard ctx(path.c_str(), 1, true);
+	Pycp::Diag::RegisterSource(path, text);
+	std::string processed;
+	if (!Pycp::Preprocessor::process(text, path, processed)) {
+		return nullptr;
+	}
+	PycpLexerResetState();
+	ScanBufferGuard buffer(Pycp_scan_string(processed.c_str()));
+	Pycpparse(_final_asttree);
+	if (g_lexer_error || Pycp_parse_error_count > 0) {
+		delete _final_asttree;
+		return nullptr;
+	}
+	return _final_asttree;
+}
+
 Node* parsef(const std::string& path){
 	ParseContextGuard ctx(path.c_str(), 1, true);
 

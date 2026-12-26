@@ -236,6 +236,7 @@ set(PYCP_RUNTIME_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/vm/PycpBytecodeVM.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/vm/PycpModuleRunner.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/abi/PycpABI.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/abi/PycpAotSupportTLS.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/abi/PycpCApi.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/abi/PycpNativeExt.cpp
     # C++/pycp 互操作层（Owned/Ref 句柄、工厂、句柄运算符、ModuleRef）。

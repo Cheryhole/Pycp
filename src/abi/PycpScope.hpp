@@ -152,10 +152,9 @@ struct Frame {
 	Ptr global;
 };
 
-inline std::vector<Frame>& Stack() {
-	static thread_local std::vector<Frame> stack;
-	return stack;
-}
+// 由运行时 TU 导出定义（PYCP_API）：PE/COFF 不跨 DLL 合并 inline 函数内的
+// thread_local，若放在头文件会导致 pycp.dll 与 PycpRuntime.dll 各持一份栈。
+PYCP_API std::vector<Frame>& Stack();
 
 inline Frame* Current() {
 	auto& s = Stack();

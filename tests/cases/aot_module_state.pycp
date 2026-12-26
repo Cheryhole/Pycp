@@ -60,7 +60,63 @@ let arr = [0, 0]
 arr[note("idx", 1)] = note("val", 9)
 io.print(order, arr)
 
-// 5) 闭包与类实例在同一产物中都能正常工作
+// 5) 带默认值的形参（Optional / KeywordOnlyDefault）走 AOT 常量池
+func with_defaults(a: Integer = 3, *, b: Integer = 5) -> Integer {
+    return a + b
+}
+io.print(with_defaults(), with_defaults(9), with_defaults(b = 11))
+
+// 6) 闭包与类实例在同一产物中都能正常工作
 io.print(add(5))
+
+// 7) 求值顺序扩展：base/index/value、嵌套下标、异常短路、属性赋值
+let seq = []
+func mark(tag: String, v: Integer) -> Integer {
+    seq.append(tag)
+    return v
+}
+func bad_base() -> List {
+    seq.append("base_fail")
+    throw pycp.exceptions.ValueError("base")
+}
+func bad_idx() -> Integer {
+    seq.append("idx_fail")
+    throw pycp.exceptions.ValueError("idx")
+}
+func bad_val() -> Integer {
+    seq.append("val_fail")
+    throw pycp.exceptions.ValueError("val")
+}
+func get_holder() -> Holder {
+    seq.append("obj")
+    return h
+}
+let nested = [[0, 0]]
+nested[mark("outer_idx", 0)][mark("inner_idx", 0)] = mark("val", 7)
+io.print(seq, nested)
+seq.clear()
+try {
+    bad_base()[mark("idx", 0)] = mark("val", 1)
+} catch ValueError {
+    seq.append("caught_base")
+}
+io.print(seq)
+seq.clear()
+try {
+    arr[bad_idx()] = mark("val", 1)
+} catch ValueError {
+    seq.append("caught_idx")
+}
+io.print(seq)
+seq.clear()
+try {
+    arr[mark("idx", 1)] = bad_val()
+} catch ValueError {
+    seq.append("caught_val")
+}
+io.print(seq)
+seq.clear()
+get_holder().value = mark("attr_val", 33)
+io.print(seq, h.value)
 
 io.print("MODULE STATE PASS")
