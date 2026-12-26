@@ -63,6 +63,7 @@ func emit_class(ctx: Map, cdef: Object, idx: Integer) -> None {
 	emitln(ctx, "        throw Pycp::TypeError(\"parent class of '" + name + "' is not defined\");")
 	emitln(ctx, "    }")
 	emitln(ctx, "    Pycp::Class* cls = Pycp::Class::New(" + cpp_string_literal(name) + ");")
+	emitln(ctx, "    cls->set_defining_module(" + cpp_string_literal(pycp.String(ctx["module"])) + ");")
 	emitln(ctx, "    cls->set_parent(static_cast<Pycp::Class*>(parent_obj));")
 	emitln(ctx, "    { Pycp::Class* par = static_cast<Pycp::Class*>(parent_obj);")
 	emitln(ctx, "      for (const auto& mn : par->get_member_names())")

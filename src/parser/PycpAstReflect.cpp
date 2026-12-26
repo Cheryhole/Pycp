@@ -16,8 +16,7 @@
 
 // 由 Flex/Bison 生成的解析器提供（字符串解析 + 错误计数 + 当前源路径）。
 extern Pycp::Ast::Node* parse(const std::string& src);
-extern int Pycp_parse_error_count;
-extern std::string g_current_source_path;
+extern Pycp::Ast::Node* parse_text(const std::string& src, const std::string& path, int initial_line);
 
 namespace Pycp {
 namespace Ast {
@@ -629,13 +628,8 @@ private:
 } // anonymous namespace
 
 Object* ParseToObjects(const std::string& source, const std::string& filename) {
-	// 与 ModuleLoader::compile_string 一致：复位错误计数与源路径，使
-	// parser/lexer 的报错定位到本次解析的 filename。
-	Pycp_parse_error_count = 0;
-	g_current_source_path = filename;
-
-	Node* ast = parse(source);
-	if (ast == nullptr || Pycp_parse_error_count > 0) {
+	Node* ast = parse_text(source, filename, 1);
+	if (ast == nullptr) {
 		delete ast;
 		throw Pycp::Exception(""); // 词法/语法错误已由 parser 打印
 	}

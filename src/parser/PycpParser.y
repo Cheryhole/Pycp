@@ -46,11 +46,13 @@ extern int Pycp_parse_error_count;
 extern void PycpLexerResetState();
 
 // 解析器串行保护 + 上下文保存/恢复（PARSER-002）：当前 Flex/Bison 生成物
-// 使用全局状态，进程内嵌套/并发解析会互相污染；这里用递归互斥串行化，
-// 并在异常/错误返回时恢复全局源路径、词法错误标志与行号。
+// 使用全局状态，进程内嵌套/并发解析会互相污染；这里用互斥量串行化并显式
+// 拒绝嵌套解析（递归锁会允许重入并让 PycpLexerResetState 破坏外层状态），
+// 同时在异常/错误返回时恢复全局源路径、词法错误标志、行号与错误计数。
 // 完整 Bison pure + Flex reentrant 迁移列为后续工作。
 namespace {
 std::recursive_mutex g_parse_mutex;
+bool g_parse_active = false;
 
 struct ParseContextGuard {
 	// lock 必须先声明：C++ 成员按声明顺序初始化，必须先持锁再读取全局状态。
@@ -58,12 +60,18 @@ struct ParseContextGuard {
 	std::string saved_path;
 	bool saved_lexer_error;
 	int saved_lineno;
+	int saved_error_count;
 
 	ParseContextGuard(const char* new_path, int initial_line, bool reset_errors)
 	    : lock(g_parse_mutex),
 	      saved_path(g_current_source_path),
 	      saved_lexer_error(g_lexer_error),
-	      saved_lineno(Pycplineno) {
+	      saved_lineno(Pycplineno),
+	      saved_error_count(Pycp_parse_error_count) {
+		if (g_parse_active) {
+			throw Pycp::Exception("nested parser invocation is not allowed.");
+		}
+		g_parse_active = true;
 		if (new_path != nullptr) g_current_source_path = new_path;
 		g_lexer_error = false;
 		Pycplineno = initial_line;
@@ -73,6 +81,8 @@ struct ParseContextGuard {
 		g_current_source_path = saved_path;
 		g_lexer_error = saved_lexer_error;
 		Pycplineno = saved_lineno;
+		Pycp_parse_error_count = saved_error_count;
+		g_parse_active = false;
 	}
 	ParseContextGuard(const ParseContextGuard&) = delete;
 	ParseContextGuard& operator=(const ParseContextGuard&) = delete;
@@ -182,7 +192,6 @@ static Pycp::Ast::FunctionExpression* make_func_expr(
 		bool seen_star    = false;  // 已出现 *args 或裸 *
 		bool seen_kw      = false;  // 已出现 **kwargs
 		bool seen_default = false;  // 位置段已出现带默认值的形参
-		std::size_t bare_star_pos = 0;
 		bool has_bare_star = false;
 		bool kwonly_after_bare_star = false;
 		std::unordered_set<std::string> seen_names;
@@ -219,7 +228,6 @@ static Pycp::Ast::FunctionExpression* make_func_expr(
 				}
 				seen_star     = true;
 				has_bare_star = true;
-				bare_star_pos = pv.size();
 				break;
 			case Pycp::Ast::ParamKind::VarKeyword:
 				if (item->default_value != nullptr) {
@@ -2132,7 +2140,7 @@ of_expression: IDENTIFIER KW_OF of_expression {
 		}
 		| primary_expression;
 
-// `try` / `try?` / `try!` 的操作数：标识符、括号表达式、容器字面量 + 后缀链。
+// `try` / `try?` / `try!` 的操作数：标识符、括号表达式、List/FixedList/Map 字面量 + 后缀链。
 // `try {` 恒为 try_statement 的块形式；Map 字面量以 `#{` 起始，可直接作操作数。
 try_operand: try_operand_base {
 			$$ = $1;
@@ -2170,6 +2178,12 @@ try_operand_base: IDENTIFIER {
 		}
 		| LT_FIXEDLIST_BEGIN arguments OP_RBRACKET {
 			$$ = new FixedListLiteral(
+				static_cast<std::vector<Expression*>*>($2),
+				@$.first_line
+			);
+		}
+		| OP_LBRACKET arguments OP_RBRACKET {
+			$$ = new ListLiteral(
 				static_cast<std::vector<Expression*>*>($2),
 				@$.first_line
 			);
@@ -2304,8 +2318,22 @@ Node* parse(const std::string& text){
 	return _final_asttree;
 }
 
+// 带显式源路径的文本解析：调用方无需在锁外写全局源路径/错误计数。
+Node* parse_text(const std::string& text, const std::string& path, int initial_line){
+	Node* _final_asttree = nullptr;
+	ParseContextGuard ctx(path.c_str(), initial_line, true);
+	PycpLexerResetState();
+	ScanBufferGuard buffer(Pycp_scan_string(text.c_str()));
+	Pycpparse(_final_asttree);
+	if (g_lexer_error || Pycp_parse_error_count > 0) {
+		delete _final_asttree;
+		return nullptr;
+	}
+	return _final_asttree;
+}
+
 Node* parsef(const std::string& path){
-	ParseContextGuard ctx(path.c_str(), 1, false);
+	ParseContextGuard ctx(path.c_str(), 1, true);
 
 	std::ifstream file(path);
 	if (!file) {
@@ -2330,7 +2358,17 @@ Node* parsef(const std::string& path){
 		return nullptr;
 	}
 
-	return parse(processed);
+	// 与 parse() 共享同一 ParseContextGuard：不再次进入 parse()，
+	// 避免全局 Flex/Bison 状态被嵌套重置。
+	PycpLexerResetState();
+	Node* _final_asttree = nullptr;
+	ScanBufferGuard buffer(Pycp_scan_string(processed.c_str()));
+	Pycpparse(_final_asttree);
+	if (g_lexer_error || Pycp_parse_error_count > 0) {
+		delete _final_asttree;
+		return nullptr;
+	}
+	return _final_asttree;
 }
 
 // 单语句解析 ABI（REPL 逐条执行 / 外部复用）。
@@ -2338,9 +2376,8 @@ Node* parsef(const std::string& path){
 // （可能跨多行，如类/函数/列表定义），整体作为一个解析单元返回。
 // 实现上复用整段解析（parse），将 buffer 解析为 Program；REPL 的续行
 // 启发式已保证 buffer 在调用本函数时是完整的单条语句单元。
-// 注意：调用方需自行在调用前重置 Pycp_parse_error_count 与
-// g_current_source_path（见 ModuleLoader::compile_statement），本函数与
-// parse() 对称地重置词法错误标志与词法状态。
+// ParseContextGuard 统一保存/恢复全局源路径、错误计数与词法状态；
+// 调用方无需在锁外手动重置这些全局量。
 Node* parse_statement(const std::string& text, int initial_line){
 	Node* _final_asttree = nullptr;
 	ParseContextGuard ctx(nullptr, initial_line, true);

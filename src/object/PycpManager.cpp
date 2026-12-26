@@ -13,6 +13,8 @@
 #include "abi/PycpNativeExt.hpp"
 
 #include <atomic>
+#include <mutex>
+#include <vector>
 
 namespace Pycp {
 
@@ -23,7 +25,11 @@ void RegisterFrontend();
 #endif
 
 namespace {
-	std::atomic<bool> g_initialized{false};
+	// Runtime 生命周期状态机：Finalize 在不可逆清理前取得 Finalizing 权限，
+	// 避免重入/并发 Finalize 或 GC Collecting 阶段留下「已初始化但已部分清理」。
+	enum class RuntimeState { Uninitialized, Initializing, Initialized, Finalizing };
+	std::mutex g_state_mutex;
+	RuntimeState g_state = RuntimeState::Uninitialized;
 	// 全局默认 Object 单例：`let x`（省略初值）的绑定值。
 	Object* g_default_object = nullptr;
 }
@@ -33,36 +39,61 @@ Object* DefaultObject(){
 }
 
 void Initialize(){
-	// 幂等保护：重复调用直接返回
-	if (g_initialized.exchange(true)) return;
+	{
+		std::lock_guard<std::mutex> lock(g_state_mutex);
+		if (g_state != RuntimeState::Uninitialized) return;
+		g_state = RuntimeState::Initializing;
+	}
 
-	// 分层初始化顺序（修正原 None 早于 Integer 的 bug）
-	None::Initialize();      // 常驻 None 实例（内部 lazy 触发 Integer 池亦可）
-	Integer::Initialize();   // 小整数池（PERMANENT + root）
-	Boolean::Initialize();   // 常驻 True/False 实例（依赖 Integer 池）
-	Float::Initialize();     // 浮点类型（无常驻池，预留钩子）
-	Decimal::Initialize();   // 精确小数类型（mpdecimal 无需全局初始化）
-	String::Initialize();    // 预留：字符串驻留表等
-	Ellipsis::Initialize();  // `...` 常驻单例（持有 String 文本）
-	Function::Initialize();  // 内建函数（print 等）
+	// 记录已完成的初始化步骤；任一步骤抛异常时按逆序回滚。
+	std::vector<void(*)()> done;
+	auto step = [&](void (*init_fn)(), void (*fini_fn)()) {
+		init_fn();
+		done.push_back(fini_fn);
+	};
+	try {
+		// 分层初始化顺序（修正原 None 早于 Integer 的 bug）
+		step(None::Initialize, None::Finalize);
+		step(Integer::Initialize, Integer::Finalize);
+		step(Boolean::Initialize, Boolean::Finalize);
+		step(Float::Initialize, Float::Finalize);
+		step(Decimal::Initialize, Decimal::Finalize);
+		step(String::Initialize, String::Finalize);
+		step(Ellipsis::Initialize, Ellipsis::Finalize);
+		step(Function::Initialize, Function::Finalize);
 
-	// 全局默认 Object 单例：`let x` 省略初值时的绑定值（PERMANENT + root）。
-	g_default_object = New<Object>("Object");
-	g_default_object->_set_gc_flags(g_default_object->_gc_flags() | GCFlag::PERMANENT);
-	GC::AddRoot(g_default_object);
+		// 全局默认 Object 单例：`let x` 省略初值时的绑定值（PERMANENT + root）。
+		g_default_object = New<Object>("Object");
+		g_default_object->_set_gc_flags(g_default_object->_gc_flags() | GCFlag::PERMANENT);
+		GC::AddRoot(g_default_object);
 
-	// 将 None 实例登记为根（已在 None::Initialize 内完成 AddRoot）
-
-	// 运行时自包含（前端并入运行时库）时，自动注册源码解析/编译/执行钩子，
-	// 使 ast.parse / bytecode.compile / exec / import .pycp 在 AOT 产物中可用。
-	// 仅做几次 std::atomic 赋值，无热路径开销。
 #ifdef PYCP_WITH_FRONTEND
-	RegisterFrontend();
+		RegisterFrontend();
 #endif
+	} catch (...) {
+		if (g_default_object != nullptr) {
+			GC::RemoveRoot(g_default_object);
+			Decref(g_default_object);
+			g_default_object = nullptr;
+		}
+		for (auto it = done.rbegin(); it != done.rend(); ++it) (*it)();
+		std::lock_guard<std::mutex> lock(g_state_mutex);
+		g_state = RuntimeState::Uninitialized;
+		throw;
+	}
+	std::lock_guard<std::mutex> lock(g_state_mutex);
+	g_state = RuntimeState::Initialized;
 }
 
 void Finalize(){
-	if (!g_initialized.exchange(false)) return;
+	{
+		std::lock_guard<std::mutex> lock(g_state_mutex);
+		if (g_state != RuntimeState::Initialized) return;
+		// GC 非 Idle 时拒绝终结：此时不执行任何不可逆清理，
+		// 待阶段结束后调用方可安全重试。
+		if (!GC::IsIdle()) return;
+		g_state = RuntimeState::Finalizing;
+	}
 
 	// 注意顺序：必须先回收对象再关闭原生扩展。原生扩展（io/Pycp.so）里的
 	// 对象（File 等）其方法实现位于动态库，若先 dlclose 再 GC::Collect，
@@ -77,9 +108,7 @@ void Finalize(){
 	// Finalize 期间禁止递归进入 GC（析构/扩展关闭回调可能再次调用 Collect）。
 	GC::PhaseGuard finalizing(GC::Phase::Finalizing);
 	if (!finalizing.entered()) {
-		// 当前处于 GC Collecting/Finalizing 等非 Idle 阶段：拒绝卸载原生扩展等
-		// 资源，并恢复初始化标志，待阶段结束后可安全重试。
-		g_initialized.store(true);
+		// 正常路径已预检 IsIdle；若仍无法进入，保持 Finalizing 避免半销毁后复用。
 		return;
 	}
 
@@ -102,6 +131,10 @@ void Finalize(){
 	}
 
 	None::Finalize();
+	{
+		std::lock_guard<std::mutex> lock(g_state_mutex);
+		g_state = RuntimeState::Uninitialized;
+	}
 }
 
 } // namespace Pycp

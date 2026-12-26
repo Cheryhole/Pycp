@@ -134,7 +134,7 @@ func emit_expr_body(ctx: Map, e: Object, indent: String, locals_: Map) -> String
 		return tmp
 	}
 	if (t == "FixedListLiteral") {
-		// `f[...]`：与 VM 同构降级——先构造临时 List，再经 pycp.FixedList
+		// `#[...]`：与 VM 同构降级——先构造临时 List，再经 pycp.FixedList
 		// 转换为不可变 FixedList。g_pycp 由 emit_module 初始化并带空指针检查。
 		let tmp = next_temp(ctx)
 		emitln(ctx, indent + "Pycp::Object* " + tmp + " = __scope.own(Pycp::List::New());")

@@ -58,6 +58,8 @@ PYCP_API Class* LookupObjectClass();                            // Borrowed
 class PYCP_API Class : public Object {
 private:
 	std::string name_;
+	// 定义该类的模块路径（VM 用 source_path，AOT 用模块名）；用于异常点分路径严格匹配。
+	std::string defining_module_;
 	// 父类（单继承，无父类时为 nullptr）。
 	Class* parent_;
 	// 成员变量名（类定义中声明的顺序）。
@@ -89,6 +91,9 @@ public:
 
 	Class* get_parent() const { return parent_; }
 	void set_parent(Class* parent);
+
+	const std::string& defining_module() const { return defining_module_; }
+	void set_defining_module(const std::string& path) { defining_module_ = path; }
 
 	const std::vector<std::string>& get_member_names() const { return member_names_; }
 	void add_member_name(const std::string& name);

@@ -244,6 +244,40 @@ int main() {
 		badlocals.code_objects[0].names.push_back("x");
 		check(deserialize_throws(Serialize(badlocals)), "local name/slot mismatch rejected");
 
+		// 栈/控制流验证（Verifier）：下溢、汇合点栈深不一致、CALL_KW 负操作数、
+		// 异常处理器未配对、MATCH_EXCEPT 越界使用。
+		BC::Module underflow = base_module();
+		underflow.code_objects[0].code = {
+			{ Op::POP_TOP, 0 }, { Op::HALT, 0 },
+		};
+		check(deserialize_throws(Serialize(underflow)), "stack underflow rejected");
+
+		BC::Module badmerge = base_module();
+		badmerge.code_objects[0].code = {
+			{ Op::LOAD_TRUE, 0 }, { Op::JUMP_IF_FALSE, 2 },
+			{ Op::LOAD_TRUE, 0 }, { Op::HALT, 0 },
+		};
+		check(deserialize_throws(Serialize(badmerge)), "inconsistent merge stack rejected");
+
+		BC::Module badcallkw = base_module();
+		badcallkw.code_objects[0].code = {
+			{ Op::CALL_KW, -1 }, { Op::HALT, 0 },
+		};
+		check(deserialize_throws(Serialize(badcallkw)), "negative CALL_KW operand rejected");
+
+		BC::Module badhandler = base_module();
+		badhandler.code_objects[0].code = {
+			{ Op::POP_HANDLER, 0 }, { Op::HALT, 0 },
+		};
+		check(deserialize_throws(Serialize(badhandler)), "unmatched POP_HANDLER rejected");
+
+		BC::Module badmatch = base_module();
+		badmatch.symtab.push_back("ValueError");
+		badmatch.code_objects[0].code = {
+			{ Op::MATCH_EXCEPT, 0 }, { Op::HALT, 0 },
+		};
+		check(deserialize_throws(Serialize(badmatch)), "MATCH_EXCEPT outside handler rejected");
+
 		BC::Module badconst = base_module();
 		Constant good_str;
 		good_str.kind = ConstKind::STRING;

@@ -45,37 +45,55 @@ void copy_str(char* dst, size_t cap, const char* src) {
 	dst[cap - 1] = '\0';
 }
 
+/* 固定缓冲前缀匹配：OOM 路径下不分配 std::string。 */
+bool starts_with(const char* s, const char* prefix) {
+	if (s == nullptr || prefix == nullptr) return false;
+	while (*prefix != '\0') {
+		if (*s != *prefix) return false;
+		++s;
+		++prefix;
+	}
+	return true;
+}
+
 /* 异常类 -> 错误码。按「最具体优先」排列。 */
-PycpStatus classify(const Pycp::Exception& e) {
-	const std::string w = e.what();
-	if (w.rfind("TypeError:", 0) == 0) return PYCP_ERR_TYPE;
-	if (w.rfind("NameError:", 0) == 0) return PYCP_ERR_NAME;
-	if (w.rfind("AttributeError:", 0) == 0) return PYCP_ERR_ATTRIBUTE;
-	if (w.rfind("ImportError:", 0) == 0) return PYCP_ERR_IMPORT;
-	if (w.rfind("SyntaxError:", 0) == 0) return PYCP_ERR_SYNTAX;
-	if (w.rfind("IOError:", 0) == 0) return PYCP_ERR_IO;
-	if (w.rfind("FileNotFoundError:", 0) == 0) return PYCP_ERR_FILE_NOT_FOUND;
-	if (w.rfind("IndexError:", 0) == 0 || w.rfind("KeyError:", 0) == 0) return PYCP_ERR_INDEX;
-	if (w.rfind("ValueError:", 0) == 0 || w.rfind("BytecodeError:", 0) == 0) return PYCP_ERR_VALUE;
-	if (w.rfind("MatchError:", 0) == 0) return PYCP_ERR_MATCH;
-	if (w.rfind("StopIteration:", 0) == 0) return PYCP_ERR_STOP_ITERATION;
+PycpStatus classify(const Pycp::Exception& e) noexcept {
+	const char* w = e.what();
+	if (starts_with(w, "TypeError:")) return PYCP_ERR_TYPE;
+	if (starts_with(w, "NameError:")) return PYCP_ERR_NAME;
+	if (starts_with(w, "AttributeError:")) return PYCP_ERR_ATTRIBUTE;
+	if (starts_with(w, "ImportError:")) return PYCP_ERR_IMPORT;
+	if (starts_with(w, "SyntaxError:")) return PYCP_ERR_SYNTAX;
+	if (starts_with(w, "IOError:")) return PYCP_ERR_IO;
+	if (starts_with(w, "FileNotFoundError:")) return PYCP_ERR_FILE_NOT_FOUND;
+	if (starts_with(w, "IndexError:") || starts_with(w, "KeyError:")) return PYCP_ERR_INDEX;
+	if (starts_with(w, "ValueError:") || starts_with(w, "BytecodeError:")) return PYCP_ERR_VALUE;
+	if (starts_with(w, "MatchError:")) return PYCP_ERR_MATCH;
+	if (starts_with(w, "StopIteration:")) return PYCP_ERR_STOP_ITERATION;
 	return PYCP_ERR_RUNTIME;
 }
 
-/* 从 "TypeError: xxx" 中拆出类名与消息（不含前缀）。 */
-void split_what(const std::string& w, char* type_out, char* msg_out, size_t cap) {
-	const size_t colon = w.find(':');
-	if (colon == std::string::npos) {
+/* 从 "TypeError: xxx" 中拆出类名与消息（不含前缀），不分配内存。 */
+void split_what(const char* w, char* type_out, char* msg_out, size_t cap) noexcept {
+	const char* colon = w != nullptr ? std::strchr(w, ':') : nullptr;
+	if (colon == nullptr) {
 		copy_str(type_out, cap, "Exception");
-		copy_str(msg_out, cap, w.c_str());
+		copy_str(msg_out, cap, w);
 		return;
 	}
-	copy_str(type_out, cap, w.substr(0, colon).c_str());
-	const size_t start = (colon + 1 < w.size() && w[colon + 1] == ' ') ? colon + 2 : colon + 1;
-	copy_str(msg_out, cap, w.substr(start).c_str());
+	const size_t n = static_cast<size_t>(colon - w);
+	if (n < PYCP_ERROR_STR_SIZE) {
+		std::memcpy(type_out, w, n);
+		type_out[n] = '\0';
+	} else {
+		copy_str(type_out, cap, "Exception");
+	}
+	const char* msg = colon + 1;
+	if (*msg == ' ') ++msg;
+	copy_str(msg_out, cap, msg);
 }
 
-Pycp_Result make_error(const Pycp::Exception& e) {
+Pycp_Result make_error(const Pycp::Exception& e) noexcept {
 	Pycp_Result r;
 	std::memset(&r, 0, sizeof(r));
 	r.code = classify(e);
@@ -86,7 +104,7 @@ Pycp_Result make_error(const Pycp::Exception& e) {
 	return r;
 }
 
-Pycp_Result make_error(PycpStatus code, const char* type, const char* msg) {
+Pycp_Result make_error(PycpStatus code, const char* type, const char* msg) noexcept {
 	Pycp_Result r;
 	std::memset(&r, 0, sizeof(r));
 	r.code = code;
@@ -95,6 +113,27 @@ Pycp_Result make_error(PycpStatus code, const char* type, const char* msg) {
 	copy_str(r.error.message, PYCP_ERROR_STR_SIZE, msg);
 	r.error.line = -1;
 	return r;
+}
+
+/* InitializeEx / FinalizeEx 保存最近一次失败状态，供旧 void 入口的调用方观察。 */
+PycpError g_last_error = {};
+void record_last_error(const Pycp_Result& r) noexcept {
+	if (r.code == PYCP_OK) {
+		std::memset(&g_last_error, 0, sizeof(g_last_error));
+	} else {
+		g_last_error = r.error;
+	}
+}
+
+Object* require_handle(PycpHandle h) {
+	Object* p = from_handle(h);
+	if (p == nullptr) throw Pycp::TypeError("null object handle.");
+	return p;
+}
+
+void check_argv(PycpHandle* argv, size_t argc) {
+	if (argc > 0 && argv == nullptr) throw Pycp::ValueError("null argv with non-zero argc.");
+	for (size_t i = 0; i < argc; ++i) require_handle(argv[i]);
 }
 
 /* 统一异常边界：包裹所有可能抛 C++ 异常的操作。 */
@@ -123,68 +162,115 @@ Pycp_Result guard(F&& fn) noexcept {
 extern "C" {
 
 /* ---- Result 工具 ---- */
-int PycpCAPI_IsOk(const Pycp_Result* result) {
+int PycpCAPI_IsOk(const Pycp_Result* result) noexcept {
 	return result != nullptr && result->code == PYCP_OK;
 }
 
-void PycpCAPI_Discard(Pycp_Result* result) {
+void PycpCAPI_Discard(Pycp_Result* result) noexcept {
 	if (result == nullptr) return;
-	if (result->value != nullptr) {
-		Pycp::Decref(from_handle(result->value));
-		result->value = nullptr;
+	try {
+		if (result->value != nullptr) {
+			Pycp::Decref(from_handle(result->value));
+		}
+	} catch (...) {
+		/* void 入口不跨 C 边界抛异常。 */
 	}
+	result->value = nullptr;
 	result->code = PYCP_OK;
 }
 
-const char* PycpCAPI_ErrorMessage(const Pycp_Result* result) {
+const char* PycpCAPI_ErrorMessage(const Pycp_Result* result) noexcept {
 	if (result == nullptr || result->code == PYCP_OK) return "";
 	return result->error.message;
 }
 
 /* ---- 生命周期（no-throw：C++ 异常不得跨 C ABI 边界） ---- */
-void PycpCAPI_Initialize(void) { try { Pycp::Initialize(); } catch (...) {} }
-void PycpCAPI_Finalize(void) { try { Pycp::Finalize(); } catch (...) {} }
+Pycp_Result PycpCAPI_InitializeEx(void) noexcept {
+	try {
+		Pycp::Initialize();
+		Pycp_Result ok = make_error(PYCP_OK, "", "");
+		record_last_error(ok);
+		return ok;
+	} catch (const Pycp::Exception& e) {
+		Pycp_Result r = make_error(e);
+		record_last_error(r);
+		return r;
+	} catch (const std::exception& e) {
+		Pycp_Result r = make_error(PYCP_ERR_RUNTIME, "std::exception", e.what());
+		record_last_error(r);
+		return r;
+	} catch (...) {
+		Pycp_Result r = make_error(PYCP_ERR_RUNTIME, "Exception", "unknown C++ exception");
+		record_last_error(r);
+		return r;
+	}
+}
+
+Pycp_Result PycpCAPI_FinalizeEx(void) noexcept {
+	try {
+		Pycp::Finalize();
+		Pycp_Result ok = make_error(PYCP_OK, "", "");
+		record_last_error(ok);
+		return ok;
+	} catch (const Pycp::Exception& e) {
+		Pycp_Result r = make_error(e);
+		record_last_error(r);
+		return r;
+	} catch (const std::exception& e) {
+		Pycp_Result r = make_error(PYCP_ERR_RUNTIME, "std::exception", e.what());
+		record_last_error(r);
+		return r;
+	} catch (...) {
+		Pycp_Result r = make_error(PYCP_ERR_RUNTIME, "Exception", "unknown C++ exception");
+		record_last_error(r);
+		return r;
+	}
+}
+
+const PycpError* PycpCAPI_LastError(void) noexcept { return &g_last_error; }
+void PycpCAPI_Initialize(void) noexcept { PycpCAPI_InitializeEx(); }
+void PycpCAPI_Finalize(void) noexcept { PycpCAPI_FinalizeEx(); }
 
 /* ---- 引用计数与 GC ---- */
-void PycpCAPI_Incref(PycpHandle h) { try { Pycp::Incref(from_handle(h)); } catch (...) {} }
-void PycpCAPI_Decref(PycpHandle h) { try { Pycp::Decref(from_handle(h)); } catch (...) {} }
-void PycpCAPI_GC_Track(PycpHandle h) { try { Pycp::GC::Track(from_handle(h)); } catch (...) {} }
-void PycpCAPI_GC_Untrack(PycpHandle h) { try { Pycp::GC::Untrack(from_handle(h)); } catch (...) {} }
-void PycpCAPI_GC_AddRoot(PycpHandle h) { try { Pycp::GC::AddRoot(from_handle(h)); } catch (...) {} }
-void PycpCAPI_GC_RemoveRoot(PycpHandle h) { try { Pycp::GC::RemoveRoot(from_handle(h)); } catch (...) {} }
-void PycpCAPI_GC_Collect(void) { try { Pycp::GC::Collect(); } catch (...) {} }
-size_t PycpCAPI_GC_LiveCount(void) { try { return Pycp::GC::LiveCount(); } catch (...) { return 0; } }
+void PycpCAPI_Incref(PycpHandle h) noexcept { try { Pycp::Incref(from_handle(h)); } catch (...) {} }
+void PycpCAPI_Decref(PycpHandle h) noexcept { try { Pycp::Decref(from_handle(h)); } catch (...) {} }
+void PycpCAPI_GC_Track(PycpHandle h) noexcept { try { Pycp::GC::Track(from_handle(h)); } catch (...) {} }
+void PycpCAPI_GC_Untrack(PycpHandle h) noexcept { try { Pycp::GC::Untrack(from_handle(h)); } catch (...) {} }
+void PycpCAPI_GC_AddRoot(PycpHandle h) noexcept { try { Pycp::GC::AddRoot(from_handle(h)); } catch (...) {} }
+void PycpCAPI_GC_RemoveRoot(PycpHandle h) noexcept { try { Pycp::GC::RemoveRoot(from_handle(h)); } catch (...) {} }
+void PycpCAPI_GC_Collect(void) noexcept { try { Pycp::GC::Collect(); } catch (...) {} }
+size_t PycpCAPI_GC_LiveCount(void) noexcept { try { return Pycp::GC::LiveCount(); } catch (...) { return 0; } }
 
 /* ---- 工厂 ---- */
-Pycp_Result PycpCAPI_Integer(long long value) {
+Pycp_Result PycpCAPI_Integer(long long value) noexcept {
 	return guard([&]() { return Pycp::Integer::FromLong(value); });
 }
-Pycp_Result PycpCAPI_Float(double value) {
+Pycp_Result PycpCAPI_Float(double value) noexcept {
 	return guard([&]() { return static_cast<Object*>(Pycp::Float::FromDouble(value)); });
 }
-Pycp_Result PycpCAPI_String(const char* utf8) {
+Pycp_Result PycpCAPI_String(const char* utf8) noexcept {
 	if (utf8 == nullptr) return make_error(PYCP_ERR_VALUE, "ValueError", "null string pointer");
 	return guard([&]() { return static_cast<Object*>(Pycp::String::FromCString(utf8)); });
 }
-Pycp_Result PycpCAPI_None(void) {
+Pycp_Result PycpCAPI_None(void) noexcept {
 	return guard([]() { return static_cast<Object*>(Pycp::None::instance); });
 }
-Pycp_Result PycpCAPI_Boolean(int truthy) {
+Pycp_Result PycpCAPI_Boolean(int truthy) noexcept {
 	return guard([&]() {
 		return static_cast<Object*>(truthy ? Pycp::Boolean::True() : Pycp::Boolean::False());
 	});
 }
-Pycp_Result PycpCAPI_List(void) {
+Pycp_Result PycpCAPI_List(void) noexcept {
 	return guard([]() { return static_cast<Object*>(Pycp::List::New()); });
 }
-Pycp_Result PycpCAPI_Map(void) {
+Pycp_Result PycpCAPI_Map(void) noexcept {
 	return guard([]() { return static_cast<Object*>(Pycp::Map::New()); });
 }
 
 /* ---- 运算 ---- */
 #define PYCP_CAPI_BINARY(name, abi) \
-	Pycp_Result PycpCAPI_##name(PycpHandle lhs, PycpHandle rhs) { \
-		return guard([&]() { return Pycp::abi(from_handle(lhs), from_handle(rhs)); }); \
+	Pycp_Result PycpCAPI_##name(PycpHandle lhs, PycpHandle rhs) noexcept { \
+		return guard([&]() { return Pycp::abi(require_handle(lhs), require_handle(rhs)); }); \
 	}
 
 PYCP_CAPI_BINARY(Add, Add)
@@ -200,16 +286,16 @@ PYCP_CAPI_BINARY(BitAnd, BitAnd)
 
 #undef PYCP_CAPI_BINARY
 
-Pycp_Result PycpCAPI_Compare(PycpHandle lhs, PycpHandle rhs, int op) {
-	return guard([&]() { return Pycp::Compare(from_handle(lhs), from_handle(rhs), op); });
+Pycp_Result PycpCAPI_Compare(PycpHandle lhs, PycpHandle rhs, int op) noexcept {
+	return guard([&]() { return Pycp::Compare(require_handle(lhs), require_handle(rhs), op); });
 }
-Pycp_Result PycpCAPI_Contains(PycpHandle container, PycpHandle value) {
-	return guard([&]() { return Pycp::Contains(from_handle(container), from_handle(value)); });
+Pycp_Result PycpCAPI_Contains(PycpHandle container, PycpHandle value) noexcept {
+	return guard([&]() { return Pycp::Contains(require_handle(container), require_handle(value)); });
 }
-Pycp_Result PycpCAPI_Not(PycpHandle value) {
-	return guard([&]() { return Pycp::Not(from_handle(value)); });
+Pycp_Result PycpCAPI_Not(PycpHandle value) noexcept {
+	return guard([&]() { return Pycp::Not(require_handle(value)); });
 }
-int PycpCAPI_IsFalse(PycpHandle value) {
+int PycpCAPI_IsFalse(PycpHandle value) noexcept {
 	/* IsFalse 走 __boolean__ 理论上可抛，但 CAPI 约定不抛：异常返回 1（视为假）。 */
 	try {
 		return Pycp::IsFalse(from_handle(value)) ? 1 : 0;
@@ -219,9 +305,10 @@ int PycpCAPI_IsFalse(PycpHandle value) {
 }
 
 /* ---- 调用 ---- */
-Pycp_Result PycpCAPI_Call(PycpHandle callable, PycpHandle* argv, size_t argc) {
+Pycp_Result PycpCAPI_Call(PycpHandle callable, PycpHandle* argv, size_t argc) noexcept {
 	return guard([&]() {
-		::Pycp::Object* target = from_handle(callable);
+		::Pycp::Object* target = require_handle(callable);
+		check_argv(argv, argc);
 		if (::Pycp::Class* cls = dynamic_cast<::Pycp::Class*>(target)) {
 			return cls->instantiate(reinterpret_cast<::Pycp::Object**>(argv), argc);
 		}
@@ -229,20 +316,23 @@ Pycp_Result PycpCAPI_Call(PycpHandle callable, PycpHandle* argv, size_t argc) {
 	});
 }
 Pycp_Result PycpCAPI_CallKw(PycpHandle callable, PycpHandle* argv,
-                            size_t argc, PycpHandle kwargs) {
+                            size_t argc, PycpHandle kwargs) noexcept {
 	return guard([&]() {
-		return Pycp::CallKw(from_handle(callable),
-		                    reinterpret_cast<Object**>(argv), argc,
-		                    static_cast<Pycp::Map*>(from_handle(kwargs)));
+		::Pycp::Object* target = require_handle(callable);
+		check_argv(argv, argc);
+		Pycp::Map* kw = dynamic_cast<Pycp::Map*>(require_handle(kwargs));
+		if (kw == nullptr) throw Pycp::TypeError("kwargs handle must be a Map.");
+		return Pycp::CallKw(target,
+		                    reinterpret_cast<Object**>(argv), argc, kw);
 	});
 }
 
 /* ---- 属性 / 下标 ---- */
-Pycp_Result PycpCAPI_GetAttr(PycpHandle obj, const char* name) {
+Pycp_Result PycpCAPI_GetAttr(PycpHandle obj, const char* name) noexcept {
 	if (name == nullptr) return make_error(PYCP_ERR_VALUE, "ValueError", "null attribute name");
 	return guard([&]() { return Pycp::GetAttr(from_handle(obj), std::string(name)); });
 }
-void PycpCAPI_SetAttr(PycpHandle obj, const char* name, PycpHandle value) {
+void PycpCAPI_SetAttr(PycpHandle obj, const char* name, PycpHandle value) noexcept {
 	if (name == nullptr) return;
 	try {
 		Pycp::SetAttr(from_handle(obj), std::string(name), from_handle(value));
@@ -250,48 +340,55 @@ void PycpCAPI_SetAttr(PycpHandle obj, const char* name, PycpHandle value) {
 		/* C void 入口无法返回错误：与旧 PYCP_SetAttr 一致，静默忽略。 */
 	}
 }
-Pycp_Result PycpCAPI_GetItem(PycpHandle obj, PycpHandle key) {
+Pycp_Result PycpCAPI_GetItem(PycpHandle obj, PycpHandle key) noexcept {
 	return guard([&]() { return Pycp::GetItem(from_handle(obj), from_handle(key)); });
 }
-Pycp_Result PycpCAPI_SetItem(PycpHandle obj, PycpHandle key, PycpHandle value) {
+Pycp_Result PycpCAPI_SetItem(PycpHandle obj, PycpHandle key, PycpHandle value) noexcept {
 	return guard([&]() { return Pycp::SetItem(from_handle(obj), from_handle(key), from_handle(value)); });
 }
 
 /* ---- 迭代协议 ---- */
-Pycp_Result PycpCAPI_Iterator(PycpHandle obj) {
-	return guard([&]() { return from_handle(obj)->__iterator__(); });
+Pycp_Result PycpCAPI_Iterator(PycpHandle obj) noexcept {
+	return guard([&]() { return require_handle(obj)->__iterator__(); });
 }
-Pycp_Result PycpCAPI_Next(PycpHandle iterator) {
-	return guard([&]() { return from_handle(iterator)->__next__(); });
+Pycp_Result PycpCAPI_Next(PycpHandle iterator) noexcept {
+	return guard([&]() { return require_handle(iterator)->__next__(); });
 }
 
 /* ---- 模块 ---- */
-Pycp_Result PycpCAPI_ImportModule(const char* name) {
+Pycp_Result PycpCAPI_ImportModule(const char* name) noexcept {
 	if (name == nullptr) return make_error(PYCP_ERR_VALUE, "ValueError", "null module name");
 	return guard([&]() { return static_cast<Object*>(Pycp::ImportModule(std::string(name))); });
 }
-void PycpCAPI_SetModuleSearchDir(const char* dir) {
+void PycpCAPI_SetModuleSearchDir(const char* dir) noexcept {
 	if (dir == nullptr) return;
-	Pycp::SetModuleSearchDir(std::string(dir));
+	try { Pycp::SetModuleSearchDir(std::string(dir)); } catch (...) {}
 }
 
 /* ---- 执行环境 ---- */
 inline Pycp::BC::Environment* env_from(PycpEnvHandle h) {
 	return reinterpret_cast<Pycp::BC::Environment*>(h);
 }
-PycpEnvHandle PycpCAPI_Env_New(void) {
-	return reinterpret_cast<PycpEnvHandle>(Pycp::Env::New());
+PycpEnvHandle PycpCAPI_Env_New(void) noexcept {
+	try {
+		return reinterpret_cast<PycpEnvHandle>(Pycp::Env::New());
+	} catch (...) {
+		return nullptr;
+	}
 }
-void PycpCAPI_Env_Free(PycpEnvHandle h) {
-	Pycp::Env::Free(env_from(h));
+void PycpCAPI_Env_Free(PycpEnvHandle h) noexcept {
+	try { Pycp::Env::Free(env_from(h)); } catch (...) {}
 }
-Pycp_Result PycpCAPI_Env_Lookup(PycpEnvHandle env, const char* name) {
+Pycp_Result PycpCAPI_Env_Lookup(PycpEnvHandle env, const char* name) noexcept {
 	if (name == nullptr) return make_error(PYCP_ERR_VALUE, "ValueError", "null variable name");
 	return guard([&]() { return Pycp::Env::Lookup(env_from(env), std::string(name)); });
 }
-void PycpCAPI_Env_Store(PycpEnvHandle env, const char* name, PycpHandle value) {
-	if (name == nullptr) return;
+void PycpCAPI_Env_Store(PycpEnvHandle env, const char* name, PycpHandle value) noexcept {
 	try {
+		if (name == nullptr) {
+			if (value != nullptr) Pycp::Decref(from_handle(value));
+			return;
+		}
 		Pycp::Env::Store(env_from(env), std::string(name), from_handle(value));
 	} catch (...) {
 		/* void 入口与旧 PYCP_SetAttr 一致：不跨 C 边界抛异常。 */

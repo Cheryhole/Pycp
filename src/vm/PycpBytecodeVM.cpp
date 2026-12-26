@@ -1032,6 +1032,7 @@ Object* VM::execute(CodeObject* co,
 				const ClassDef& cdef = module_->classes[cidx];
 
 				Class* cls = New<Class>(cdef.name);
+				cls->set_defining_module(module_->source_path);
 
 				// 继承：查找父类，复制其成员与方法（子类同名覆盖）。
 				// 未显式 inherits 时默认自动继承 pycp.Object（对齐 Python object）。

@@ -37,6 +37,13 @@ extern "C" {
 	#define PYCP_CAPI_EXPORT __attribute__((visibility("default")))
 #endif
 
+/* 所有导出入口在 C++ 侧均为 noexcept；C 侧为空宏。 */
+#ifdef __cplusplus
+	#define PYCP_CAPI_NOEXCEPT noexcept
+#else
+	#define PYCP_CAPI_NOEXCEPT
+#endif
+
 /* ---- 不透明句柄 ---- */
 typedef struct PycpObjectHandle* PycpHandle;
 /* 执行环境不是 Object，使用独立的不透明句柄。 */
@@ -79,75 +86,78 @@ typedef struct {
 } Pycp_Result;
 
 /* ---- Result 工具 ---- */
-PYCP_CAPI_EXPORT int PycpCAPI_IsOk(const Pycp_Result* result);
-PYCP_CAPI_EXPORT void PycpCAPI_Discard(Pycp_Result* result);  /* 释放 value 并清零 */
-PYCP_CAPI_EXPORT const char* PycpCAPI_ErrorMessage(const Pycp_Result* result);
+PYCP_CAPI_EXPORT int PycpCAPI_IsOk(const Pycp_Result* result) PYCP_CAPI_NOEXCEPT;
+PYCP_CAPI_EXPORT void PycpCAPI_Discard(Pycp_Result* result) PYCP_CAPI_NOEXCEPT;  /* 释放 value 并清零 */
+PYCP_CAPI_EXPORT const char* PycpCAPI_ErrorMessage(const Pycp_Result* result) PYCP_CAPI_NOEXCEPT;
 
 /* ---- 生命周期 ---- */
-PYCP_CAPI_EXPORT void PycpCAPI_Initialize(void);
-PYCP_CAPI_EXPORT void PycpCAPI_Finalize(void);
+PYCP_CAPI_EXPORT Pycp_Result PycpCAPI_InitializeEx(void) PYCP_CAPI_NOEXCEPT;
+PYCP_CAPI_EXPORT Pycp_Result PycpCAPI_FinalizeEx(void) PYCP_CAPI_NOEXCEPT;
+PYCP_CAPI_EXPORT const PycpError* PycpCAPI_LastError(void) PYCP_CAPI_NOEXCEPT;
+PYCP_CAPI_EXPORT void PycpCAPI_Initialize(void) PYCP_CAPI_NOEXCEPT;
+PYCP_CAPI_EXPORT void PycpCAPI_Finalize(void) PYCP_CAPI_NOEXCEPT;
 
 /* ---- 引用计数与 GC（入参 Borrowed） ---- */
-PYCP_CAPI_EXPORT void PycpCAPI_Incref(PycpHandle h);
-PYCP_CAPI_EXPORT void PycpCAPI_Decref(PycpHandle h);
-PYCP_CAPI_EXPORT void PycpCAPI_GC_Track(PycpHandle h);
-PYCP_CAPI_EXPORT void PycpCAPI_GC_Untrack(PycpHandle h);
-PYCP_CAPI_EXPORT void PycpCAPI_GC_AddRoot(PycpHandle h);
-PYCP_CAPI_EXPORT void PycpCAPI_GC_RemoveRoot(PycpHandle h);
-PYCP_CAPI_EXPORT void PycpCAPI_GC_Collect(void);
-PYCP_CAPI_EXPORT size_t PycpCAPI_GC_LiveCount(void);
+PYCP_CAPI_EXPORT void PycpCAPI_Incref(PycpHandle h) PYCP_CAPI_NOEXCEPT;
+PYCP_CAPI_EXPORT void PycpCAPI_Decref(PycpHandle h) PYCP_CAPI_NOEXCEPT;
+PYCP_CAPI_EXPORT void PycpCAPI_GC_Track(PycpHandle h) PYCP_CAPI_NOEXCEPT;
+PYCP_CAPI_EXPORT void PycpCAPI_GC_Untrack(PycpHandle h) PYCP_CAPI_NOEXCEPT;
+PYCP_CAPI_EXPORT void PycpCAPI_GC_AddRoot(PycpHandle h) PYCP_CAPI_NOEXCEPT;
+PYCP_CAPI_EXPORT void PycpCAPI_GC_RemoveRoot(PycpHandle h) PYCP_CAPI_NOEXCEPT;
+PYCP_CAPI_EXPORT void PycpCAPI_GC_Collect(void) PYCP_CAPI_NOEXCEPT;
+PYCP_CAPI_EXPORT size_t PycpCAPI_GC_LiveCount(void) PYCP_CAPI_NOEXCEPT;
 
 /* ---- 工厂（返回 Owned） ---- */
-PYCP_CAPI_EXPORT Pycp_Result PycpCAPI_Integer(long long value);
-PYCP_CAPI_EXPORT Pycp_Result PycpCAPI_Float(double value);
-PYCP_CAPI_EXPORT Pycp_Result PycpCAPI_String(const char* utf8);
-PYCP_CAPI_EXPORT Pycp_Result PycpCAPI_None(void);
-PYCP_CAPI_EXPORT Pycp_Result PycpCAPI_Boolean(int truthy);
-PYCP_CAPI_EXPORT Pycp_Result PycpCAPI_List(void);
-PYCP_CAPI_EXPORT Pycp_Result PycpCAPI_Map(void);
+PYCP_CAPI_EXPORT Pycp_Result PycpCAPI_Integer(long long value) PYCP_CAPI_NOEXCEPT;
+PYCP_CAPI_EXPORT Pycp_Result PycpCAPI_Float(double value) PYCP_CAPI_NOEXCEPT;
+PYCP_CAPI_EXPORT Pycp_Result PycpCAPI_String(const char* utf8) PYCP_CAPI_NOEXCEPT;
+PYCP_CAPI_EXPORT Pycp_Result PycpCAPI_None(void) PYCP_CAPI_NOEXCEPT;
+PYCP_CAPI_EXPORT Pycp_Result PycpCAPI_Boolean(int truthy) PYCP_CAPI_NOEXCEPT;
+PYCP_CAPI_EXPORT Pycp_Result PycpCAPI_List(void) PYCP_CAPI_NOEXCEPT;
+PYCP_CAPI_EXPORT Pycp_Result PycpCAPI_Map(void) PYCP_CAPI_NOEXCEPT;
 
 /* ---- 运算（入参 Borrowed，返回 Owned） ---- */
-PYCP_CAPI_EXPORT Pycp_Result PycpCAPI_Add(PycpHandle lhs, PycpHandle rhs);
-PYCP_CAPI_EXPORT Pycp_Result PycpCAPI_Sub(PycpHandle lhs, PycpHandle rhs);
-PYCP_CAPI_EXPORT Pycp_Result PycpCAPI_Mul(PycpHandle lhs, PycpHandle rhs);
-PYCP_CAPI_EXPORT Pycp_Result PycpCAPI_Div(PycpHandle lhs, PycpHandle rhs);
-PYCP_CAPI_EXPORT Pycp_Result PycpCAPI_Pow(PycpHandle lhs, PycpHandle rhs);
-PYCP_CAPI_EXPORT Pycp_Result PycpCAPI_LShift(PycpHandle lhs, PycpHandle rhs);
-PYCP_CAPI_EXPORT Pycp_Result PycpCAPI_RShift(PycpHandle lhs, PycpHandle rhs);
-PYCP_CAPI_EXPORT Pycp_Result PycpCAPI_BitOr(PycpHandle lhs, PycpHandle rhs);
-PYCP_CAPI_EXPORT Pycp_Result PycpCAPI_BitXor(PycpHandle lhs, PycpHandle rhs);
-PYCP_CAPI_EXPORT Pycp_Result PycpCAPI_BitAnd(PycpHandle lhs, PycpHandle rhs);
+PYCP_CAPI_EXPORT Pycp_Result PycpCAPI_Add(PycpHandle lhs, PycpHandle rhs) PYCP_CAPI_NOEXCEPT;
+PYCP_CAPI_EXPORT Pycp_Result PycpCAPI_Sub(PycpHandle lhs, PycpHandle rhs) PYCP_CAPI_NOEXCEPT;
+PYCP_CAPI_EXPORT Pycp_Result PycpCAPI_Mul(PycpHandle lhs, PycpHandle rhs) PYCP_CAPI_NOEXCEPT;
+PYCP_CAPI_EXPORT Pycp_Result PycpCAPI_Div(PycpHandle lhs, PycpHandle rhs) PYCP_CAPI_NOEXCEPT;
+PYCP_CAPI_EXPORT Pycp_Result PycpCAPI_Pow(PycpHandle lhs, PycpHandle rhs) PYCP_CAPI_NOEXCEPT;
+PYCP_CAPI_EXPORT Pycp_Result PycpCAPI_LShift(PycpHandle lhs, PycpHandle rhs) PYCP_CAPI_NOEXCEPT;
+PYCP_CAPI_EXPORT Pycp_Result PycpCAPI_RShift(PycpHandle lhs, PycpHandle rhs) PYCP_CAPI_NOEXCEPT;
+PYCP_CAPI_EXPORT Pycp_Result PycpCAPI_BitOr(PycpHandle lhs, PycpHandle rhs) PYCP_CAPI_NOEXCEPT;
+PYCP_CAPI_EXPORT Pycp_Result PycpCAPI_BitXor(PycpHandle lhs, PycpHandle rhs) PYCP_CAPI_NOEXCEPT;
+PYCP_CAPI_EXPORT Pycp_Result PycpCAPI_BitAnd(PycpHandle lhs, PycpHandle rhs) PYCP_CAPI_NOEXCEPT;
 
 /* op: 0=LT 1=LE 2=EQ 3=NE 4=GT 5=GE */
-PYCP_CAPI_EXPORT Pycp_Result PycpCAPI_Compare(PycpHandle lhs, PycpHandle rhs, int op);
-PYCP_CAPI_EXPORT Pycp_Result PycpCAPI_Contains(PycpHandle container, PycpHandle value);
-PYCP_CAPI_EXPORT Pycp_Result PycpCAPI_Not(PycpHandle value);
-PYCP_CAPI_EXPORT int PycpCAPI_IsFalse(PycpHandle value);  /* 不抛异常 */
+PYCP_CAPI_EXPORT Pycp_Result PycpCAPI_Compare(PycpHandle lhs, PycpHandle rhs, int op) PYCP_CAPI_NOEXCEPT;
+PYCP_CAPI_EXPORT Pycp_Result PycpCAPI_Contains(PycpHandle container, PycpHandle value) PYCP_CAPI_NOEXCEPT;
+PYCP_CAPI_EXPORT Pycp_Result PycpCAPI_Not(PycpHandle value) PYCP_CAPI_NOEXCEPT;
+PYCP_CAPI_EXPORT int PycpCAPI_IsFalse(PycpHandle value) PYCP_CAPI_NOEXCEPT;  /* 不抛异常 */
 
 /* ---- 调用 ---- */
-PYCP_CAPI_EXPORT Pycp_Result PycpCAPI_Call(PycpHandle callable, PycpHandle* argv, size_t argc);
+PYCP_CAPI_EXPORT Pycp_Result PycpCAPI_Call(PycpHandle callable, PycpHandle* argv, size_t argc) PYCP_CAPI_NOEXCEPT;
 PYCP_CAPI_EXPORT Pycp_Result PycpCAPI_CallKw(PycpHandle callable, PycpHandle* argv,
-                                             size_t argc, PycpHandle kwargs);
+                                             size_t argc, PycpHandle kwargs) PYCP_CAPI_NOEXCEPT;
 
 /* ---- 属性 / 下标 ---- */
-PYCP_CAPI_EXPORT Pycp_Result PycpCAPI_GetAttr(PycpHandle obj, const char* name);
-PYCP_CAPI_EXPORT void PycpCAPI_SetAttr(PycpHandle obj, const char* name, PycpHandle value);
-PYCP_CAPI_EXPORT Pycp_Result PycpCAPI_GetItem(PycpHandle obj, PycpHandle key);
-PYCP_CAPI_EXPORT Pycp_Result PycpCAPI_SetItem(PycpHandle obj, PycpHandle key, PycpHandle value);
+PYCP_CAPI_EXPORT Pycp_Result PycpCAPI_GetAttr(PycpHandle obj, const char* name) PYCP_CAPI_NOEXCEPT;
+PYCP_CAPI_EXPORT void PycpCAPI_SetAttr(PycpHandle obj, const char* name, PycpHandle value) PYCP_CAPI_NOEXCEPT;
+PYCP_CAPI_EXPORT Pycp_Result PycpCAPI_GetItem(PycpHandle obj, PycpHandle key) PYCP_CAPI_NOEXCEPT;
+PYCP_CAPI_EXPORT Pycp_Result PycpCAPI_SetItem(PycpHandle obj, PycpHandle key, PycpHandle value) PYCP_CAPI_NOEXCEPT;
 
 /* ---- 迭代协议：返回 PYCP_OK 表示拿到一个元素；PYCP_ERR_STOP_ITERATION 表示结束 ---- */
-PYCP_CAPI_EXPORT Pycp_Result PycpCAPI_Iterator(PycpHandle obj);
-PYCP_CAPI_EXPORT Pycp_Result PycpCAPI_Next(PycpHandle iterator);
+PYCP_CAPI_EXPORT Pycp_Result PycpCAPI_Iterator(PycpHandle obj) PYCP_CAPI_NOEXCEPT;
+PYCP_CAPI_EXPORT Pycp_Result PycpCAPI_Next(PycpHandle iterator) PYCP_CAPI_NOEXCEPT;
 
 /* ---- 模块 ---- */
-PYCP_CAPI_EXPORT Pycp_Result PycpCAPI_ImportModule(const char* name);
-PYCP_CAPI_EXPORT void PycpCAPI_SetModuleSearchDir(const char* dir);
+PYCP_CAPI_EXPORT Pycp_Result PycpCAPI_ImportModule(const char* name) PYCP_CAPI_NOEXCEPT;
+PYCP_CAPI_EXPORT void PycpCAPI_SetModuleSearchDir(const char* dir) PYCP_CAPI_NOEXCEPT;
 
 /* ---- 执行环境（快路径可选使用） ---- */
-PYCP_CAPI_EXPORT PycpEnvHandle PycpCAPI_Env_New(void);
-PYCP_CAPI_EXPORT void PycpCAPI_Env_Free(PycpEnvHandle env);
-PYCP_CAPI_EXPORT Pycp_Result PycpCAPI_Env_Lookup(PycpEnvHandle env, const char* name);
-PYCP_CAPI_EXPORT void PycpCAPI_Env_Store(PycpEnvHandle env, const char* name, PycpHandle value);
+PYCP_CAPI_EXPORT PycpEnvHandle PycpCAPI_Env_New(void) PYCP_CAPI_NOEXCEPT;
+PYCP_CAPI_EXPORT void PycpCAPI_Env_Free(PycpEnvHandle env) PYCP_CAPI_NOEXCEPT;
+PYCP_CAPI_EXPORT Pycp_Result PycpCAPI_Env_Lookup(PycpEnvHandle env, const char* name) PYCP_CAPI_NOEXCEPT;
+PYCP_CAPI_EXPORT void PycpCAPI_Env_Store(PycpEnvHandle env, const char* name, PycpHandle value) PYCP_CAPI_NOEXCEPT;
 
 #ifdef __cplusplus
 } /* extern "C" */

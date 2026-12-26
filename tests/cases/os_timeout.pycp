@@ -1,6 +1,7 @@
 // os.run：默认阻塞等待；显式 timeout（秒）到期时终止子进程并抛 TimeoutError。
 import io
 import os
+import pycp
 
 let normal = os.run("echo ping")
 io.print("normal", normal["code"], normal["stdout"].strip())
@@ -21,4 +22,24 @@ try {
 } catch ValueError as e {
     io.print("negative rejected", e.type)
 }
+
+// 非有限 timeout 必须拒绝（避免 UB）。
+try {
+    os.run("echo x", timeout = pycp.Float("nan"))
+    io.print("MUST NOT PRINT")
+} catch TypeError as e {
+    io.print("nan rejected", e.type)
+}
+
+// 子进程树超时：shell 派生 sleep 孙进程，应随进程组一起终止。
+try {
+    os.run("/bin/sh -c 'sleep 5 & wait'", timeout = 0.2)
+    io.print("MUST NOT PRINT")
+} catch TimeoutError as e {
+    io.print("grandchild timeout", e.type)
+}
+
+// 输出上限：保留尾部 1 MiB（stdout 超过上限时不耗尽内存/磁盘）。
+let big = os.run("/bin/sh -c 'head -c 1048600 /dev/zero | tr \"\\0\" A; printf TAIL'", timeout = 5)
+io.print("capped", big["code"], big["stdout"].length(), big["stdout"].substr(big["stdout"].length() - 4))
 io.print("OS TIMEOUT PASS")

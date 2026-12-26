@@ -38,4 +38,8 @@ match choice {
 }
 
 io.print(f"interp { #{\"k\": 1}[\"k\"] }")
+
+// try / try? / try! 操作数支持 List / FixedList / Map 及后缀链。
+io.print(try [1, 2], try [1, 2][0], try #[3, 4], try #{ "a": 5 }["a"])
+io.print(try? [1, 2][9])
 io.print("CONTAINER LITERALS PASS")

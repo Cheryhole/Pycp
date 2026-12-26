@@ -7,5 +7,13 @@ let fixed = #[
 let m = #{
     "k": 7
 }
+// 真正行首的 #[ / #{ 必须绕过预处理指令解析，作为字面量表达式求值。
+#[
+    1,
+    2
+]
+#{
+    "line_start": True
+}
 io.print(fixed[1], m["k"], #lineno, #filename)
 io.print("PREPROC HASH PASS")

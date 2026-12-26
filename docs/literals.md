@@ -44,9 +44,9 @@ evaluated at run time.
 ```pycp
 let name = "world"
 let age = 42
-io.print(f"hi {name}, age {age}")     # hi world, age 42
-io.print(f"{1 + 2 * 3}")             # 7
-io.print(f"open {{ brace")           # open { brace
+io.print(f"hi {name}, age {age}")     // hi world, age 42
+io.print(f"{1 + 2 * 3}")             // 7
+io.print(f"open {{ brace")           // open { brace
 ```
 
 Semantics:
@@ -61,15 +61,15 @@ Semantics:
 - The literal is an expression, so it can be passed, indexed, compared, etc.
 
 Within a placeholder the **full expression grammar** is available (calls,
-attribute/index chains, operators, single-line list/map literals, `try?` /
+attribute/index chains, operators, single-line list / #[...] FixedList / #{...} Map literals, `try?` /
 `try!`, prefix `!`). Two escaping rules apply because the placeholder lives
 inside the f-string:
 
 ```pycp
 let table = #{"k": 7}
-io.print(f"{table['k']}")          # single quotes are allowed inside a "..." f-string
-io.print(f"{table[\"k\"]}")        # escaped double quotes still work
-io.print(f"{\"quoted\" + \"!\"}")   # quoted!
+io.print(f"{table['k']}")          // single quotes are allowed inside a "..." f-string
+io.print(f"{table[\"k\"]}")        // escaped double quotes still work
+io.print(f"{\"quoted\" + \"!\"}")   // quoted!
 ```
 
 Not supported in this version (all are compile-time `SyntaxError`s):

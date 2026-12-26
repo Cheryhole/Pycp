@@ -143,9 +143,13 @@ os.run("sleep 5", timeout = 0.5)    // kills child, throws pycp.exceptions.Timeo
 - `remove` deletes a file (use `rmdir` for an empty directory).
 - `run` accepts a `String` (shell) or a `List` of strings (argv, executed directly
   without a shell); other types raise `TypeError`.
-- `run(..., timeout=seconds)` waits at most the given number of seconds; the child
-  is terminated on expiry and `pycp.exceptions.TimeoutError` is raised. Without
-  `timeout` the call waits indefinitely (the original blocking behaviour).
+- `run(..., timeout=seconds)` waits at most the given number of finite,
+  non-negative seconds; on expiry the entire child process tree (POSIX process
+  group / Windows Job Object) is terminated and `pycp.exceptions.TimeoutError`
+  is raised. Without `timeout` the call waits indefinitely.
+- `run` captures stdout/stderr via anonymous pipes (no temporary files) with a
+  1 MiB per-stream cap; exceeding the cap retains the **last** 1 MiB of output
+  and continues draining so the child never blocks.
 - `time.time()` and `time.monotonic()` return `Float` seconds; `time.sleep(sec)`
   blocks for a non-negative number of seconds.
 - `copy` / `move` / `rename` are non-recursive; `move` uses same-volume rename.

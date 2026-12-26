@@ -17,8 +17,7 @@
 extern Pycp::Ast::Node* parsef(const std::string& path);
 extern Pycp::Ast::Node* parse(const std::string& src);
 extern Pycp::Ast::Node* parse_statement(const std::string& src, int initial_line = 1);
-extern int Pycp_parse_error_count;
-extern std::string g_current_source_path;
+extern Pycp::Ast::Node* parse_text(const std::string& src, const std::string& path, int initial_line);
 
 namespace Pycp {
 
@@ -57,7 +56,7 @@ std::string base_name_no_ext(const std::string& path) {
 
 BC::Module ModuleLoader::compile_file(const std::string& path) {
 	std::unique_ptr<Pycp::Ast::Node> ast(parsef(path));
-	if (ast == nullptr || Pycp_parse_error_count > 0) {
+	if (ast == nullptr) {
 		throw Pycp::Exception("");
 	}
 	if (ast->get_type() != Pycp::Ast::NodeType::PROGRAM) {
@@ -72,15 +71,11 @@ BC::Module ModuleLoader::compile_file(const std::string& path) {
 BC::Module ModuleLoader::compile_string(const std::string& src,
                                          const std::string& name,
                                          bool repl_eval) {
-	// 重置上一次 REPL 行的错误计数与源路径，避免沿用旧状态。
-	Pycp_parse_error_count = 0;
-	g_current_source_path = name;
-
 	// REPL 输入同样登记源码，使运行期异常能回显出错行。
 	Pycp::Diag::RegisterSource(name, src);
 
-	std::unique_ptr<Pycp::Ast::Node> ast(parse(src));
-	if (ast == nullptr || Pycp_parse_error_count > 0) {
+	std::unique_ptr<Pycp::Ast::Node> ast(parse_text(src, name, 1));
+	if (ast == nullptr) {
 		throw Pycp::Exception("");
 	}
 	if (ast->get_type() != Pycp::Ast::NodeType::PROGRAM) {
@@ -99,12 +94,8 @@ BC::Module ModuleLoader::compile_statement(const std::string& src,
 	// 整体作为独立 Program 编译并执行。REPL 逐条输入模型下，每次只传入当前
 	// 完整 buffer（不携带历史行），由调用方保证 buffer 已由续行启发式判定为
 	// 完整的单条语句单元。
-	// 重置上一次 REPL 行的错误计数与源路径，避免沿用旧状态。
-	Pycp_parse_error_count = 0;
-	g_current_source_path = name;
-
-	std::unique_ptr<Pycp::Ast::Node> ast(parse_statement(src, initial_line));
-	if (ast == nullptr || Pycp_parse_error_count > 0) {
+	std::unique_ptr<Pycp::Ast::Node> ast(parse_text(src, name, initial_line));
+	if (ast == nullptr) {
 		throw Pycp::Exception("");
 	}
 	if (ast->get_type() != Pycp::Ast::NodeType::PROGRAM) {

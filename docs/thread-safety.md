@@ -54,8 +54,11 @@ or `Finalize()` is already in progress, it returns immediately instead of
 recursively sweeping. This prevents destructors, callbacks or extension teardown
 from re-entering mark/sweep while the object graph is being modified. It is a
 recursion guard, **not** a thread lock; the runtime remains single-threaded.
-`Finalize()` performs its normal pre-teardown `Collect()` first, then holds the
-`Finalizing` phase for the rest of teardown.
+`Finalize()` uses a runtime lifecycle state machine (`Uninitialized` /
+`Initializing` / `Initialized` / `Finalizing`) and refuses to start when GC is
+not idle, so recursive/concurrent teardown cannot leave the runtime marked
+initialized with partially cleared caches. It performs its normal pre-teardown
+`Collect()` first, then holds the `Finalizing` phase for the rest of teardown.
 
 Temporary argument containers follow the same RAII rule: `Extension::MakeArgs()`
 returns an owned `FixedList` and `Extension::EmptyArgs()` is a borrowed
@@ -67,11 +70,11 @@ argument list.
 ## Parser
 
 The Flex/Bison generated parser still uses process-global state. Parse entry
-points (`parse`, `parsef`, `parse_statement`) serialize access with a recursive
-mutex, reset lexical state, and save/restore source path, line number and error
-flags; a full Bison-pure / Flex-reentrant migration is future work. Hosts must
-still not invoke the parser concurrently from multiple threads or expect
-nested/parallel parse isolation.
+points (`parse`, `parsef`, `parse_statement`, `parse_text`) serialize access with
+a mutex, reset lexical state, save/restore source path, line number, error flags
+and error count, and explicitly **reject nested parser invocation** rather than
+resetting an outer parse's scanner state. A full Bison-pure / Flex-reentrant
+migration is future work; hosts must not expect nested/parallel parse isolation.
 
 ## Future work
 

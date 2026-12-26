@@ -101,7 +101,7 @@ When the entry is a package, its `package.mpycp` manifest may declare the mode:
 import moduletools
 
 moduletools.as_program()
-moduletools.aot_mode("debug")          # or as_program(mode = "debug")
+moduletools.aot_mode("debug")          // or as_program(mode = "debug")
 ```
 
 Only `debug` and `release` are accepted; an invalid value is a manifest

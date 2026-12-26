@@ -279,7 +279,7 @@ int main() {
 	}
 	check(GC::IsIdle(), "PhaseGuard restores idle state");
 
-	// 5b4) Finalize 重入：GC Collecting 期间拒绝卸载并保持运行时可重试
+	// 5b4) Finalize 重入：GC Collecting 期间拒绝卸载并保持运行时可用
 	{
 		GC::PhaseGuard phase(GC::Phase::Collecting);
 		Finalize();

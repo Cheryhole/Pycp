@@ -30,4 +30,17 @@ try {
     caught = "bare"
 }
 io.print(caught)
+
+// 严格性：不存在的完整路径与跨模块同名类都不得误捕获内置 ValueError。
+caught = ""
+try {
+    throw pycp.exceptions.ValueError("strict")
+} catch catch_path_other.ValueError {
+    caught = "wrongly matched other module ValueError"
+} catch nonexistent_module.ValueError {
+    caught = "wrongly matched nonexistent path"
+} catch pycp.exceptions.ValueError {
+    caught = "strict builtin"
+}
+io.print(caught)
 io.print("CATCH PATH PASS")

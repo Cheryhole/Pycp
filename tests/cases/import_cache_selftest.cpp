@@ -100,6 +100,15 @@ int main() {
     Pycp::ImportModule("__pycp_reinit");
     check(g_reinit_inits == 2,
           "ImportCache_Finalize resets AOT-style static module state");
+    // GC Collecting 期间拒绝 Finalize：不得提前清空 ImportCache。
+    Pycp::Module* cached = Pycp::ImportModule("__pycp_ok");
+    {
+        Pycp::GC::PhaseGuard phase(Pycp::GC::Phase::Collecting);
+        Pycp::Finalize();
+        check(Pycp::GC::IsIdle() == false, "reentrant Finalize skipped during Collecting");
+    }
+    check(Pycp::ImportModule("__pycp_ok") == cached,
+          "rejected Finalize leaves import cache intact");
     Pycp::Finalize();
     check(Pycp::GC::LiveCount() <= baseline, "final Finalize releases all modules");
     Pycp::Initialize();

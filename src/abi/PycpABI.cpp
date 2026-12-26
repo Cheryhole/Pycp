@@ -908,19 +908,42 @@ static Class* resolve_exception_class_path(const std::string& path) {
 	return nullptr;
 }
 
+// 从定义路径（VM source_path 或 AOT 模块名）提取模块名。
+static std::string module_name_from_defining_path(const std::string& path) {
+	if (path.empty()) return std::string();
+	std::string s = path;
+	const std::size_t slash = s.find_last_of("/\\");
+	if (slash != std::string::npos) s = s.substr(slash + 1);
+	const std::size_t dot = s.find_last_of('.');
+	if (dot != std::string::npos) s = s.substr(0, dot);
+	return s;
+}
+
 bool ExceptionMatchesTypePath(const Exception& e, const std::string& path) {
 	if (path.empty()) return false;
-	Class* target = resolve_exception_class_path(path);
-	if (target != nullptr && e.logical_type_class() != nullptr) {
-		// 类身份 + 继承链匹配：不同模块同名异常不会误捕获。
-		for (Class* c = e.logical_type_class(); c != nullptr; c = c->get_parent()) {
-			if (c == target) return true;
-		}
-		return false;
+	const bool dotted = path.find('.') != std::string::npos;
+	if (!dotted) {
+		// 单段名：按异常类型链名称匹配（含原生 C++ 异常与 pycp.exceptions 内建）。
+		return ExceptionChainMatches(e.type_chain, path);
 	}
-	const std::size_t dot = path.find_last_of('.');
-	const std::string leaf = dot == std::string::npos ? path : path.substr(dot + 1);
-	return ExceptionChainMatches(e.type_chain, leaf);
+	// 完整点分路径：严格按类身份与继承链匹配，解析失败绝不退回末段名。
+	Class* actual = e.logical_type_class();
+	if (actual == nullptr) return false;
+	for (Class* c = actual; c != nullptr; c = c->get_parent()) {
+		const std::string mod = module_name_from_defining_path(c->defining_module());
+		if (!mod.empty() && mod + "." + c->get_name() == path) return true;
+	}
+	try {
+		Class* target = resolve_exception_class_path(path);
+		if (target != nullptr) {
+			for (Class* c = actual; c != nullptr; c = c->get_parent()) {
+				if (c == target) return true;
+			}
+		}
+	} catch (const Pycp::Exception&) {
+		// 匹配期间的属性访问/导入异常不得遮蔽正在处理的原始异常。
+	}
+	return false;
 }
 
 // =============================================================

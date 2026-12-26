@@ -2,6 +2,9 @@
 
 #include <climits>
 #include <functional>
+#include <map>
+#include <queue>
+#include <tuple>
 #include <unordered_set>
 
 namespace Pycp::BC {
@@ -530,6 +533,196 @@ bool is_known_op(Op op) {
 }
 
 // 反序列化后的结构校验（BC-001）：在重建运行时常量前拒绝畸形模块。
+// =============================================================
+// Bytecode Verifier：栈深度与控制流（CFG）数据流验证
+// -------------------------------------------------------------
+// 基于 VM 的精确栈语义，对每个 CodeObject 做 worklist 抽象解释：
+//   * 检查栈下溢、汇合点栈深一致性、最大栈深上限；
+//   * 检查 CALL_KW 打包操作数、PUSH_HANDLER/POP_HANDLER 配对与
+//     MATCH_EXCEPT 位于异常处理器区域；
+//   * 检查操作数栈在终止指令处的合法性。
+// 注意：Verifier 降低非法字节码破坏运行时状态的风险，不等于沙箱。
+// =============================================================
+constexpr std::size_t kMaxCodeSize = 1u << 20;
+constexpr std::size_t kMaxStackDepth = 1u << 20;
+constexpr std::size_t kMaxVerifyStates = 200000;
+
+struct VerifyState {
+	std::size_t pc;
+	std::size_t depth;
+	std::size_t handlers;
+};
+
+void VerifyCodeObject(const Module& module, const CodeObject& co,
+                      const std::string& label) {
+	if (co.code.size() > kMaxCodeSize) {
+		throw BytecodeError("code object too large: " + label);
+	}
+	if (co.code.empty()) return;
+
+	auto fail = [&](std::size_t pc, const char* reason) {
+		throw BytecodeError(label + " pc=" + std::to_string(pc) + ": " + reason);
+	};
+
+	// MAKE_CLASS 消耗的装饰器 + 方法默认值为运行时栈上预压的值。
+	auto make_class_pops = [&](int32_t operand, std::size_t pc) -> std::size_t {
+		const auto idx = static_cast<std::size_t>(operand);
+		if (idx >= module.classes.size()) fail(pc, "invalid class index.");
+		const ClassDef& cd = module.classes[idx];
+		std::size_t defaults = 0;
+		for (const auto& m : cd.methods) {
+			const std::size_t mi = static_cast<std::size_t>(m.second);
+			if (mi < module.code_objects.size()) {
+				defaults += module.code_objects[mi].default_count;
+			}
+		}
+		return static_cast<std::size_t>(cd.decorator_count) + defaults;
+	};
+
+	// 指令栈效果：pops / pushes / fallthrough / jump / terminator
+	struct Effect {
+		std::size_t pops = 0;
+		std::size_t pushes = 0;
+		bool fallthrough = true;
+		bool has_jump = false;
+		std::size_t jump_target = 0;
+		bool is_exception_target = false; // 从 PUSH_HANDLER 进入的分派路径
+		bool terminator = false;
+		bool push_handler = false;
+		bool pop_handler = false;
+		bool match_except = false;
+	};
+
+	auto effect_of = [&](std::size_t pc) -> Effect {
+		const Instruction& ins = co.code[pc];
+		Effect e;
+		const auto target = [&]() -> std::size_t {
+			const int64_t t = static_cast<int64_t>(pc) + ins.operand;
+			if (t < 0 || t >= static_cast<int64_t>(co.code.size()))
+				fail(pc, "invalid jump target.");
+			return static_cast<std::size_t>(t);
+		};
+		switch (ins.op) {
+			case Op::LOAD_CONST: case Op::LOAD_NONE: case Op::LOAD_DEFAULT_OBJECT:
+			case Op::LOAD_TRUE: case Op::LOAD_FALSE: case Op::LOAD_VAR:
+			case Op::LOAD_MODULE: case Op::MAKE_FUNCTION:
+				e.pushes = 1; break;
+			case Op::STORE_VAR: case Op::STORE_VAR_ASSIGN: case Op::POP_TOP:
+			case Op::THROW: case Op::FATAL:
+				e.pops = 1; break;
+			case Op::DUP_TOP:
+				e.pops = 1; e.pushes = 2; break;
+			case Op::MATCH_EXCEPT:
+				e.pops = 1; e.pushes = 1; e.match_except = true; break;
+			case Op::MARK_BINDING:
+				break;
+			case Op::PUSH_HANDLER:
+				e.push_handler = true; e.has_jump = true;
+				e.jump_target = target(); e.is_exception_target = true;
+				break;
+			case Op::POP_HANDLER:
+				e.pop_handler = true; break;
+			case Op::BINARY_ADD: case Op::BINARY_SUB: case Op::BINARY_MUL:
+			case Op::BINARY_DIV: case Op::BINARY_POW: case Op::BINARY_LSHIFT:
+			case Op::BINARY_RSHIFT: case Op::BINARY_BIT_OR: case Op::BINARY_BIT_XOR:
+			case Op::BINARY_BIT_AND: case Op::COMPARE_OP: case Op::CONTAINS_OP:
+			case Op::GET_ITEM:
+				e.pops = 2; e.pushes = 1; break;
+			case Op::UNARY_NEG: case Op::UNARY_NOT: case Op::GET_ITER:
+			case Op::GET_ATTR: case Op::LOAD_ATTR:
+				e.pops = 1; e.pushes = 1; break;
+			case Op::STORE_ATTR:
+				e.pops = 2; break;
+			case Op::SET_ITEM:
+				e.pops = 3; break;
+			case Op::MAKE_CLASS:
+				e.pops = make_class_pops(ins.operand, pc); e.pushes = 1; break;
+			case Op::CALL:
+				if (ins.operand < 0) fail(pc, "negative call argc.");
+				e.pops = static_cast<std::size_t>(ins.operand) + 1; e.pushes = 1; break;
+			case Op::CALL_KW: {
+				if (ins.operand < 0) fail(pc, "negative CALL_KW operand.");
+				const std::size_t nkw = static_cast<std::size_t>(ins.operand) >> 16;
+				const std::size_t npos = static_cast<std::size_t>(ins.operand) & 0xFFFFu;
+				e.pops = npos + 2 * nkw + 1; e.pushes = 1; break;
+			}
+			case Op::BUILD_LIST:
+				if (ins.operand < 0) fail(pc, "negative BUILD_LIST operand.");
+				e.pops = static_cast<std::size_t>(ins.operand); e.pushes = 1; break;
+			case Op::BUILD_MAP:
+				if (ins.operand < 0) fail(pc, "negative BUILD_MAP operand.");
+				e.pops = 2 * static_cast<std::size_t>(ins.operand); e.pushes = 1; break;
+			case Op::JUMP:
+				e.fallthrough = false; e.has_jump = true; e.jump_target = target(); break;
+			case Op::JUMP_IF_FALSE: case Op::JUMP_IF_TRUE:
+				e.pops = 1; e.has_jump = true; e.jump_target = target(); break;
+			case Op::FOR_ITER:
+				// 正常路径消耗迭代器并压入元素；StopIteration 跳转到目标时栈已弹出迭代器。
+				e.pops = 1; e.pushes = 1; e.has_jump = true; e.jump_target = target(); break;
+			case Op::BREAK: case Op::CONTINUE:
+				e.fallthrough = false; e.has_jump = true; e.jump_target = target(); break;
+			case Op::RETURN:
+				e.pops = 1; e.fallthrough = false; e.terminator = true; break;
+			case Op::RETURN_NONE: case Op::HALT: case Op::MATCH_ERROR:
+				e.fallthrough = false; e.terminator = true; break;
+			default:
+				fail(pc, "unhandled opcode in verifier.");
+		}
+		return e;
+	};
+
+	// 预计算每 pc 的栈效果（同时校验动态操作数）。
+	std::vector<Effect> effects(co.code.size());
+	for (std::size_t pc = 0; pc < co.code.size(); ++pc) effects[pc] = effect_of(pc);
+
+	// 汇合点状态：pc -> (depth, handlers)；同一 pc 出现不同栈深即拒绝。
+	std::map<std::size_t, std::pair<std::size_t, std::size_t>> seen;
+	std::queue<VerifyState> work;
+	auto push_state = [&](std::size_t pc, std::size_t depth, std::size_t handlers) {
+		if (depth > kMaxStackDepth) fail(pc, "stack depth limit exceeded.");
+		auto it = seen.find(pc);
+		if (it != seen.end()) {
+			if (it->second.first != depth || it->second.second != handlers) {
+				fail(pc, "inconsistent stack/handler state at control-flow merge.");
+			}
+			return;
+		}
+		if (seen.size() >= kMaxVerifyStates) fail(pc, "verifier state limit exceeded.");
+		seen[pc] = {depth, handlers};
+		work.push({pc, depth, handlers});
+	};
+	push_state(0, 0, 0);
+
+	while (!work.empty()) {
+		const VerifyState st = work.front();
+		work.pop();
+		const Effect& e = effects[st.pc];
+		if (e.match_except && st.handlers == 0) {
+			fail(st.pc, "MATCH_EXCEPT outside exception handler.");
+		}
+		if (e.pop_handler && st.handlers == 0) {
+			fail(st.pc, "POP_HANDLER without matching PUSH_HANDLER.");
+		}
+		if (e.pops > st.depth) fail(st.pc, "operand stack underflow.");
+		const std::size_t depth = st.depth - e.pops + e.pushes;
+		const std::size_t handlers = st.handlers +
+			(e.push_handler ? 1u : 0u) - (e.pop_handler ? 1u : 0u);
+		if (e.terminator) continue;
+		if (e.fallthrough && st.pc + 1 < co.code.size()) {
+			push_state(st.pc + 1, depth, handlers);
+		} else if (e.fallthrough) {
+			fail(st.pc, "control flow falls off end of code object.");
+		}
+		if (e.has_jump) {
+			// 异常分派路径的栈深 = PUSH_HANDLER 时的栈深 + 1（异常实例）；
+			// FOR_ITER 的 StopIteration 路径只弹出迭代器，不压入元素。
+			const std::size_t jdepth = e.is_exception_target ? st.depth + 1
+			    : (co.code[st.pc].op == Op::FOR_ITER ? st.depth - 1 : depth);
+			push_state(e.jump_target, jdepth, handlers);
+		}
+	}
+}
+
 void ValidateModule(const Module& module) {
 	for (std::size_t i = 0; i < module.const_pool.size(); ++i) {
 		const uint8_t k = static_cast<uint8_t>(module.const_pool[i].kind);
@@ -622,6 +815,7 @@ void ValidateModule(const Module& module) {
 					break;
 			}
 		}
+		VerifyCodeObject(module, co, co.name);
 	}
 	for (std::size_t i = 0; i < module.classes.size(); ++i) {
 		const ClassDef& cd = module.classes[i];

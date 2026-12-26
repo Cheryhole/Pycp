@@ -39,7 +39,7 @@ A `FixedList` is an **immutable, fixed-length** sequence (the analog of Python's
 - variadic `*args` collection in function calls — see [parameters.md](parameters.md);
 - explicit construction `FixedList(items...)`;
 - the **`#[...]` literal** (`#[1, 2]`, `#[]`) — see
-  [literals.md](literals.md#fixedlist-literal-); elements evaluate left to right
+  [literals.md](literals.md#fixedlist-literal--and-map-literal); elements evaluate left to right
   like `[...]`, but the result is immutable. `#` is not an identifier, so `f` /
   `fixed` / `map` remain ordinary variables and `f[0]` is normal indexing.
 

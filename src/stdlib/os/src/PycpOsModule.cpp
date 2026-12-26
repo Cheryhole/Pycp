@@ -24,6 +24,7 @@
 #include <chrono>
 #include <algorithm>
 #include <cerrno>
+#include <cmath>
 #include <csignal>
 #include <thread>
 #include <cstdint>
@@ -47,6 +48,7 @@
 #  include <windows.h>
 #else
 #  include <fcntl.h>
+#  include <poll.h>
 #  include <sys/wait.h>
 #  include <csignal>
 #  include <unistd.h>
@@ -455,28 +457,27 @@ Object* _builtin_chmod(Object*, FixedList* args, Map* kwargs) {
 // 命令执行（subprocess 风格）
 // ---------------------------------------------------------------------
 
-// 生成唯一临时文件路径（在系统临时目录下）。
-std::string make_temp_path(const char* tag) {
-	std::error_code ec;
-	fs::path base = fs::temp_directory_path(ec);
-	if (ec || base.empty()) base = fs::current_path(ec);
-	static std::atomic<unsigned long long> seq{0};
-	const unsigned long long n = seq.fetch_add(1);
-	const auto ticks = static_cast<unsigned long long>(
-		std::chrono::steady_clock::now().time_since_epoch().count());
-	std::ostringstream oss;
-	oss << "pycp_" << tag << "_" << ticks << "_" << n << ".tmp";
-	return (base / oss.str()).string();
-}
+// ---------------------------------------------------------------------
+// 命令执行（subprocess 风格）：匿名管道 + 有界尾部缓冲 + 进程树回收
+// ---------------------------------------------------------------------
 
-// 读取整个文件为字符串（不存在/读取失败返回空串）。
-std::string read_all(const std::string& path) {
-	std::ifstream in(path, std::ios::binary);
-	if (!in) return std::string();
-	std::ostringstream ss;
-	ss << in.rdbuf();
-	return ss.str();
-}
+// 单流输出上限：超出时保留最后 kMaxCaptureBytes 字节，并继续排空管道
+// 以免子进程因写满管道而阻塞；不产生临时文件，消除符号链接覆盖风险。
+constexpr std::size_t kMaxCaptureBytes = 1u << 20; // 1 MiB
+
+struct TailBuffer {
+	std::string data;
+	void append(const char* p, std::size_t n) {
+		if (n >= kMaxCaptureBytes) {
+			data.assign(p + n - kMaxCaptureBytes, kMaxCaptureBytes);
+			return;
+		}
+		if (data.size() + n > kMaxCaptureBytes) {
+			data.erase(0, data.size() + n - kMaxCaptureBytes);
+		}
+		data.append(p, n);
+	}
+};
 
 // 把 timeout 实参转成秒；未指定 / None 表示无限等待（-1）。
 double as_timeout_seconds(Object* v) {
@@ -494,8 +495,8 @@ double as_timeout_seconds(Object* v) {
 		}
 		if (f != nullptr && f != v) Decref(f);
 	}
-	if (!ok) {
-		throw TypeError("run: 'timeout' must be a non-negative number of seconds.");
+	if (!ok || !std::isfinite(value)) {
+		throw TypeError("run: 'timeout' must be a finite non-negative number of seconds.");
 	}
 	if (value < 0.0) {
 		throw ValueError("run: 'timeout' must be non-negative.");
@@ -569,94 +570,215 @@ std::string windows_join_args(const std::vector<std::string>& argv) {
 	return cmd;
 }
 
+struct HandleGuard {
+	HANDLE h = nullptr;
+	~HandleGuard() { if (h != nullptr && h != INVALID_HANDLE_VALUE) ::CloseHandle(h); }
+	HandleGuard() = default;
+	explicit HandleGuard(HANDLE v) : h(v) {}
+	HandleGuard(const HandleGuard&) = delete;
+	HandleGuard& operator=(const HandleGuard&) = delete;
+};
+
+// 非阻塞读取管道中的可用字节，更新尾部缓冲；返回是否仍持有有效读端。
+bool drain_pipe(HANDLE hRead, TailBuffer& buf) {
+	if (hRead == nullptr || hRead == INVALID_HANDLE_VALUE) return false;
+	DWORD avail = 0;
+	if (!::PeekNamedPipe(hRead, nullptr, 0, nullptr, &avail, nullptr)) {
+		return false; // 管道已关闭或出错
+	}
+	if (avail == 0) return true;
+	char chunk[8192];
+	const DWORD want = avail < sizeof(chunk) ? avail : static_cast<DWORD>(sizeof(chunk));
+	DWORD got = 0;
+	if (!::ReadFile(hRead, chunk, want, &got, nullptr) || got == 0) return false;
+	buf.append(chunk, got);
+	return true;
+}
+
 int run_argv_capture(const std::vector<std::string>& argv,
                      std::string& out, std::string& err, double timeout_sec) {
-	const std::string op = make_temp_path("out");
-	const std::string ep = make_temp_path("err");
-
 	SECURITY_ATTRIBUTES sa{};
 	sa.nLength = sizeof(sa);
-	sa.bInheritHandle = TRUE;
+	sa.bInheritHandle = FALSE; // 先创建不可继承的管道端，再仅复制写端给子进程
 	sa.lpSecurityDescriptor = nullptr;
-	HANDLE hOut = ::CreateFileA(op.c_str(), GENERIC_WRITE, FILE_SHARE_READ, &sa,
-	                            CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-	HANDLE hErr = ::CreateFileA(ep.c_str(), GENERIC_WRITE, FILE_SHARE_READ, &sa,
-	                            CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-	if (hOut == INVALID_HANDLE_VALUE || hErr == INVALID_HANDLE_VALUE) {
-		if (hOut != INVALID_HANDLE_VALUE) ::CloseHandle(hOut);
-		if (hErr != INVALID_HANDLE_VALUE) ::CloseHandle(hErr);
-		std::error_code ec;
-		fs::remove(op, ec);
-		fs::remove(ep, ec);
-		throw RuntimeError("run: cannot create temporary files for output capture.");
+
+	HANDLE rOut = nullptr, wOut = nullptr, rErr = nullptr, wErr = nullptr;
+	if (!::CreatePipe(&rOut, &wOut, &sa, 0) ||
+	    !::CreatePipe(&rErr, &wErr, &sa, 0)) {
+		HandleGuard g1(rOut), g2(wOut), g3(rErr), g4(wErr);
+		throw RuntimeError("run: cannot create output capture pipes.");
+	}
+	HandleGuard grOut(rOut), grErr(rErr), gwOut(wOut), gwErr(wErr);
+
+	HANDLE wOutChild = nullptr, wErrChild = nullptr;
+	const BOOL dup1 = ::DuplicateHandle(::GetCurrentProcess(), wOut,
+	                                    ::GetCurrentProcess(), &wOutChild,
+	                                    0, TRUE, DUPLICATE_SAME_ACCESS);
+	const BOOL dup2r = ::DuplicateHandle(::GetCurrentProcess(), wErr,
+	                                     ::GetCurrentProcess(), &wErrChild,
+	                                     0, TRUE, DUPLICATE_SAME_ACCESS);
+	if (!dup1 || !dup2r) {
+		HandleGuard g1(wOutChild), g2(wErrChild);
+		throw RuntimeError("run: cannot inherit output capture pipes.");
+	}
+	HandleGuard gwOutChild(wOutChild), gwErrChild(wErrChild);
+
+	// STARTUPINFOEX + 句柄白名单：子进程只继承两个管道写端。
+	std::vector<char> attr_buf;
+	STARTUPINFOEXA si{};
+	si.StartupInfo.cb = sizeof(si);
+	si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+	si.StartupInfo.hStdInput = nullptr;
+	si.StartupInfo.hStdOutput = wOutChild;
+	si.StartupInfo.hStdError = wErrChild;
+	SIZE_T attr_size = 0;
+	::InitializeProcThreadAttributeList(nullptr, 1, 0, &attr_size);
+	attr_buf.resize(attr_size);
+	LPPROC_THREAD_ATTRIBUTE_LIST attrs =
+	    reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attr_buf.data());
+	if (!::InitializeProcThreadAttributeList(attrs, 1, 0, &attr_size)) {
+		throw RuntimeError("run: cannot initialize process attribute list.");
+	}
+	HANDLE inherit_list[2] = { wOutChild, wErrChild };
+	if (!::UpdateProcThreadAttribute(attrs, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+	                                 inherit_list, sizeof(inherit_list),
+	                                 nullptr, nullptr)) {
+		::DeleteProcThreadAttributeList(attrs);
+		throw RuntimeError("run: cannot configure inherited handles.");
 	}
 
-	STARTUPINFOA si{};
-	si.cb = sizeof(si);
-	si.dwFlags = STARTF_USESTDHANDLES;
-	si.hStdInput = ::GetStdHandle(STD_INPUT_HANDLE);
-	si.hStdOutput = hOut;
-	si.hStdError = hErr;
+	// Job Object 覆盖子进程树，超时一并终止。
+	HandleGuard job(::CreateJobObjectA(nullptr, nullptr));
+	if (job.h == nullptr) {
+		::DeleteProcThreadAttributeList(attrs);
+		throw RuntimeError("run: cannot create job object.");
+	}
+	JOBOBJECT_EXTENDED_LIMIT_INFORMATION jeli{};
+	jeli.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+	if (!::SetInformationJobObject(job.h, JobObjectExtendedLimitInformation,
+	                               &jeli, sizeof(jeli))) {
+		::DeleteProcThreadAttributeList(attrs);
+		throw RuntimeError("run: cannot configure job object.");
+	}
 
 	PROCESS_INFORMATION pi{};
 	std::string cmdline = windows_join_args(argv);
 	std::vector<char> buf(cmdline.begin(), cmdline.end());
 	buf.push_back('\0');
-
+	const DWORD flags = CREATE_NEW_PROCESS_GROUP | CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT;
 	const BOOL ok = ::CreateProcessA(nullptr, buf.data(), nullptr, nullptr, TRUE,
-	                                 0, nullptr, nullptr, &si, &pi);
-	::CloseHandle(hOut);
-	::CloseHandle(hErr);
+	                                 flags, nullptr, nullptr,
+	                                 &si.StartupInfo, &pi);
+	::DeleteProcThreadAttributeList(attrs);
 	if (!ok) {
-		std::error_code ec;
-		fs::remove(op, ec);
-		fs::remove(ep, ec);
 		throw RuntimeError("run: cannot start process '" + argv[0] +
 		                   "' (not found or not executable).");
 	}
-	DWORD wait_ms = INFINITE;
-	if (timeout_sec >= 0.0) {
-		wait_ms = static_cast<DWORD>(std::min(timeout_sec * 1000.0,
-		                                      static_cast<double>(INFINITE - 1)));
-	}
-	if (::WaitForSingleObject(pi.hProcess, wait_ms) == WAIT_TIMEOUT) {
-		::TerminateProcess(pi.hProcess, 1);
-		::WaitForSingleObject(pi.hProcess, INFINITE);
-		::CloseHandle(pi.hProcess);
-		::CloseHandle(pi.hThread);
-		std::error_code ec;
-		fs::remove(op, ec);
-		fs::remove(ep, ec);
-		raise_run_timeout(timeout_sec);
-	}
-	DWORD code = 0;
-	::GetExitCodeProcess(pi.hProcess, &code);
-	::CloseHandle(pi.hProcess);
-	::CloseHandle(pi.hThread);
+	HandleGuard hProc(pi.hProcess), hThread(pi.hThread);
+	::AssignProcessToJobObject(job.h, hProc.h);
+	::ResumeThread(hThread.h);
 
-	out = read_all(op);
-	err = read_all(ep);
-	std::error_code ec;
-	fs::remove(op, ec);
-	fs::remove(ep, ec);
+	TailBuffer out_buf, err_buf;
+	const auto deadline = timeout_sec < 0.0
+	    ? std::chrono::steady_clock::time_point::max()
+	    : std::chrono::steady_clock::now() + std::chrono::duration<double>(timeout_sec);
+	bool timed_out = false;
+	for (;;) {
+		const bool o = drain_pipe(rOut, out_buf);
+		const bool e = drain_pipe(rErr, err_buf);
+		const DWORD wait_ms = (timeout_sec < 0.0) ? 5u :
+		    static_cast<DWORD>(std::min(
+		        std::max(std::chrono::duration<double>(
+		            deadline - std::chrono::steady_clock::now()).count(), 0.0) * 1000.0,
+		        5.0));
+		const DWORD wr = ::WaitForSingleObject(hProc.h, wait_ms);
+		if (wr == WAIT_OBJECT_0) break;
+		if (wr == WAIT_FAILED) {
+			throw RuntimeError("run: failed while waiting for process.");
+		}
+		if (timeout_sec >= 0.0 && std::chrono::steady_clock::now() >= deadline) {
+			timed_out = true;
+			::TerminateJobObject(job.h, 1);
+			::WaitForSingleObject(hProc.h, INFINITE);
+			break;
+		}
+		if (!o && !e) {
+			::WaitForSingleObject(hProc.h, INFINITE);
+			break;
+		}
+	}
+	// 最后排空管道中剩余输出（进程树已退出，写端均关闭）。
+	drain_pipe(rOut, out_buf);
+	drain_pipe(rErr, err_buf);
+	out = std::move(out_buf.data);
+	err = std::move(err_buf.data);
+	if (timed_out) raise_run_timeout(timeout_sec);
+	DWORD code = 0;
+	if (!::GetExitCodeProcess(hProc.h, &code)) return -1;
 	return static_cast<int>(code);
 }
 #else
-// POSIX：fork + dup2 到临时文件 + execvp（不经 shell）。
+struct FdGuard {
+	int fd = -1;
+	~FdGuard() { if (fd >= 0) ::close(fd); }
+	FdGuard() = default;
+	explicit FdGuard(int v) : fd(v) {}
+	FdGuard(const FdGuard&) = delete;
+	FdGuard& operator=(const FdGuard&) = delete;
+	FdGuard(FdGuard&& o) noexcept : fd(o.fd) { o.fd = -1; }
+	FdGuard& operator=(FdGuard&& o) noexcept {
+		if (this != &o) {
+			if (fd >= 0) ::close(fd);
+			fd = o.fd;
+			o.fd = -1;
+		}
+		return *this;
+	}
+	int release() { int v = fd; fd = -1; return v; }
+};
+
+bool set_nonblock_cloexec(int fd, bool nonblock, bool cloexec) {
+	int flags = ::fcntl(fd, F_GETFD);
+	if (flags < 0) return false;
+	if (cloexec) flags |= FD_CLOEXEC;
+	if (::fcntl(fd, F_SETFD, flags) < 0) return false;
+	if (nonblock) {
+		int fl = ::fcntl(fd, F_GETFL);
+		if (fl < 0 || ::fcntl(fd, F_SETFL, fl | O_NONBLOCK) < 0) return false;
+	}
+	return true;
+}
+
+// 非阻塞读取管道；EOF/错误时返回 false。
+bool drain_fd(int fd, TailBuffer& buf) {
+	if (fd < 0) return false;
+	char chunk[8192];
+	for (;;) {
+		const ssize_t n = ::read(fd, chunk, sizeof(chunk));
+		if (n > 0) {
+			buf.append(chunk, static_cast<std::size_t>(n));
+			continue;
+		}
+		if (n == 0) return false; // EOF
+		if (errno == EINTR) continue;
+		if (errno == EAGAIN || errno == EWOULDBLOCK) return true;
+		return false;
+	}
+}
+
+// POSIX：fork + 匿名管道 + 独立进程组 + poll 排空 + killpg 进程树超时。
 int run_argv_capture(const std::vector<std::string>& argv,
                      std::string& out, std::string& err, double timeout_sec) {
-	const std::string op = make_temp_path("out");
-	const std::string ep = make_temp_path("err");
-
-	const int ofd = ::open(op.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
-	const int efd = ::open(ep.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
-	if (ofd < 0 || efd < 0) {
-		if (ofd >= 0) ::close(ofd);
-		if (efd >= 0) ::close(efd);
-		std::error_code ec;
-		fs::remove(op, ec);
-		fs::remove(ep, ec);
-		throw RuntimeError("run: cannot create temporary files for output capture.");
+	int op[2] = { -1, -1 }, ep[2] = { -1, -1 };
+	if (::pipe(op) != 0) throw RuntimeError("run: cannot create stdout pipe.");
+	FdGuard ro(op[0]), wo(op[1]);
+	if (::pipe(ep) != 0) throw RuntimeError("run: cannot create stderr pipe.");
+	FdGuard re(ep[0]), we(ep[1]);
+	if (!set_nonblock_cloexec(op[0], true, true) ||
+	    !set_nonblock_cloexec(ep[0], true, true) ||
+	    !set_nonblock_cloexec(op[1], false, true) ||
+	    !set_nonblock_cloexec(ep[1], false, true)) {
+		throw RuntimeError("run: cannot configure output capture pipes.");
 	}
 
 	std::vector<char*> cargv;
@@ -666,66 +788,79 @@ int run_argv_capture(const std::vector<std::string>& argv,
 
 	::fflush(nullptr);
 	const pid_t pid = ::fork();
-	if (pid < 0) {
-		::close(ofd);
-		::close(efd);
-		std::error_code ec;
-		fs::remove(op, ec);
-		fs::remove(ep, ec);
-		throw RuntimeError("run: fork failed.");
-	}
+	if (pid < 0) throw RuntimeError("run: fork failed.");
 	if (pid == 0) {
-		::dup2(ofd, STDOUT_FILENO);
-		::dup2(efd, STDERR_FILENO);
-		::close(ofd);
-		::close(efd);
+		::setpgid(0, 0);
+		::dup2(op[1], STDOUT_FILENO);
+		::dup2(ep[1], STDERR_FILENO);
+		long maxfd = ::sysconf(_SC_OPEN_MAX);
+		if (maxfd < 0 || maxfd > 4096) maxfd = 4096;
+		for (long fd = 3; fd < maxfd; ++fd) ::close(static_cast<int>(fd));
 		::execvp(cargv[0], cargv.data());
 		::_exit(127);   // exec 失败（约等于 shell 的 127）
 	}
+	wo = FdGuard(); // 父进程关闭写端
+	we = FdGuard();
+	::setpgid(pid, pid); // 父侧同步设置，消除子进程 exec 前的竞态
 
-	::close(ofd);
-	::close(efd);
+	TailBuffer out_buf, err_buf;
+	const auto deadline = timeout_sec < 0.0
+	    ? std::chrono::steady_clock::time_point::max()
+	    : std::chrono::steady_clock::now() + std::chrono::duration<double>(timeout_sec);
 	int status = 0;
 	bool timed_out = false;
-	if (timeout_sec < 0.0) {
-		while (::waitpid(pid, &status, 0) < 0) { /* 被信号打断则重试 */ }
-	} else {
-		// 限时等待：WNOHANG 轮询 + 5ms 休眠；到期先 SIGTERM，宽限期后 SIGKILL，
-		// 最终一定 waitpid 回收，避免僵尸进程。
-		const auto deadline = std::chrono::steady_clock::now() +
-		                      std::chrono::duration<double>(timeout_sec);
-		for (;;) {
-			const pid_t r = ::waitpid(pid, &status, WNOHANG);
-			if (r == pid) break;
-			if (r < 0 && errno != EINTR) break;
-			if (std::chrono::steady_clock::now() >= deadline) {
-				timed_out = true;
-				::kill(pid, SIGTERM);
-				const auto grace = std::chrono::steady_clock::now() +
-				                   std::chrono::milliseconds(100);
-				for (;;) {
-					const pid_t r2 = ::waitpid(pid, &status, WNOHANG);
-					if (r2 == pid) break;
-					if (r2 < 0 && errno != EINTR) break;
-					if (std::chrono::steady_clock::now() >= grace) {
-						::kill(pid, SIGKILL);
-						break;
-					}
-					std::this_thread::sleep_for(std::chrono::milliseconds(5));
+	bool child_done = false;
+	for (;;) {
+		struct pollfd pfds[2] = {
+			{ ro.fd, POLLIN, 0 },
+			{ re.fd, POLLIN, 0 },
+		};
+		int wait_ms = 5;
+		if (timeout_sec >= 0.0) {
+			const double remain = std::chrono::duration<double>(
+				deadline - std::chrono::steady_clock::now()).count();
+			wait_ms = static_cast<int>(std::min(std::max(remain, 0.0) * 1000.0, 5.0));
+		}
+		::poll(pfds, 2, wait_ms);
+		if (pfds[0].revents) drain_fd(ro.fd, out_buf);
+		if (pfds[1].revents) drain_fd(re.fd, err_buf);
+		const pid_t r = ::waitpid(pid, &status, WNOHANG);
+		if (r == pid) { child_done = true; break; }
+		if (r < 0 && errno != EINTR) { child_done = true; break; }
+		if (timeout_sec >= 0.0 && std::chrono::steady_clock::now() >= deadline) {
+			timed_out = true;
+			::killpg(pid, SIGTERM);
+			const auto grace = std::chrono::steady_clock::now() + std::chrono::milliseconds(100);
+			for (;;) {
+				const pid_t r2 = ::waitpid(pid, &status, WNOHANG);
+				if (r2 == pid) { child_done = true; break; }
+				if (r2 < 0 && errno != EINTR) { child_done = true; break; }
+				if (std::chrono::steady_clock::now() >= grace) {
+					::killpg(pid, SIGKILL);
+					break;
 				}
-				while (::waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
-				break;
+				::poll(pfds, 2, 5);
+				if (pfds[0].revents) drain_fd(ro.fd, out_buf);
+				if (pfds[1].revents) drain_fd(re.fd, err_buf);
 			}
-			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+			if (!child_done) {
+				while (::waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+			}
+			// 超时后不再阻塞排空：可能有脱离进程组的孙进程仍持有写端。
+			drain_fd(ro.fd, out_buf);
+			drain_fd(re.fd, err_buf);
+			out = std::move(out_buf.data);
+			err = std::move(err_buf.data);
+			raise_run_timeout(timeout_sec);
 		}
 	}
-
-	out = read_all(op);
-	err = read_all(ep);
-	std::error_code ec;
-	fs::remove(op, ec);
-	fs::remove(ep, ec);
-
+	if (child_done) {
+		// 子进程已退出：排空剩余缓冲直到 EOF（最多等待写端关闭）。
+		drain_fd(ro.fd, out_buf);
+		drain_fd(re.fd, err_buf);
+	}
+	out = std::move(out_buf.data);
+	err = std::move(err_buf.data);
 	if (timed_out) raise_run_timeout(timeout_sec);
 	if (WIFEXITED(status)) return WEXITSTATUS(status);
 	if (WIFSIGNALED(status)) return 128 + WTERMSIG(status);

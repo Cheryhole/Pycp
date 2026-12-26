@@ -669,7 +669,7 @@ static void compile_expr(Emitter& em, Expression* e, Scope& scope) {
 			break;
 		}
 		case NodeType::FIXED_LIST_LITERAL: {
-			// `f[...]`：先按 `[...]` 构造 List，再经 pycp.FixedList(...) 转换。
+			// `#[...]`：先按 `[...]` 构造 List，再经 pycp.FixedList(...) 转换。
 			// 元素按书写顺序求值；不新增操作码（沿用 BUILD_LIST + CALL）。
 			FixedListLiteral* fl = static_cast<FixedListLiteral*>(e);
 			em.emit(Op::LOAD_MODULE,

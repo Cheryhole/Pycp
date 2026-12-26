@@ -50,10 +50,10 @@ try {
   parent type catches its descendants, so `catch ValueError` also catches
   `MyError inherits ValueError`.
 - Dotted paths of any length are preserved (e.g. `catch pycp.exceptions.ValueError`)
-  and resolved to a `Class` object; `catch pycp.exceptions.ValueError` does **not**
-  match an unrelated `ValueError` class defined in another module. Single-segment
-  names resolve in the current scope / `pycp.exceptions`, and also match native
-  C++ exceptions by `type_chain` name.
+  and strictly matched by defining module + `Class` identity / inheritance chain;
+  a dotted path that cannot be resolved **never** falls back to matching its last
+  segment. Single-segment names match by `type_chain` name (including native C++
+  exceptions and `pycp.exceptions` built-ins).
 - `catch Exception` is the root catch and matches every Pycp exception.
 - A typed clause placed after a bare `catch` is unreachable, so it is rejected at
   parse time: `bare catch must be the last clause`.
