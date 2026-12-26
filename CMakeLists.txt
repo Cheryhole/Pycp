@@ -38,6 +38,15 @@ project(Pycp
     LANGUAGES C CXX
 )
 
+# 平台相关的相对 rpath 原点：
+#   macOS dyld 只识别 @loader_path / @executable_path，不展开 Linux 的 $ORIGIN；
+#   Linux ELF 使用 $ORIGIN；Windows 靠 DLL 搜索路径，不使用 rpath。
+if(APPLE)
+    set(PYCP_RPATH_ORIGIN "@loader_path")
+else()
+    set(PYCP_RPATH_ORIGIN "$ORIGIN")
+endif()
+
 if(WIN32 AND CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT)
     set(CMAKE_INSTALL_PREFIX "$ENV{ProgramFiles}/Pycp" CACHE PATH "Install prefix" FORCE)
 endif()
@@ -214,18 +223,18 @@ if(BUILD_RUNTIME_SHARED)
 endif()
 
 # 动态链接时确保 shared 运行时被构建（pycp 静态链接时不依赖该目标），
-# 并设置 rpath：
-#   $ORIGIN/lib      -> dist/pycp 与安装目录（库在 <前缀>/lib 下）
-#   $ORIGIN/backend  -> 构建树（build/pycp 对应 build/backend/libPycpRuntime.so）
+# 并设置 rpath（${PYCP_RPATH_ORIGIN} 在 macOS 为 @loader_path，Linux 为 $ORIGIN）：
+#   <origin>/lib      -> dist/pycp 与安装目录（库在 <前缀>/lib 下）
+#   <origin>/backend  -> 构建树（build/pycp 对应 build/backend/libPycpRuntime.so）
 # BUILD_RPATH 排在 CMake 自动追加的链接目录之前，故 dist 中的 pycp 不会被
 # 构建树里的旧 .so 抢先命中，dist 保持自包含。
 if(BUILD_RUNTIME_SHARED)
     add_dependencies(pycp PycpRuntime_shared)
     set_target_properties(pycp PROPERTIES
-        # $ORIGIN：运行时 .so 已复制到 pycp 同级，优先在此定位（可直接携带
+        # <origin>：运行时 .so 已复制到 pycp 同级，优先在此定位（可直接携带
         # dist/ 整体运行）；其后两项为兼容回退（构建树 backend、安装布局 lib/）。
-        BUILD_RPATH "$ORIGIN;$ORIGIN/lib;$ORIGIN/backend"
-        INSTALL_RPATH "$ORIGIN/../lib"
+        BUILD_RPATH "${PYCP_RPATH_ORIGIN};${PYCP_RPATH_ORIGIN}/lib;${PYCP_RPATH_ORIGIN}/backend"
+        INSTALL_RPATH "${PYCP_RPATH_ORIGIN}/../lib"
     )
 endif()
 
@@ -242,7 +251,8 @@ endif()
 # 安装
 # ---------------------------------------------------------------------
 # 布局与 dist 保持一致：bin/pycp、bin/stdlib/*.so（必须与 exe 同级）、
-# lib/libPycpRuntime.*、lib/libPycpFrontend.a、include/*.h*。rpath 均为 $ORIGIN/../lib。
+# lib/libPycpRuntime.*、lib/libPycpFrontend.a、include/*.h*。
+# rpath 均为 ${PYCP_RPATH_ORIGIN}/../lib（macOS @loader_path，Linux $ORIGIN）。
 # =====================================================================
 install(TARGETS pycp
     RUNTIME DESTINATION bin

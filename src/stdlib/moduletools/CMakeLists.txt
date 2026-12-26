@@ -48,8 +48,8 @@ set_target_properties(PycpBuiltin_moduletools_shared PROPERTIES
 if(BUILD_RUNTIME_SHARED)
     target_link_libraries(PycpBuiltin_moduletools_shared PUBLIC PycpRuntime_shared)
     set_target_properties(PycpBuiltin_moduletools_shared PROPERTIES
-        BUILD_RPATH "$ORIGIN/../;$ORIGIN/../backend"
-        INSTALL_RPATH "$ORIGIN/../"
+        BUILD_RPATH "${PYCP_RPATH_ORIGIN}/../;${PYCP_RPATH_ORIGIN}/../backend"
+        INSTALL_RPATH "${PYCP_RPATH_ORIGIN}/../../lib;${PYCP_RPATH_ORIGIN}/../"
     )
 else()
     target_link_libraries(PycpBuiltin_moduletools_shared PUBLIC PycpRuntime_static)

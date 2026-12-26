@@ -17,6 +17,11 @@ The cross-platform equivalent is:
 cmake --build build --target install
 ```
 
+Installed binaries use relative rpath so they work under any prefix: macOS uses
+`@loader_path` and Linux uses `$ORIGIN` (e.g. `<prefix>/bin/pycp` resolves
+`<prefix>/lib/libPycpRuntime.dylib`, and `<prefix>/bin/stdlib/*.so` resolves
+`<prefix>/lib` as well). Windows resolves the runtime DLL next to `pycp.exe`.
+
 ## Install prefix
 
 Default prefixes:

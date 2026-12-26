@@ -49,11 +49,11 @@ set_target_properties(PycpBuiltin_pycp_shared PROPERTIES
 # 小整数池、扩展句柄缓存），避免每个扩展 .so 内嵌一份副本。
 if(BUILD_RUNTIME_SHARED)
     target_link_libraries(PycpBuiltin_pycp_shared PUBLIC PycpRuntime_shared)
-    # rpath：运行时 libPycpRuntime.so 置于 pycp 可执行文件同级目录（dist/ / build/），
-    # 故 stdlib 扩展经 $ORIGIN/../ 即可定位，与 pycp 主程序共用同一份运行时。
+    # rpath：dist/ 与 build/ 下运行时在 pycp 同级（<origin>/../），
+    # 安装布局 bin/stdlib/*.so 需 <origin>/../../lib 指向 <prefix>/lib。
     set_target_properties(PycpBuiltin_pycp_shared PROPERTIES
-        BUILD_RPATH "$ORIGIN/../;$ORIGIN/../backend"
-        INSTALL_RPATH "$ORIGIN/../"
+        BUILD_RPATH "${PYCP_RPATH_ORIGIN}/../;${PYCP_RPATH_ORIGIN}/../backend"
+        INSTALL_RPATH "${PYCP_RPATH_ORIGIN}/../../lib;${PYCP_RPATH_ORIGIN}/../"
     )
 else()
     target_link_libraries(PycpBuiltin_pycp_shared PUBLIC PycpRuntime_static)

@@ -204,6 +204,12 @@ func emit_cmake(spec: Map) -> String {
 			txt << ")\n"
 		}
 	}
+	// macOS dyld 不展开 Linux 的 $ORIGIN，需按平台选择 @loader_path / $ORIGIN。
+	txt << "if(APPLE)\n"
+	txt << "    set(PYCP_RPATH_ORIGIN \"@loader_path\")\n"
+	txt << "else()\n"
+	txt << "    set(PYCP_RPATH_ORIGIN \"$ORIGIN\")\n"
+	txt << "endif()\n\n"
 	for mt in mod_shared {
 		let t = module_target(pycp.String(mt["name"]))
 		txt << "target_link_libraries(" << t << " PRIVATE\n"
@@ -211,14 +217,14 @@ func emit_cmake(spec: Map) -> String {
 		txt << "    PycpRuntime\n"
 		txt << ")\n"
 		txt << "set_target_properties(" << t << " PROPERTIES\n"
-		txt << "    BUILD_RPATH \"${PYCP_DIST}/lib;$ORIGIN;$ORIGIN/lib\"\n"
-		txt << "    INSTALL_RPATH \"$ORIGIN;$ORIGIN/lib\"\n"
+		txt << "    BUILD_RPATH \"${PYCP_DIST}/lib;${PYCP_RPATH_ORIGIN};${PYCP_RPATH_ORIGIN}/lib\"\n"
+		txt << "    INSTALL_RPATH \"${PYCP_RPATH_ORIGIN};${PYCP_RPATH_ORIGIN}/lib\"\n"
 		txt << ")\n"
 	}
 
 	txt << "set_target_properties(" << exe << " PROPERTIES\n"
-	txt << "    BUILD_RPATH \"${PYCP_DIST}/lib;$ORIGIN/lib;$ORIGIN\"\n"
-	txt << "    INSTALL_RPATH \"$ORIGIN/lib;$ORIGIN\"\n"
+	txt << "    BUILD_RPATH \"${PYCP_DIST}/lib;${PYCP_RPATH_ORIGIN}/lib;${PYCP_RPATH_ORIGIN}\"\n"
+	txt << "    INSTALL_RPATH \"${PYCP_RPATH_ORIGIN}/lib;${PYCP_RPATH_ORIGIN}\"\n"
 	txt << ")\n\n"
 	txt << "if(UNIX AND NOT APPLE)\n    target_link_options(" << exe << " PRIVATE -rdynamic)\nendif()\n\n"
 
