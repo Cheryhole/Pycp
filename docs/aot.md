@@ -29,7 +29,8 @@ AOT module initialization is two-phase and transactional:
 2. Import statements are emitted at their original source positions; prescan
    only collects static dependency metadata for linking and registration.
 3. An initialization guard calls `AbortImportPlaceholder()` on any exception,
-   removing the cache entry, GC root and reference before rethrowing.
+   removing the cache entry (and its `GC::RootHandle` root/reference) before
+   rethrowing.
 4. Static module-call fast paths are only used when the bound name is neither
    locally shadowed nor rebound at module level; otherwise calls resolve
    dynamically through the current scope.

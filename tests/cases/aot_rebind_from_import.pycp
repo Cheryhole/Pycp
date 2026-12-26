@@ -1,0 +1,5 @@
+import io
+import sstream as m
+from aot_rebind_helper import m
+
+io.print(m.StringStream())

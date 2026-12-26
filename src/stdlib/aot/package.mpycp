@@ -96,6 +96,7 @@ func emit_module_reg(names: List, entry_name: String, kinds: Object, builtin_sta
 	for nm in names {
 		if (nm != entry_name and map_has(kinds, nm) and kinds[nm] == "static") {
 			out << "extern \"C\" Pycp::Module* PycpModule_" << sanitize_module_name(pycp.String(nm)) << "();\n"
+			out << "extern \"C\" void PycpModule_" << sanitize_module_name(pycp.String(nm)) << "_Reset();\n"
 		}
 	}
 	// 静态内置扩展（io/pycp/...）：与转译模块同源注册。显式引用入口符号防止
@@ -109,7 +110,7 @@ func emit_module_reg(names: List, entry_name: String, kinds: Object, builtin_sta
 	out << "  PycpAotModuleReg() {\n"
 	for nm in names {
 		if (nm != entry_name and map_has(kinds, nm) and kinds[nm] == "static") {
-			out << "    Pycp::RegisterAotModule(" << cpp_string_literal(pycp.String(nm)) << ", &PycpModule_" << sanitize_module_name(pycp.String(nm)) << ");\n"
+			out << "    Pycp::RegisterAotModule(" << cpp_string_literal(pycp.String(nm)) << ", &PycpModule_" << sanitize_module_name(pycp.String(nm)) << ", &PycpModule_" << sanitize_module_name(pycp.String(nm)) << "_Reset);\n"
 		}
 	}
 	for bm in builtin_static {

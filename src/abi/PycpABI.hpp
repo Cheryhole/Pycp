@@ -231,13 +231,21 @@ PYCP_API void SetModuleSearchDir(const std::string& dir);
 //   name : 模块名（与 ImportModule 的 name 一致，无哈希）
 //   init : 形如 Pycp::Module* (*)() 的初始化函数（返回模块对象，懒执行顶层）
 using AotModuleInitFn = Module* (*)();
+// 可选重置回调：Runtime Finalize 时复位生成模块内的静态状态，
+// 使 Finalize → Initialize 后可重新执行模块顶层。
+using AotModuleResetFn = void (*)();
 PYCP_API void RegisterAotModule(const std::string& name, AotModuleInitFn init);
+PYCP_API void RegisterAotModule(const std::string& name, AotModuleInitFn init,
+                                AotModuleResetFn reset);
 
 // 进程级模块缓存的占位发布与生命周期管理（进程级模块名唯一）：
 //   - GetOrCreateImportPlaceholder：在执行依赖导入前发布正在初始化的模块对象，
 //     供 AOT 循环导入命中，避免无限递归；返回 Borrowed 缓存指针。
-//   - FinalizeImportPlaceholder：初始化成功后确认缓存绑定（幂等）。
-//   - AbortImportPlaceholder：初始化失败时移除缓存、解除 Root 并释放引用。
+//     缓存项由 GC::RootHandle 独占一份强引用（Incref + AddRoot），
+//     创建时的初始 Owned 引用由函数内部释放。
+//   - FinalizeImportPlaceholder：初始化成功后确认缓存绑定（幂等，Borrowed）。
+//   - AbortImportPlaceholder：初始化失败时移除缓存项，由 RootHandle 自动
+//     解除 Root 并释放引用。
 //   - ImportCache_Finalize：Runtime 关闭时清理全部缓存模块，必须在
 //     GC::Collect 之前、NativeExt_Finalize 之前调用。
 PYCP_API Module* GetOrCreateImportPlaceholder(const std::string& name);
@@ -344,19 +352,19 @@ PYCP_C_API void PYCP_Class_AddMethod(void* cls, const char* name, void* fn);
 PYCP_C_API void* PYCP_GetAttr(void* obj, const char* name);
 PYCP_C_API void PYCP_SetAttr(void* obj, const char* name, void* value);
 
-// GC 控制
-PYCP_C_API void PYCP_Incref(void* obj);
-PYCP_C_API void PYCP_Decref(void* obj);
-PYCP_C_API void PYCP_GC_Track(void* obj);
-PYCP_C_API void PYCP_GC_Untrack(void* obj);
-PYCP_C_API void PYCP_GC_AddRoot(void* obj);
-PYCP_C_API void PYCP_GC_RemoveRoot(void* obj);
-PYCP_C_API void PYCP_GC_Collect();
-PYCP_C_API std::size_t PYCP_GC_LiveCount();
+// GC 控制（no-throw：C++ 异常不得跨 extern "C" 边界）
+PYCP_C_API void PYCP_Incref(void* obj) noexcept;
+PYCP_C_API void PYCP_Decref(void* obj) noexcept;
+PYCP_C_API void PYCP_GC_Track(void* obj) noexcept;
+PYCP_C_API void PYCP_GC_Untrack(void* obj) noexcept;
+PYCP_C_API void PYCP_GC_AddRoot(void* obj) noexcept;
+PYCP_C_API void PYCP_GC_RemoveRoot(void* obj) noexcept;
+PYCP_C_API void PYCP_GC_Collect() noexcept;
+PYCP_C_API std::size_t PYCP_GC_LiveCount() noexcept;
 
-// 运行时初始化
-PYCP_C_API void PYCP_Initialize();
-PYCP_C_API void PYCP_Finalize();
+// 运行时初始化（no-throw）
+PYCP_C_API void PYCP_Initialize() noexcept;
+PYCP_C_API void PYCP_Finalize() noexcept;
 
 #ifdef __cplusplus
 }

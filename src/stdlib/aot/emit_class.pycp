@@ -1,0 +1,106 @@
+// aot/emit_class —— 类与成员方法发射。
+from pycp import range
+import pycp
+import sstream
+from util import cpp_string_literal, map_has, sorted_map_keys, str_len
+from model import node_type, node_line, stmts, function_specs, function_name, has_self_param, expr_name
+from symbols import analyze_function, collect_stmt_targets
+from emit_common import next_temp, alloc_fn_idx, emitln, src_lit, is_debug, err_pos, needs_kw, aot_unsupported, cpp_id
+from emit_common import cpp_bool, fn_symbol, join_parts
+from emit_expr import emit_expr
+from emit_function import emit_function, flush_pending
+from emit_stmt import emit_stmt
+
+// ---------------------------------------------------------------------
+// 类发射：复用 Class / Instance / BoundMethod，方法为统一 wrapper。
+// ---------------------------------------------------------------------
+
+func emit_class(ctx: Map, cdef: Object, idx: Integer) -> None {
+	let name = pycp.String(cdef.name)
+	let sym = "make_class_" + pycp.String(idx)
+
+	// 带初始值的成员变量：生成隐式 __init_defaults__（实例化时 self.<name> = <expr>，
+	// 对齐解释器 codegen 的成员默认值语义）。函数体在 make_class 之前输出，
+	// 使 make_class 内可直接引用。
+	let inits = []
+	for mv in cdef.member_variables {
+		if (mv.value != None) { inits.append(mv) }
+	}
+	let init_sym = ""
+	if (inits.length() > 0) {
+		// 隐式 __init_defaults__ 也走唯一分配器：早先按
+		// 「func_names 长度 + pending 长度 + 类下标」推算，与闭包序号重叠
+		// （同模块出现「带成员默认值的类 + 闭包」时直接 redefinition）。
+		// 类本身已去重（class_index），无需再靠偏移区分副本。
+		let init_idx = alloc_fn_idx(ctx)
+		init_sym = fn_symbol(init_idx)
+		emitln(ctx, "// [aot] __init_defaults__ for class " + name)
+		emitln(ctx, "static Pycp::Object* " + init_sym + "(Pycp::Object* pycp_self, Pycp::FixedList* pycp_argv) {")
+		emitln(ctx, "    static const Pycp::Extension::ArgTable spec = Pycp::Extension::CompileArgs(\"__init_defaults__\", {});")
+		emitln(ctx, "    Pycp::Extension::ArgResult __pycp_args = spec.BindLanguage(pycp_argv);")
+		emitln(ctx, "    Pycp::Scope self{ pycp_self != nullptr ? pycp_self : g_module };")
+		emitln(ctx, "    Pycp::OwnedScope __scope;")
+		let init_guard = next_temp(ctx)
+		emitln(ctx, "    Pycp::scopes::ScopeGuard " + init_guard + "(self, g_module);")
+		emitln(ctx, "    Pycp::AotSupport::FrameGuard __pycp_frame(" + src_lit(ctx) + ", \"__init_defaults__\");")
+		let locals_ = {}
+		// 成员默认值同样是独立控制流边界：清空循环上下文（防御性，通常已为 0）。
+		let saved_loop_depth2 = ctx["loop_depth"]
+		ctx["loop_depth"] = 0
+		for mv in inits {
+			let v = emit_expr(ctx, mv.value, "    ", locals_)
+			emitln(ctx, "    Pycp::SetAttr(__scope.retain(self), " + cpp_string_literal(pycp.String(mv.name)) + ", " + v + ");")
+		}
+		ctx["loop_depth"] = saved_loop_depth2
+		emitln(ctx, "    return Pycp::None::instance;")
+		emitln(ctx, "}")
+		emitln(ctx, "")
+	}
+
+	emitln(ctx, "// [aot] class " + name)
+	emitln(ctx, "static Pycp::Class* " + sym + "(Pycp::Object* parent_obj) {")
+	emitln(ctx, "    if (Pycp::IsType(parent_obj, Pycp::PycpTypeId::Class) == false) {")
+	emitln(ctx, "        throw Pycp::TypeError(\"parent class of '" + name + "' is not defined\");")
+	emitln(ctx, "    }")
+	emitln(ctx, "    Pycp::Class* cls = Pycp::Class::New(" + cpp_string_literal(name) + ");")
+	emitln(ctx, "    cls->set_parent(static_cast<Pycp::Class*>(parent_obj));")
+	emitln(ctx, "    { Pycp::Class* par = static_cast<Pycp::Class*>(parent_obj);")
+	emitln(ctx, "      for (const auto& mn : par->get_member_names())")
+	emitln(ctx, "        cls->add_member_name(mn, par->member_is_private(mn), par->member_is_readonly(mn));")
+	emitln(ctx, "      for (const auto& mname : par->method_names()) {")
+	emitln(ctx, "        Pycp::Function* pfn = par->find_method(mname);")
+	emitln(ctx, "        if (pfn != nullptr) cls->add_method(mname, pfn, par->method_is_private(mname));")
+	emitln(ctx, "      }")
+	emitln(ctx, "    }")
+
+	for mv in cdef.member_variables {
+		let priv = False
+		for d in mv.decorators {
+			let dn = expr_name(d)
+			if (dn == "private" or dn == "classtools.private") { priv = True }
+		}
+		emitln(ctx, "    cls->add_member_name(" + cpp_string_literal(pycp.String(mv.name)) + ", " + cpp_bool(priv) + ", false);")
+	}
+
+	for md in cdef.methods {
+		let fn = md.function
+		let mname = function_name(fn)
+		let mkey = pycp.String(cdef.name) + "." + mname
+		let idx2 = ctx["fn_index"][mkey]
+		let kwm = needs_kw(ctx, fn, mname)
+		let flags = "Pycp::FnFlags::HasSelf"
+		if (kwm == True) { flags = flags + " | Pycp::FnFlags::HasKeywords" }
+		emitln(ctx, "    { Pycp::Function* m = Pycp::NewFunction(" + cpp_string_literal(mname) + ", &" + fn_symbol(idx2) + ", " + flags + ");")
+		emitln(ctx, "      Pycp::Class::AddMethod(cls, " + cpp_string_literal(mname) + ", m);")
+		emitln(ctx, "      Pycp::Decref(m);")
+		emitln(ctx, "    }")
+	}
+	if (init_sym != "") {
+		emitln(ctx, "    { Pycp::Function* m = Pycp::NewFunction(\"__init_defaults__\", &" + init_sym + ", Pycp::FnFlags::HasSelf);")
+		emitln(ctx, "      Pycp::Class::AddMethod(cls, \"__init_defaults__\", m);")
+		emitln(ctx, "      Pycp::Decref(m);")
+		emitln(ctx, "    }")
+	}
+	emitln(ctx, "    return cls;")
+	emitln(ctx, "}")
+}

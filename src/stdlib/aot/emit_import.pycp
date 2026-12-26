@@ -1,0 +1,54 @@
+// aot/emit_import —— import / from-import 绑定发射。
+from pycp import range
+import pycp
+import sstream
+from util import cpp_string_literal, list_has, str_len, substr
+from symbols import _import_bind_name
+from emit_common import emitln, mod_cpp_id
+
+// 生成 import 失败的 ImportError 抛出语句。用 sstream 拼接模块名（`+` 拼接
+// 对中间变量不求值，会原样输出变量名）。
+func emit_import_err(ctx: Map, cond: String, modname: String, indent: String) -> None {
+	let out = sstream.StringStream()
+	out << indent << "if (" << cond << " == nullptr) throw Pycp::ImportError(\"No module named '" << modname << "'.\");"
+	emitln(ctx, out.str())
+}
+
+// 在源码 import 位置发射单个绑定：ImportModule + 静态指针 + 模块命名空间绑定。
+func emit_import_binding(ctx: Map, bind: String, modname: String, indent: String) -> None {
+	let root = _import_bind_name(modname)
+	if (str_len(root) < str_len(modname) and root == bind) {
+		// `import a.b`（无别名）：先触发子模块解析/校验，再绑定根模块 `a`。
+		emitln(ctx, indent + "{ Pycp::Module* __pycp_sub = Pycp::ImportModule(" + cpp_string_literal(modname) + ");")
+		emit_import_err(ctx, "__pycp_sub", modname, indent + "    ")
+		emitln(ctx, indent + "}")
+		emitln(ctx, indent + mod_cpp_id(bind) + " = Pycp::ImportModule(" + cpp_string_literal(root) + ");")
+		emit_import_err(ctx, mod_cpp_id(bind), root, indent)
+	} else {
+		emitln(ctx, indent + mod_cpp_id(bind) + " = Pycp::ImportModule(" + cpp_string_literal(modname) + ");")
+		emit_import_err(ctx, mod_cpp_id(bind), modname, indent)
+	}
+	emitln(ctx, indent + "mod->set_variable(" + cpp_string_literal(bind) + ", " + mod_cpp_id(bind) + ");")
+}
+
+// 在源码 from-import 位置发射成员提取与绑定。
+func emit_from_import(ctx: Map, st: Object, indent: String) -> None {
+	let modname = pycp.String(st.module_name)
+	let known = ctx["known_modules"]
+	if (list_has(known, modname) == False) {
+		let suffix = "." + modname
+		let sl = str_len(suffix)
+		for cand in known {
+			let cl = str_len(pycp.String(cand))
+			if (cl >= sl and substr(pycp.String(cand), cl - sl, cl) == suffix) {
+				modname = pycp.String(cand)
+			}
+		}
+	}
+	emitln(ctx, indent + "{ Pycp::Module* __fm = Pycp::ImportModule(" + cpp_string_literal(modname) + ");")
+	emit_import_err(ctx, "__fm", modname, indent + "    ")
+	for n in st.names {
+		emitln(ctx, indent + "    mod->set_variable(" + cpp_string_literal(pycp.String(n)) + ", Pycp::GetAttr(__fm, " + cpp_string_literal(pycp.String(n)) + "));")
+	}
+	emitln(ctx, indent + "}")
+}

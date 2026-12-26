@@ -68,6 +68,18 @@ func collect_expr_match_binds(e: Object, out: Map) -> None {
 		}
 	} elif (t == "FixedListLiteral") {
 		for x in e.elements { collect_expr_match_binds(x, out) }
+	} elif (t == "ListLiteral") {
+		for x in e.elements { collect_expr_match_binds(x, out) }
+	} elif (t == "MapLiteral") {
+		for p in e.pairs {
+			collect_expr_match_binds(p.key, out)
+			collect_expr_match_binds(p.value, out)
+		}
+	} elif (t == "IndexExpression") {
+		collect_expr_match_binds(e.target, out)
+		collect_expr_match_binds(e.index, out)
+	} elif (t == "AttributeExpression") {
+		collect_expr_match_binds(e.target, out)
 	}
 }
 
@@ -115,6 +127,17 @@ func collect_stmt_targets(st: Object, out: Map) -> None {
 		collect_block_targets(st.else_body, out)
 	} elif (t == "ThrowStatement") {
 		collect_expr_match_binds(st.value, out)
+	} elif (t == "ClassDefinition") {
+		_add(out, pycp.String(st.name))
+	} elif (t == "ImportStatement") {
+		let full = pycp.String(st.module_name)
+		let bind = _import_bind_name(full)
+		if (st.alias != None) { bind = pycp.String(st.alias) }
+		_add(out, bind)
+	} elif (t == "FromImportStatement") {
+		for n in st.names { _add(out, pycp.String(n)) }
+	} elif (t == "DeleteStatement") {
+		collect_target(st.target, out)
 	}
 }
 

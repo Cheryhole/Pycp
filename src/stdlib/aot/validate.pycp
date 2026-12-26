@@ -1,0 +1,86 @@
+// aot/validate —— 发射前的 AST 能力检查（只校验，不生成代码）。
+// 确保不支持的语句在写 C++ 文件前抛出明确错误，而非静默输出注释。
+import pycp
+from model import node_type, node_line, stmts
+from visitor import walk_ast
+from util import str_len
+
+let _v_state = {}
+
+func _check_disallowed(node: Object) -> None {
+    let t = node_type(node)
+    if (t == "DeleteStatement" or t == "ClassExpression") {
+        let line = node_line(node)
+        let loc = "-1"
+        if (line != 0) { loc = pycp.String(line) }
+        throw pycp.exceptions.ValueError("AOT unsupported statement '" + t +
+            "' at " + pycp.String(_v_state["source"]) + ":" + loc)
+    }
+}
+
+func _statements(block: Object) -> List {
+    if (block == None) { return [] }
+    try {
+        return block.statements
+    } catch {
+        try {
+            return block
+        } catch {
+            return []
+        }
+    }
+}
+
+func _fail(source: String, st: Object, what: String) -> None {
+    let line = node_line(st)
+    let loc = "-1"
+    if (line != 0) { loc = pycp.String(line) }
+    throw pycp.exceptions.ValueError("AOT unsupported " + what + " '" + node_type(st) +
+        "' at " + source + ":" + loc)
+}
+
+func _check_block(source: String, block: Object, top: Boolean) -> None {
+    if (block == None) { return None }
+    for st in _statements(block) {
+        let t = node_type(st)
+        if (t == "ImportStatement" or t == "FromImportStatement") {
+            if (top == False) { _fail(source, st, "statement (imports are only supported at module top level)") }
+        } elif (t == "DeleteStatement") {
+            _fail(source, st, "statement")
+        } elif (t == "ClassDefinition") {
+            if (top == False) { _fail(source, st, "statement (class definitions are only supported at module top level)") }
+            _check_block(source, st.methods, False)
+            _check_block(source, st.member_variables, False)
+        } elif (t == "MethodDefinition") {
+            _check_block(source, st.function.body, False)
+        } elif (t == "MemberVariable") {
+            // 类成员声明（prescan 处理）
+        } elif (t == "LetStatement" or t == "AssignmentStatement" or t == "ExpressionStatement" or
+                t == "ReturnStatement" or t == "ThrowStatement" or t == "BreakStatement" or
+                t == "ContinueStatement") {
+            // 支持
+        } elif (t == "IfStatement") {
+            _check_block(source, st.if_branch.body, False)
+            for b in st.elif_branches { _check_block(source, b.body, False) }
+            _check_block(source, st.else_body, False)
+        } elif (t == "ForeachStatement" or t == "LoopStatement" or t == "LoopExpression") {
+            _check_block(source, st.body, False)
+        } elif (t == "TryStatement") {
+            _check_block(source, st.body, False)
+            for c in st.clauses { _check_block(source, c.body, False) }
+            _check_block(source, st.else_body, False)
+        } elif (t == "MatchExpression") {
+            for br in st.branches {
+                if (br.rhs_is_block == True) { _check_block(source, br.rhs, False) }
+            }
+        } else {
+            _fail(source, st, "statement")
+        }
+    }
+}
+
+func validate_program(program: Object, source_path: String) -> None {
+    _v_state["source"] = source_path
+    walk_ast(program, _check_disallowed)
+    _check_block(source_path, program, True)
+}

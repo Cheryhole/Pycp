@@ -29,10 +29,13 @@ names are unique per process, and the module search directory is process-level:
 within one process, two runtimes sharing the same module name share the same
 module object.
 
-Cached modules are held by a GC root and an extra reference. `ImportCache_Finalize()`
-releases all cached roots and references during `Pycp::Finalize()`, before native
-extension handles are closed. Circular imports are supported by publishing a
-module placeholder before executing its dependencies.
+Cached modules are owned by `ImportCache` entries (`GC::RootHandle`: one strong
+reference plus a GC root) inside the single `RuntimeContext`;
+`ImportCache_Finalize()` clears the cache during `Pycp::Finalize()`, before
+native extension handles are closed, releasing both the root and the reference
+and invoking registered AOT module reset callbacks. Circular imports are
+supported by publishing a module placeholder before executing its dependencies.
+Only one Runtime is supported per process; see [thread-safety.md](thread-safety.md).
 
 ## from ... import
 

@@ -1,0 +1,299 @@
+// aot/emit_common —— 发射上下文、代码写入与低阶公共辅助。
+from pycp import range
+import pycp
+import sstream
+from util import cpp_string_literal, sanitize_identifier, sanitize_module_name, map_has, str_len, substr, find
+from model import node_type, stmts, function_specs
+from constants import new_pool
+
+func new_ctx(module_name: String, source_path: String, globals: Map, mode: String) -> Map {
+	let ctx = {}
+	ctx["module"] = module_name
+	ctx["source"] = source_path
+	ctx["globals"] = globals
+	ctx["mode"] = mode
+	ctx["pool"] = new_pool()
+	ctx["imports"] = {}        // 绑定名 -> 规范模块名
+	ctx["rebound_names"] = {}  // 模块级可能被重新绑定的名字
+	ctx["known_modules"] = []  // 已知模块名（from-import 相对解析）
+	ctx["func_ids"] = {}       // 函数名 -> 生成函数序号
+	ctx["func_names"] = []
+	ctx["temp"] = 0
+	ctx["out"] = sstream.StringStream()
+	ctx["forward"] = sstream.StringStream()
+	ctx["pending"] = []      // 待提升的嵌套函数
+	ctx["classes"] = []      // 类定义节点
+	ctx["class_index"] = {}   // 类名 -> ctx["classes"] 下标（prescan 登记，避免重复发射）
+	ctx["fn_index"] = {}      // 函数键 -> 生成序号（prescan 建立）
+	ctx["fn_keys"] = []       // 与 func_names 下标一一对应的生成键（区分同名类方法）
+	ctx["fn_kw"] = {}         // 函数名 -> 是否需要关键字签名（前向声明用）
+	ctx["kw_calls"] = {}      // 函数名 -> 是否存在关键字实参调用点
+	ctx["fn_counter"] = 0        // 全局函数序号计数器：所有符号（模块函数/方法/闭包/__init_defaults__）
+	                             // 都经 alloc_fn_idx 单调分配，保证同一模块内符号唯一
+	// 循环上下文（对齐 codegen 的 LoopCtx）：按层索引记录各层循环的值槽临时名。
+	//   loop_stack : 下标 = 层号；值为值槽名，"" 表示非值循环（loop if / for）
+	//   loop_depth : 当前有效层数（出栈只减深度，按层号覆盖写入）
+	ctx["loop_stack"] = []
+	ctx["loop_depth"] = 0
+	return ctx
+}
+
+func next_temp(ctx: Map) -> String {
+	let i = ctx["temp"]
+	ctx["temp"] = i + 1
+	return "t" + pycp.String(i)
+}
+
+// 函数符号序号的唯一分配器（pycp_fn_N 的 N）。
+// 模块函数 / 类方法（prescan）、闭包（emit_func_expr）、隐式 __init_defaults__
+// （emit_class）都必须经此分配：早先三处各自用「func_names 长度 + pending 长度
+// (+ 类下标)」推算，闭包与 __init_defaults__ 会拿到同一序号，生成 C++ 里出现
+// redefinition of 'pycp_fn_N'。计数器单调递增，天然无冲突。
+func alloc_fn_idx(ctx: Map) -> Integer {
+	let idx = ctx["fn_counter"]
+	ctx["fn_counter"] = idx + 1
+	return idx
+}
+
+// ---- 循环上下文栈 ----
+// 只在 AOT 发射期使用：决定 `break <value>` 把值写到哪个循环的值槽，
+// 以及该层是否允许带值 break（对齐 codegen 的 LoopCtx::value_loop）。
+// 入栈按 depth 下标写入（列表按需增长），出栈只减深度：List 没有 pop 语义，
+// 且并列的循环会在同一 depth 反复覆盖，故不能用 append 记录层级。
+func loop_push(ctx: Map, value_var: String) -> None {
+	let d = ctx["loop_depth"]
+	if (ctx["loop_stack"].length() > d) {
+		ctx["loop_stack"][d] = value_var
+	} else {
+		ctx["loop_stack"].append(value_var)
+	}
+	ctx["loop_depth"] = d + 1
+}
+
+func loop_pop(ctx: Map) -> None {
+	let d = ctx["loop_depth"]
+	if (d > 0) { ctx["loop_depth"] = d - 1 }
+}
+
+// 栈顶值槽名；不在任何循环内返回 None（"" 表示非值循环）。
+func loop_top(ctx: Map) -> Object {
+	let d = ctx["loop_depth"]
+	if (d == 0) { return None }
+	return ctx["loop_stack"][d - 1]
+}
+
+// 导入模块对应的 C++ 静态指针名：统一加前缀，避免与 C 库符号冲突
+// （例如模块 `time` 会与 <ctime> 的 time() 函数重名）。
+func mod_cpp_id(name: String) -> String {
+	return "pycp_mod_" + cpp_id(name)
+}
+
+// f-string 降级内部使用的 sstream 模块绑定名。
+// `$` 不能出现在 Pycp 标识符中，故该绑定名对用户源码不可见，
+// 不会污染模块命名空间（emit_module 仍会把它写进模块 ns，但无从引用）。
+func fstr_sstream_bind() -> String {
+	return "$fstr_sstream"
+}
+
+func fstr_sstream_ref() -> String {
+	return mod_cpp_id(fstr_sstream_bind())
+}
+
+func emit(ctx: Map, text: String) -> None {
+	ctx["out"] << text
+}
+
+func emitln(ctx: Map, text: String) -> None {
+	ctx["out"] << text << "\n"
+}
+
+func src_lit(ctx: Map) -> String {
+	return cpp_string_literal(pycp.String(ctx["source"]))
+}
+
+func is_debug(ctx: Map) -> Boolean {
+	return ctx["mode"] == "debug"
+}
+
+// debug 模式：每条语句开始处把源码行号写入当前活跃帧，异常展开即得到
+// 与解释器一致的 File/line/in 回溯。release 不发射任何行号代码。
+func emit_line_mark(ctx: Map, st: Object, indent: String) -> None {
+	if (is_debug(ctx) == False) { return }
+	if (st.lineno == None) { return }
+	emitln(ctx, indent + "__pycp_frame.set_line(" + pycp.String(st.lineno) + ");")
+}
+
+// 装饰器赋值（@readonly x = v）/ `func f(){}` 是声明语义，
+// 对应 VM 的 STORE_VAR，不做裸赋值存在性检查。
+func is_declaration_assign(st: Object) -> Boolean {
+	let v = st.value
+	if (v != None and node_type(v) == "FunctionExpression") { return True }
+	let ds = st.decorators
+	if (ds == None) { return False }
+	return ds.length() > 0
+}
+
+// 裸赋值检查的位置参数：release 只保留错误类型与简述。
+func err_pos(ctx: Map, st: Object) -> String {
+	if (is_debug(ctx) == False) { return src_lit(ctx) + ", -1" }
+	if (st.lineno == None) { return src_lit(ctx) + ", -1" }
+	return src_lit(ctx) + ", " + pycp.String(st.lineno)
+}
+
+// 不支持的 AST 节点一律编译期报错，绝不静默发射注释或 None。
+func aot_unsupported(ctx: Map, kind: String, node: Object) -> None {
+	let line = "-1"
+	if (node.lineno != None) { line = pycp.String(node.lineno) }
+	throw pycp.exceptions.ValueError("AOT unsupported " + kind + " '" + node_type(node) +
+		"' at " + pycp.String(ctx["source"]) + ":" + line)
+}
+
+// C++ 标识符：module 名清洗后前缀 + 原名清洗。
+func cpp_id(s: String) -> String {
+	return sanitize_identifier(s)
+}
+
+func cpp_bool(v: Object) -> String {
+	if (v == True) { return "true" }
+	return "false"
+}
+
+func fn_symbol(idx: Integer) -> String {
+	return "pycp_fn_" + pycp.String(idx)
+}
+
+func mod_init_symbol(module_name: String) -> String {
+	return "PycpModule_" + sanitize_module_name(module_name)
+}
+
+// ---------------------------------------------------------------------
+// 表达式发射：返回已注册到 __scope 的 Pycp::Object* 表达式字符串。
+// 表达式结果类别用于渐进迁移到 Owned / Ref；当前代码仍以 Object* 传递。
+// ---------------------------------------------------------------------
+
+let EXPR_OWNED = "owned"
+let EXPR_BORROWED = "borrowed"
+let EXPR_LVALUE = "lvalue"
+let EXPR_RVALUE = "rvalue"
+let EXPR_CONTROL = "control"
+
+// 结构化表达式结果：ownership 由具体生成路径决定，category 描述值类别。
+func make_expr_result(ctx: Map, code: String, ownership: String, category: String, line: Integer) -> Map {
+	ctx["expr_kind"] = ownership
+	ctx["expr_category"] = category
+	ctx["expr_line"] = line
+	return { "code": code, "ownership": ownership, "category": category, "line": line }
+}
+
+func expr_code(r: Object) -> String { return pycp.String(r["code"]) }
+func expr_ownership(r: Object) -> String { return pycp.String(r["ownership"]) }
+func expr_category(r: Object) -> String { return pycp.String(r["category"]) }
+
+// 借用表达式需要延长生命周期时，注册到 __scope；已 Owned 则原样返回。
+func ensure_owned_expr(ctx: Map, r: Object) -> String {
+	if (expr_ownership(r) == EXPR_BORROWED) {
+		return "__scope.retain(" + expr_code(r) + ")"
+	}
+	return expr_code(r)
+}
+
+func join_parts(parts: List, sep: String) -> String {
+	let out = sstream.StringStream()
+	let first = True
+	for p in parts {
+		if (first == True) {
+			first = False
+		} else {
+			out << sep
+		}
+		out << p
+	}
+	return out.str()
+}
+
+// ---------------------------------------------------------------------
+// 函数发射：统一 (self, args, kwargs) + CompileArgs + BindLanguage
+// ---------------------------------------------------------------------
+
+// spec 项 -> C++ Arg 工厂行。
+
+func has_keyword_params(specs: Object) -> Boolean {
+	for sp in specs {
+		let k = pycp.String(sp["kind"])
+		if (k == "VarKeyword" or k == "KeywordOnly" or k == "KeywordOnlyDefault") { return True }
+	}
+	return False
+}
+
+// 是否需要三参关键字签名：声明层有关键字形参，或任一调用点传了关键字实参。
+// （后者不可省：普通具名形参同样允许 f(x=1)。）
+func needs_kw(ctx: Map, fn: Object, fname: String) -> Boolean {
+	if (has_keyword_params(function_specs(fn)) == True) { return True }
+	return map_has(ctx["kw_calls"], fname)
+}
+
+// 生成函数 wrapper（扩展形态）：(pycp_self, args, kwargs) + CompileArgs + BindLanguage。
+// 脚本 self（方法首参）与 pycp_self（C 参数）分离，避免名字冲突。
+// 闭包捕获经 pycp_self 作为 FrameContext 读取。
+func block_terminates(block: Object) -> Boolean {
+	let body = stmts(block)
+	if (body.length() == 0) { return False }
+	return node_type(body[body.length() - 1]) == "ReturnStatement"
+}
+
+
+func collect_match_binds_block(block: Object, out: Map) -> None {
+	for st in stmts(block) {
+		let t = node_type(st)
+		if (t == "ReturnStatement" or t == "ExpressionStatement") {
+			collect_match_binds_expr(st.expression, out)
+		} elif (t == "AssignmentStatement") {
+			collect_match_binds_expr(st.value, out)
+		} elif (t == "LetStatement") {
+			collect_match_binds_expr(st.value, out)
+		} elif (t == "IfStatement") {
+			collect_match_binds_block(st.if_branch.body, out)
+			for b in st.elif_branches { collect_match_binds_block(b.body, out) }
+			collect_match_binds_block(st.else_body, out)
+		} elif (t == "ForeachStatement") {
+			collect_match_binds_block(st.body, out)
+		} elif (t == "LoopStatement") {
+			collect_match_binds_block(st.body, out)
+		} elif (t == "TryStatement") {
+			collect_match_binds_block(st.body, out)
+			for c in st.clauses {
+				collect_match_binds_block(c.body, out)
+			}
+			if (st.else_body != None) {
+				collect_match_binds_block(st.else_body, out)
+			}
+		} elif (t == "ThrowStatement") {
+			collect_match_binds_expr(st.value, out)
+		}
+	}
+}
+
+func collect_match_binds_expr(e: Object, out: Map) -> None {
+	if (e == None) { return None }
+	let t = node_type(e)
+	if (t == "MatchExpression") {
+		for br in e.branches {
+			let bn = pycp.String(br.bind_name)
+			if (bn == None) {
+				// 无绑定
+			} else {
+				out[bn] = True
+			}
+			collect_match_binds_expr(br.rhs, out)
+		}
+	} elif (t == "BinaryExpression") {
+		collect_match_binds_expr(e.left, out)
+		collect_match_binds_expr(e.right, out)
+	} elif (t == "UnaryExpression") {
+		collect_match_binds_expr(e.operand, out)
+	} elif (t == "TryExpression") {
+		collect_match_binds_expr(e.operand, out)
+	} elif (t == "ListLiteral" or t == "FixedListLiteral") {
+		for x in e.elements { collect_match_binds_expr(x, out) }
+	}
+}

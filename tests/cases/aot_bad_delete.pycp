@@ -1,0 +1,5 @@
+import io
+
+let x = 1
+delete x
+io.print(x)

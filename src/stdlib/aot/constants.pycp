@@ -37,18 +37,23 @@ func pool_emit(pool: Map) -> String {
 	let n = pool["exprs"].length()
 	let out = sstream.StringStream()
 	out << "// module constant pool: deduplicated literals and default values\n"
-	out << "static Pycp::Object* g_c[" << pycp.String(n) << "];\n\n"
+	out << "static Pycp::Object* g_c[" << pycp.String(n) << "];\n"
+	out << "static bool g_consts_ready = false;\n\n"
 	out << "static void pycp_init_consts() {\n"
+	out << "    if (g_consts_ready) return;\n"
 	for i in range(n) {
 		out << "    g_c[" << pycp.String(i) << "] = " << pool["exprs"][i] << ";\n"
 		out << "    Pycp::GC::AddRoot(g_c[" << pycp.String(i) << "]);\n"
 	}
+	out << "    g_consts_ready = true;\n"
 	out << "}\n\n"
 	out << "static void pycp_fini_consts() {\n"
+	out << "    if (!g_consts_ready) return;\n"
 	for i in range(n) {
 		out << "    Pycp::GC::RemoveRoot(g_c[" << pycp.String(i) << "]);\n"
 		out << "    Pycp::Decref(g_c[" << pycp.String(i) << "]);\n"
 	}
+	out << "    g_consts_ready = false;\n"
 	out << "}\n\n"
 	return out.str()
 }

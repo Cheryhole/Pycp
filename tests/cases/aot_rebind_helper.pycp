@@ -1,0 +1,7 @@
+class Fake {
+    func StringStream(self) -> String {
+        return "fake"
+    }
+}
+
+let m = Fake()

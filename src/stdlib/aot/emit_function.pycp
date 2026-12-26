@@ -1,0 +1,189 @@
+// aot/emit_function —— 函数 wrapper、参数绑定与闭包装配。
+from pycp import range
+import pycp
+import sstream
+from util import cpp_string_literal, map_has, str_len
+from model import node_type, function_specs, function_name, has_self_param
+from symbols import analyze_function, collect_stmt_targets
+from emit_common import next_temp, alloc_fn_idx, emitln, src_lit, is_debug, err_pos, aot_unsupported, cpp_id
+from emit_common import cpp_bool, fn_symbol, join_parts, block_terminates, has_keyword_params, needs_kw, collect_match_binds_block
+
+let _deps = {}
+
+func set_function_deps(emit_block_fn) -> None {
+    _deps["emit_block"] = emit_block_fn
+}
+
+func emit_arg_specs(ctx: Map, specs: Object, start_idx: Integer, indent: String) -> None {
+	let out = sstream.StringStream()
+	let emitted = 0
+	for si in range(specs.length()) {
+		let sp = specs[si]
+		let name = pycp.String(sp["name"])
+		// 方法首参 self 由 BoundMethod 注入 pycp_self，不进位置规范表。
+		if (name == "self" and si == 0) { continue }
+		let kind = pycp.String(sp["kind"])
+		let def = sp["default"]
+		out << indent << "Pycp::Extension::Arg::"
+		if (kind == "Rest") {
+			out << "Rest(" << cpp_string_literal(name) << ")"
+		} elif (kind == "VarKeyword") {
+			out << "RestKeywords(" << cpp_string_literal(name) << ")"
+		} elif (kind == "KeywordOnly") {
+			out << "Required(" << cpp_string_literal(name) << ")"
+		} elif (kind == "KeywordOnlyDefault") {
+			let idx = -1
+			if (def != None) { idx = pool_add_literal(ctx["pool"], def) }
+			out << "Optional(" << cpp_string_literal(name) << ", " << c_ref(idx) << ")"
+		} elif (kind == "Optional") {
+			let idx = -1
+			if (def != None) { idx = pool_add_literal(ctx["pool"], def) }
+			out << "Optional(" << cpp_string_literal(name) << ", " << c_ref(idx) << ")"
+		} else {
+			out << "Required(" << cpp_string_literal(name) << ")"
+		}
+		if (si + 1 < specs.length()) { out << "," }
+		out << "\n"
+	}
+	return out.str()
+}
+
+// with_keywords 标记：是否存在关键字-only / **kwargs 形参。
+
+func emit_function(ctx: Map, fn: Object, idx: Integer, fn_name: String, indent: String) -> None {
+	// 函数体是独立的控制流边界：其中的 break/continue 属于本函数自己的循环，
+	// 不得穿到外层循环（对齐 codegen 的 LoopStackGuard）。故进入前清空循环
+	// 上下文，退出时恢复——否则闭包内的 break 会错写成外层循环的值槽赋值。
+	let saved_loop_depth = ctx["loop_depth"]
+	ctx["loop_depth"] = 0
+	let specs = function_specs(fn)
+	let analysis = analyze_function(fn, ctx["globals"], None)
+	let locals_ = analysis["locals"]
+	let free = analysis["free"]
+	let has_self = has_self_param(fn)
+	let kw = needs_kw(ctx, fn, fn_name)
+	let sym = fn_symbol(idx)
+
+	let sig = "static Pycp::Object* " + sym + "(Pycp::Object* pycp_self, Pycp::FixedList* pycp_argv"
+	if (kw == True) { sig = sig + ", Pycp::Map* pycp_kw" }
+	sig = sig + ") {"
+
+	emitln(ctx, "// [aot] function " + fn_name + "  with_keywords=" + pycp.String(kw) + "  self_param=" + pycp.String(has_self))
+	emitln(ctx, sig)
+	emitln(ctx, indent + "static const Pycp::Extension::ArgTable spec = Pycp::Extension::CompileArgs(" + cpp_string_literal(fn_name) + ", {")
+	ctx["out"] << emit_arg_specs(ctx, specs, 0, indent + "    ")
+	emitln(ctx, indent + "});")
+	if (kw == True) {
+		emitln(ctx, indent + "Pycp::Extension::ArgResult __pycp_args = spec.BindLanguage(pycp_argv, pycp_kw);")
+	} else {
+		emitln(ctx, indent + "Pycp::Extension::ArgResult __pycp_args = spec.BindLanguage(pycp_argv);")
+	}
+
+	// self = 该函数所处命名空间（module / class / frame）。
+	if (has_self == True or free.length() > 0) {
+		emitln(ctx, indent + "Pycp::Scope self{ pycp_self != nullptr ? pycp_self : g_module };")
+	} else {
+		emitln(ctx, indent + "Pycp::Scope self{ g_module };")
+	}
+	emitln(ctx, indent + "Pycp::OwnedScope __scope;")
+	// 作用域守卫：让 pycp.local_scope()/global_scope()/eval/exec 在 AOT 下
+	// 也能拿到调用点作用域（与 FrameGuard 同生命周期）。
+	let scope_guard = next_temp(ctx)
+	emitln(ctx, indent + "Pycp::scopes::ScopeGuard " + scope_guard + "(self, g_module);")
+	// 函数级帧守卫：异常展开时把本帧记入「已展开帧」，形成 AOT 侧回溯。
+	emitln(ctx, indent + "Pycp::AotSupport::FrameGuard __pycp_frame(" + src_lit(ctx) + ", " + cpp_string_literal(fn_name) + ");")
+
+	let declared = {}
+	for name in locals_.keys() {
+		if (name == "self") { continue }
+		emitln(ctx, indent + "Pycp::Object* " + cpp_id(pycp.String(name)) + " = nullptr;")
+		declared[pycp.String(name)] = True
+	}
+	// 兜底：把函数体内所有 match 绑定名也声明为局部。
+	let match_binds = {}
+	collect_match_binds_block(fn.body, match_binds)
+	for name in match_binds.keys() {
+		if (map_has(declared, name) == False) {
+			emitln(ctx, indent + "Pycp::Object* " + cpp_id(pycp.String(name)) + " = nullptr;")
+			declared[pycp.String(name)] = True
+		}
+	}
+	// 自由变量：从 self（闭包为 FrameContext）读取。
+	for name in free {
+		if (map_has(declared, name) == False) {
+			emitln(ctx, indent + "Pycp::Object* " + cpp_id(pycp.String(name)) + " = __scope.retain(self[" + cpp_string_literal(pycp.String(name)) + "]);")
+			declared[pycp.String(name)] = True
+		}
+	}
+
+	// 形参绑定（self 不进 argv）。
+	for si in range(specs.length()) {
+		let sp = specs[si]
+		let name = pycp.String(sp["name"])
+		if (name == "self") {
+			continue
+		}
+		emitln(ctx, indent + cpp_id(name) + " = __scope.retain(__pycp_args[" + cpp_string_literal(name) + "]);")
+	}
+
+	_deps["emit_block"](ctx, fn.body, indent, declared)
+	if (block_terminates(fn.body) == False) {
+		emitln(ctx, indent + "return Pycp::None::instance;")
+	}
+	emitln(ctx, "}")
+	ctx["loop_depth"] = saved_loop_depth
+}
+
+// 语句块发射。
+
+func emit_func_expr(ctx: Map, fn: Object, indent: String, locals_: Map) -> None {
+	// 闭包序号同样由唯一分配器给出（不能再用 func_names/pending 长度推算：
+	// 那段区间与 __init_defaults__ 的序号会重叠）。
+	let idx = alloc_fn_idx(ctx)
+	let name = function_name(fn)
+	let entry = {}
+	entry["fn"] = fn
+	entry["idx"] = idx
+	entry["name"] = name
+	entry["locals"] = locals_
+	ctx["pending"].append(entry)
+
+	let kw2 = needs_kw(ctx, fn, name)
+	let fwd = "static Pycp::Object* " + fn_symbol(idx) + "(Pycp::Object*, Pycp::FixedList*"
+	if (kw2 == True) { fwd = fwd + ", Pycp::Map*" }
+	fwd = fwd + ");\n"
+	ctx["forward"] << fwd
+
+	// 捕获：函数体内用到、但不在其自身局部/全局中的名字，从外层局部取。
+	let analysis = analyze_function(fn, ctx["globals"], locals_)
+	let free = analysis["free"]
+	let caps = []
+	for name2 in free {
+		if (map_has(locals_, name2)) {
+			caps.append(pycp.String(name2))
+		}
+	}
+
+	let frame = next_temp(ctx)
+	emitln(ctx, indent + "auto* " + frame + " = Pycp::New<Pycp::FrameContext>();")
+	for c in caps {
+		emitln(ctx, indent + frame + "->set(" + cpp_string_literal(c) + ", " + cpp_id(c) + ");")
+	}
+	let closure = next_temp(ctx)
+	if (kw2 == True) {
+		emitln(ctx, indent + "Pycp::Object* " + closure + " = Pycp::NewClosureKw(" + cpp_string_literal(name) + ", &" + fn_symbol(idx) + ", " + frame + ");")
+	} else {
+		emitln(ctx, indent + "Pycp::Object* " + closure + " = Pycp::NewClosure(" + cpp_string_literal(name) + ", &" + fn_symbol(idx) + ", " + frame + ");")
+	}
+	emitln(ctx, indent + "Pycp::Decref(" + frame + ");")
+	return "__scope.own(" + closure + ")"
+}
+
+// 冲刷待发射的嵌套函数（在模块级输出）。
+func flush_pending(ctx: Map) -> None {
+	for i in range(ctx["pending"].length()) {
+		let e = ctx["pending"][i]
+		emit_function(ctx, e["fn"], e["idx"], pycp.String(e["name"]), "    ")
+	}
+	ctx["pending"] = []
+}

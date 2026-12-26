@@ -141,19 +141,19 @@ const char* PycpCAPI_ErrorMessage(const Pycp_Result* result) {
 	return result->error.message;
 }
 
-/* ---- 生命周期 ---- */
-void PycpCAPI_Initialize(void) { Pycp::Initialize(); }
-void PycpCAPI_Finalize(void) { Pycp::Finalize(); }
+/* ---- 生命周期（no-throw：C++ 异常不得跨 C ABI 边界） ---- */
+void PycpCAPI_Initialize(void) { try { Pycp::Initialize(); } catch (...) {} }
+void PycpCAPI_Finalize(void) { try { Pycp::Finalize(); } catch (...) {} }
 
 /* ---- 引用计数与 GC ---- */
-void PycpCAPI_Incref(PycpHandle h) { Pycp::Incref(from_handle(h)); }
-void PycpCAPI_Decref(PycpHandle h) { Pycp::Decref(from_handle(h)); }
-void PycpCAPI_GC_Track(PycpHandle h) { Pycp::GC::Track(from_handle(h)); }
-void PycpCAPI_GC_Untrack(PycpHandle h) { Pycp::GC::Untrack(from_handle(h)); }
-void PycpCAPI_GC_AddRoot(PycpHandle h) { Pycp::GC::AddRoot(from_handle(h)); }
-void PycpCAPI_GC_RemoveRoot(PycpHandle h) { Pycp::GC::RemoveRoot(from_handle(h)); }
-void PycpCAPI_GC_Collect(void) { Pycp::GC::Collect(); }
-size_t PycpCAPI_GC_LiveCount(void) { return Pycp::GC::LiveCount(); }
+void PycpCAPI_Incref(PycpHandle h) { try { Pycp::Incref(from_handle(h)); } catch (...) {} }
+void PycpCAPI_Decref(PycpHandle h) { try { Pycp::Decref(from_handle(h)); } catch (...) {} }
+void PycpCAPI_GC_Track(PycpHandle h) { try { Pycp::GC::Track(from_handle(h)); } catch (...) {} }
+void PycpCAPI_GC_Untrack(PycpHandle h) { try { Pycp::GC::Untrack(from_handle(h)); } catch (...) {} }
+void PycpCAPI_GC_AddRoot(PycpHandle h) { try { Pycp::GC::AddRoot(from_handle(h)); } catch (...) {} }
+void PycpCAPI_GC_RemoveRoot(PycpHandle h) { try { Pycp::GC::RemoveRoot(from_handle(h)); } catch (...) {} }
+void PycpCAPI_GC_Collect(void) { try { Pycp::GC::Collect(); } catch (...) {} }
+size_t PycpCAPI_GC_LiveCount(void) { try { return Pycp::GC::LiveCount(); } catch (...) { return 0; } }
 
 /* ---- 工厂 ---- */
 Pycp_Result PycpCAPI_Integer(long long value) {

@@ -492,7 +492,7 @@ add_custom_target(pycp-aot-equiv-release
         -DMODES=shared$<SEMICOLON>static
         -DAOT_MODE=release
         -DJOBS=${PYCP_EQUIV_JOBS}
-        -DXFAIL=circular_import|mod_circ|preprocessings|import_unknown|miss_main|shadow_main|argv_demo|import_lib|import_prog|exceptions_fatal|exceptions_uncaught|undeclared_assign|^main$
+        -DXFAIL=circular_import|mod_circ|preprocessings|import_unknown|miss_main|shadow_main|argv_demo|import_lib|import_prog|exceptions_fatal|exceptions_uncaught|undeclared_assign|fail_init|aot_error|^main$
         -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/PycpAotEquivalence.cmake
     COMMENT "Comparing release AOT vs interpreter behaviour (baseline differences are XFAIL)"
     VERBATIM

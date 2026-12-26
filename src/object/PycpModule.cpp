@@ -184,8 +184,8 @@ Module::Module(const std::string& name)
 }
 
 Module::~Module() {
-	// 命名空间内对象的引用计数由模块执行环境负责管理；
-	// 此处仅释放自身，namespace_ 中的值在 VM / AOT 收尾时统一 Decref。
+	// put_into_namespace 只保存 Borrowed 指针（Incref/Decref 净 0），
+	// namespace_ 中对象的所有权由调用方/运行时全局表负责，此处不得 Decref。
 	namespace_.clear();
 }
 

@@ -1,0 +1,185 @@
+// aot/visitor —— 统一 AST 子节点遍历（符号分析、能力校验复用同一套规则）。
+// 只负责遍历，不解释语义；visit 回调接收每个 AST 节点（含根节点）。
+from model import node_type, stmts
+from util import map_has
+
+func _w(node: Object, visit: Object) -> None {
+    if (node != None) { visit(node) }
+}
+
+func _wlist(items: List, visit: Object) -> None {
+    if (items == None) { return None }
+    for item in items { _w(item, visit) }
+}
+
+func _wbranch(br: Object, visit: Object) -> None {
+    if (br == None) { return None }
+    _w(br.condition, visit)
+    _w(br.body, visit)
+}
+
+func _wclause(c: Object, visit: Object) -> None {
+    if (c == None) { return None }
+    _w(c.body, visit)
+}
+
+func _wmbranch(br: Object, visit: Object) -> None {
+    if (br == None) { return None }
+    _wlist(br.constants, visit)
+    _w(br.guard, visit)
+    _w(br.rhs, visit)
+}
+
+func _wpair(p: Object, visit: Object) -> None {
+    if (p == None) { return None }
+    _w(p.key, visit)
+    _w(p.value, visit)
+}
+
+func _wfstrpart(part: Object, visit: Object) -> None {
+    if (part == None) { return None }
+    _w(part.value, visit)
+}
+
+func walk_stmt_children(st: Object, visit: Object) -> None {
+    if (st == None) { return None }
+    let t = node_type(st)
+    if (t == "Program") {
+        _wlist(stmts(st), visit)
+    } elif (t == "LetStatement" or t == "AssignmentStatement") {
+        _w(st.target, visit)
+        _w(st.value, visit)
+        _wlist(st.decorators, visit)
+        _w(st.type_hint, visit)
+    } elif (t == "MemberVariable") {
+        _w(st.value, visit)
+        _wlist(st.decorators, visit)
+        _w(st.type_hint, visit)
+    } elif (t == "ExpressionStatement") {
+        _w(st.expression, visit)
+    } elif (t == "ReturnStatement") {
+        _w(st.expression, visit)
+    } elif (t == "ThrowStatement") {
+        _w(st.value, visit)
+    } elif (t == "DeleteStatement") {
+        _w(st.target, visit)
+    } elif (t == "ImportStatement" or t == "FromImportStatement") {
+        // 导入语句无 AST 子节点
+    } elif (t == "BreakStatement" or t == "ContinueStatement") {
+        _w(st.value, visit)
+    } elif (t == "ClassDefinition") {
+        _wlist(st.member_variables, visit)
+        _wlist(st.methods, visit)
+        _wlist(st.decorators, visit)
+    } elif (t == "MethodDefinition") {
+        _w(st.function, visit)
+        _wlist(st.decorators, visit)
+    } elif (t == "IfStatement") {
+        _wbranch(st.if_branch, visit)
+        _wlist(st.elif_branches, visit)
+        _w(st.else_body, visit)
+    } elif (t == "IfBranch") {
+        _w(st.condition, visit)
+        _w(st.body, visit)
+    } elif (t == "ForeachStatement") {
+        _w(st.iterable, visit)
+        _w(st.body, visit)
+    } elif (t == "LoopStatement" or t == "LoopExpression") {
+        _w(st.cond_expr, visit)
+        _w(st.body, visit)
+    } elif (t == "TryStatement") {
+        _w(st.body, visit)
+        _wlist(st.clauses, visit)
+        _w(st.else_body, visit)
+    } elif (t == "TryClause") {
+        _wclause(st, visit)
+    } elif (t == "MatchExpression") {
+        _w(st.scrutinee, visit)
+        _wlist(st.branches, visit)
+    } elif (t == "MatchBranch") {
+        _wmbranch(st, visit)
+    }
+}
+
+func walk_expr_children(e: Object, visit: Object) -> None {
+    if (e == None) { return None }
+    let t = node_type(e)
+    if (t == "IdentifierExpression" or t == "IntegerLiteral" or t == "StringLiteral" or
+        t == "BooleanLiteral" or t == "NoneLiteral" or t == "FloatLiteral" or
+        t == "DecimalLiteral" or t == "EllipsisLiteral" or t == "TypeHint") {
+        // 叶节点
+    } elif (t == "BinaryExpression") {
+        _w(e.left, visit)
+        _w(e.right, visit)
+    } elif (t == "UnaryExpression") {
+        _w(e.operand, visit)
+    } elif (t == "AttributeExpression") {
+        _w(e.target, visit)
+    } elif (t == "IndexExpression") {
+        _w(e.target, visit)
+        _w(e.index, visit)
+    } elif (t == "CallExpression") {
+        _w(e.callee, visit)
+        _wlist(e.arguments, visit)
+        _wlist(e.keyword_arguments, visit)
+    } elif (t == "ListLiteral" or t == "FixedListLiteral") {
+        _wlist(e.elements, visit)
+    } elif (t == "MapLiteral") {
+        _wlist(e.pairs, visit)
+    } elif (t == "FunctionExpression") {
+        _wlist(e.params, visit)
+        _w(e.body, visit)
+        _wlist(e.decorators, visit)
+        _w(e.return_type_hint, visit)
+    } elif (t == "ClassExpression") {
+        _wlist(e.member_variables, visit)
+        _wlist(e.methods, visit)
+    } elif (t == "FStringLiteral") {
+        _wlist(e.parts, visit)
+    } elif (t == "FStringPart") {
+        _wfstrpart(e, visit)
+    } elif (t == "TryExpression") {
+        _w(e.operand, visit)
+    } elif (t == "MatchExpression") {
+        _w(e.scrutinee, visit)
+        _wlist(e.branches, visit)
+    }
+}
+
+func is_stmt_node(t: String) -> Boolean {
+    let kinds = {}
+    kinds["Program"] = True
+    kinds["LetStatement"] = True
+    kinds["AssignmentStatement"] = True
+    kinds["MemberVariable"] = True
+    kinds["ExpressionStatement"] = True
+    kinds["ReturnStatement"] = True
+    kinds["ThrowStatement"] = True
+    kinds["DeleteStatement"] = True
+    kinds["ImportStatement"] = True
+    kinds["FromImportStatement"] = True
+    kinds["BreakStatement"] = True
+    kinds["ContinueStatement"] = True
+    kinds["ClassDefinition"] = True
+    kinds["MethodDefinition"] = True
+    kinds["IfStatement"] = True
+    kinds["IfBranch"] = True
+    kinds["ForeachStatement"] = True
+    kinds["LoopStatement"] = True
+    kinds["TryStatement"] = True
+    kinds["TryClause"] = True
+    kinds["LoopExpression"] = True
+    kinds["MatchBranch"] = True
+    return map_has(kinds, t)
+}
+
+func walk_ast(node: Object, visit: Object) -> None {
+    if (node == None) { return None }
+    visit(node)
+    let t = node_type(node)
+    if (is_stmt_node(t)) {
+        walk_stmt_children(node, visit)
+    } else {
+        walk_expr_children(node, visit)
+    }
+}

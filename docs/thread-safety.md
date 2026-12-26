@@ -10,12 +10,18 @@ The following are process-global or shared mutable state with no locking:
 - reference counts (`Object::refcount`) and GC flags;
 - the GC object table (`g_tracked`) and explicit root table (`g_roots`);
 - `GC::Collect()` (mark / trial-deletion / sweep) and `Initialize()`/`Finalize()`;
-- module caches and the import registry (`ImportModule`, `module_cache_`,
-  `bc_owner_`, native extension handles);
+- module caches and the import registry (`ImportModule`, `RuntimeContext` /
+  `ImportCache` in `src/abi/PycpABI.cpp`, `module_cache_`, `bc_owner_`,
+  native extension handles);
 - `Pycp::SetArgv`/`GetArgv` and other process-wide hooks (source compiler,
   executor, parser, module-set loader);
 - interpreter/VM state, the REPL, and AOT-generated module globals
   (`g_module`, `g_c` constant arrays).
+
+`RuntimeContext` is a single-Runtime seam that collects the process-level import
+cache, AOT module registry (with reset callbacks) and script search directory;
+it deliberately does **not** lock individual containers or provide isolated
+multi-Runtime instances.
 
 Do **not**:
 

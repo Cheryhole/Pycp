@@ -1,0 +1,7 @@
+import io
+
+func f() -> None {
+    import sstream
+}
+
+f()

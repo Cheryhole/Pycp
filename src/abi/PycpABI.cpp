@@ -13,6 +13,7 @@
 #include <map>
 #include <unordered_map>
 #include <mutex>
+#include <utility>
 #include <vector>
 
 namespace Pycp {
@@ -130,29 +131,24 @@ Object* ApplyDecorator(Object* deco, Object* target,
 
 bool ApplyDecoratorVisibility(Object* deco,
                               const std::string& file, int line){
-	Object* placeholder = New<Object>("@anonymous");
-	Object* result = ApplyDecorator(deco, placeholder, file, line);
-	Decref(placeholder);
-	if (result == nullptr) {
+	OwnedObject placeholder(New<Object>("@anonymous"));
+	OwnedObject result(ApplyDecorator(deco, placeholder.get(), file, line));
+	if (result.get() == nullptr) {
 		throw TypeError(file, line, "decorator returned null");
 	}
-	bool priv = result->is_private();
-	Decref(result);
-	return priv;
+	return result->is_private();
 }
 
 MemberFlags ApplyDecoratorMemberFlags(Object* deco,
                                       const std::string& file, int line) {
-	Object* placeholder = New<Object>("@anonymous");
-	Object* result = ApplyDecorator(deco, placeholder, file, line);
-	Decref(placeholder);
-	if (result == nullptr) {
+	OwnedObject placeholder(New<Object>("@anonymous"));
+	OwnedObject result(ApplyDecorator(deco, placeholder.get(), file, line));
+	if (result.get() == nullptr) {
 		throw TypeError(file, line, "decorator returned null");
 	}
 	MemberFlags f;
 	f.priv = result->is_private();
 	f.readonly = result->is_readonly();
-	Decref(result);
 	return f;
 }
 
@@ -163,20 +159,18 @@ Object* ApplyDecoratorChain(Object** decos, std::size_t count,
 		throw TypeError(file, line, "decorator chain requires at least 1 decorator");
 	}
 	// cur 持有当前中间对象的 Owned 引用；target 的所有权仍归调用方。
-	// 由内向外：decos[count-1]（最靠近目标）最先应用。
-	Object* cur = target;
-	Incref(cur);
+	// 由内向外：decos[count-1]（最靠近目标）最先应用；OwnedObject 保证
+	// 异常展开时自动释放 placeholder / 中间对象与当前 Owned 结果。
+	OwnedObject cur(target);
+	Incref(cur.get());
 	for (std::size_t k = count; k-- > 0; ) {
-		Object* next = ApplyDecorator(decos[k], cur, file, line);
-		if (next == nullptr || !next->is_type("Function")) {
-			Decref(cur);
-			if (next != nullptr) Decref(next);
+		OwnedObject next(ApplyDecorator(decos[k], cur.get(), file, line));
+		if (next.get() == nullptr || !next->is_type("Function")) {
 			throw TypeError(file, line, "decorator must return a function.");
 		}
-		Decref(cur);
-		cur = next;
+		cur = std::move(next);
 	}
-	return cur; // Owned，调用方接管
+	return cur.release(); // Owned，调用方接管
 }
 
 MemberFlags ApplyDecoratorMemberFlagsChain(Object** decos, std::size_t count,
@@ -186,24 +180,19 @@ MemberFlags ApplyDecoratorMemberFlagsChain(Object** decos, std::size_t count,
 	}
 	// 用同一占位对象由内向外串联应用：private/readonly 等原地设置的标志
 	// 在串联过程中自然累加，无需额外的标志合并逻辑。
-	Object* placeholder = New<Object>("@anonymous");
-	Object* cur = placeholder;
-	Incref(cur);
+	OwnedObject placeholder(New<Object>("@anonymous"));
+	OwnedObject cur(placeholder.get());
+	Incref(cur.get());
 	for (std::size_t k = count; k-- > 0; ) {
-		Object* next = ApplyDecorator(decos[k], cur, file, line);
-		if (next == nullptr) {
-			Decref(cur);
-			Decref(placeholder);
+		OwnedObject next(ApplyDecorator(decos[k], cur.get(), file, line));
+		if (next.get() == nullptr) {
 			throw TypeError(file, line, "decorator returned null");
 		}
-		Decref(cur);
-		cur = next;
+		cur = std::move(next);
 	}
 	MemberFlags f;
 	f.priv = cur->is_private();
 	f.readonly = cur->is_readonly();
-	Decref(cur);
-	Decref(placeholder);
 	return f;
 }
 
@@ -758,28 +747,61 @@ void Env::ReleaseFrame(BC::Environment* env) {
 //   对应 PycpModule_<name>（对标用户要求的「直接调用 PycpModule_Initialize」），
 //   不依赖 dlsym 与符号导出（避免主可执行文件动态符号表不可见的问题）。
 // =============================================================
-using AotModuleInitFn = Module* (*)();
-static std::map<std::string, AotModuleInitFn>& aot_module_registry() {
-	static std::map<std::string, AotModuleInitFn> reg;
-	return reg;
-}
-
-void RegisterAotModule(const std::string& name, AotModuleInitFn init) {
-	aot_module_registry()[name] = init;
-}
-
 namespace {
-// 进程级模块缓存（跨 VM 实例、跨 AOT 调用共享；进程内模块名唯一）。
-// 每个缓存项持有 GC::AddRoot 与一次 Incref；由 ImportCache_Finalize 配对释放。
-std::map<std::string, Module*> g_import_cache;
+struct AotModuleEntry {
+	AotModuleInitFn init = nullptr;
+	AotModuleResetFn reset = nullptr;
+};
 
-// 脚本所在目录（第 3 层的第二个候选目录），进程级，由 VM 构造时设置。
-std::string g_module_search_dir;
-std::mutex g_module_search_dir_mutex;
+// 模块缓存：每个条目由 GC::RootHandle 独占一份强引用（Incref + AddRoot），
+// 擦除或 ImportCache_Finalize 时自动 RemoveRoot + Decref，避免手工配对失衡。
+class ImportCache {
+public:
+	Module* get(const std::string& name) const {
+		auto it = entries_.find(name);
+		if (it == entries_.end() || it->second.get() == nullptr) return nullptr;
+		return static_cast<Module*>(it->second.get());
+	}
+	// RootHandle 自行 Incref + AddRoot，不消费调用方持有的引用。
+	Module* put(const std::string& name, Module* mod) {
+		if (mod == nullptr) return nullptr;
+		auto it = entries_.find(name);
+		if (it != entries_.end() && it->second.get() == mod) return mod;
+		if (it != entries_.end()) entries_.erase(it);
+		entries_.emplace(name, GC::RootHandle(mod));
+		return mod;
+	}
+	void erase(const std::string& name, Module* mod) {
+		auto it = entries_.find(name);
+		if (it == entries_.end()) return;
+		if (mod != nullptr && it->second.get() != mod) return;
+		entries_.erase(it);
+	}
+	void clear() { entries_.clear(); }
+private:
+	std::map<std::string, GC::RootHandle> entries_;
+};
+
+// 单 Runtime 状态接缝：集中进程级模块缓存、AOT 模块注册表与脚本搜索目录。
+// Pycp 仍是单线程 Runtime（见 docs/thread-safety.md），此结构不引入锁语义，
+// 仅用 mutex 保护搜索目录字符串以兼容既有 ABI 调用模式。
+struct RuntimeContext {
+	// 进程级单例故意不参与静态析构：若宿主在异常路径跳过 Pycp::Finalize()，
+	// 静态析构顺序可能早于 GC 表销毁；显式清理统一由 ImportCache_Finalize 完成。
+	ImportCache imports;
+	std::map<std::string, AotModuleEntry> aot_modules;
+	std::string module_search_dir;
+	std::mutex search_dir_mutex;
+};
+
+RuntimeContext& runtime_ctx() {
+	static RuntimeContext* ctx = new RuntimeContext();
+	return *ctx;
+}
 
 std::string module_search_dir() {
-	std::lock_guard<std::mutex> lock(g_module_search_dir_mutex);
-	return g_module_search_dir;
+	std::lock_guard<std::mutex> lock(runtime_ctx().search_dir_mutex);
+	return runtime_ctx().module_search_dir;
 }
 
 // 调用 AOT 模块初始化函数（跨模块边界保护异常）。
@@ -803,60 +825,54 @@ Module* call_aot_init(AotModuleInitFn init, const std::string& name) {
 }
 } // anonymous namespace
 
-void SetModuleSearchDir(const std::string& dir) {
-	std::lock_guard<std::mutex> lock(g_module_search_dir_mutex);
-	g_module_search_dir = dir;
+void RegisterAotModule(const std::string& name, AotModuleInitFn init) {
+	RegisterAotModule(name, init, nullptr);
 }
 
-// 命中并缓存模块对象：AddRoot + Incref 常驻进程。
-// 若缓存已有同名条目且指针相同，直接复用（幂等）；不同指针则说明发生
-// 模块重载，先释放旧条目再登记新条目，避免 Root 与引用泄漏。
-static Module* cache_module(const std::string& name, Module* mod) {
-	if (mod == nullptr) return nullptr;
-	auto it = g_import_cache.find(name);
-	if (it != g_import_cache.end()) {
-		if (it->second == mod) return mod;
-		GC::RemoveRoot(it->second);
-		Decref(it->second);
-	}
-	GC::AddRoot(mod);
-	Incref(mod);
-	g_import_cache[name] = mod;
-	return mod;
+void RegisterAotModule(const std::string& name, AotModuleInitFn init,
+                       AotModuleResetFn reset) {
+	runtime_ctx().aot_modules[name] = AotModuleEntry{init, reset};
+}
+
+void SetModuleSearchDir(const std::string& dir) {
+	auto& ctx = runtime_ctx();
+	std::lock_guard<std::mutex> lock(ctx.search_dir_mutex);
+	ctx.module_search_dir = dir;
+}
+
+// 缓存登记：RootHandle 自行 Incref + AddRoot，不消费调用方持有的引用。
+// 调用方若持有新建对象（如 Module::New 的 Owned），需自行 Decref 释放该份。
+static Module* cache_module_borrowed(const std::string& name, Module* mod) {
+	return runtime_ctx().imports.put(name, mod);
 }
 
 Module* GetOrCreateImportPlaceholder(const std::string& name) {
-	auto it = g_import_cache.find(name);
-	if (it != g_import_cache.end() && it->second != nullptr) return it->second;
-	Module* mod = Module::New(name);
-	return cache_module(name, mod);
+	auto& imports = runtime_ctx().imports;
+	if (Module* cached = imports.get(name)) return cached;
+	Module* fresh = Module::New(name);  // Owned
+	cache_module_borrowed(name, fresh); // 缓存独占一份 RootHandle 强引用
+	Decref(fresh);                      // 释放创建时的初始 Owned 引用
+	return fresh;                       // Borrowed
 }
 
 void FinalizeImportPlaceholder(const std::string& name, Module* mod) {
 	if (mod == nullptr) return;
-	cache_module(name, mod);
+	cache_module_borrowed(name, mod);
 }
 
 void AbortImportPlaceholder(const std::string& name, Module* mod) {
-	auto it = g_import_cache.find(name);
-	if (it == g_import_cache.end()) return;
-	if (mod != nullptr && it->second != mod) return;
-	Module* old = it->second;
-	g_import_cache.erase(it);
-	if (old != nullptr) {
-		GC::RemoveRoot(old);
-		Decref(old);
-	}
+	runtime_ctx().imports.erase(name, mod); // RootHandle 自动 RemoveRoot + Decref
 }
 
 void ImportCache_Finalize() {
-	for (auto& kv : g_import_cache) {
-		if (kv.second != nullptr) {
-			GC::RemoveRoot(kv.second);
-			Decref(kv.second);
-		}
+	auto& ctx = runtime_ctx();
+	ctx.imports.clear(); // 每个 RootHandle 自动 RemoveRoot + Decref
+	// 复位 AOT 生成模块的静态状态（done / mod / 常量池），使其可在
+	// Finalize → Initialize 后重新执行顶层；必须早于 GC::Collect 与
+	// NativeExt_Finalize（由 PycpManager::Finalize 的调用顺序保证）。
+	for (const auto& kv : ctx.aot_modules) {
+		if (kv.second.reset != nullptr) kv.second.reset();
 	}
-	g_import_cache.clear();
 }
 
 // =============================================================
@@ -877,15 +893,11 @@ Module* ImportModule(const std::string& name, BC::Module** out_source,
 	if (out_source_is_package != nullptr) *out_source_is_package = false;
 
 	// 进程级缓存（跨 VM 实例、跨 AOT 调用共享，进程内模块名唯一）。
-	auto it = g_import_cache.find(name);
-	if (it != g_import_cache.end()) {
-		return it->second;
-	}
+	if (Module* cached = runtime_ctx().imports.get(name)) return cached;
 
-	// 命中并缓存：模块对象常驻进程——AddRoot 防止 GC 回收，Incref 抵消
-	// 后续（如 ~VM）的 Decref，避免 use-after-free。
+	// 命中并缓存模块对象：RootHandle 持有缓存强引用，不改变调用方引用数。
 	auto cached = [&](Module* mod) -> Module* {
-		return cache_module(name, mod);
+		return cache_module_borrowed(name, mod);
 	};
 	// 命中 .pycp 源码（已编译、尚未执行顶层）：交由 VM 执行。
 	auto source_hit = [&]() {
@@ -926,18 +938,20 @@ Module* ImportModule(const std::string& name, BC::Module** out_source,
 	//                     -rdynamic）与静态库链接的场景。
 	Module* m = LoadLinkedModule(name);
 	if (m == nullptr) {
-		auto ait = aot_module_registry().find(name);
-		if (ait != aot_module_registry().end()) {
+		const auto& aot_mods = runtime_ctx().aot_modules;
+		auto ait = aot_mods.find(name);
+		if (ait != aot_mods.end()) {
 			// 先发布占位模块，再执行初始化：A→B→A 循环导入时第二次
 			// ImportModule(name) 命中占位对象，避免无限递归。
 			Module* placeholder = GetOrCreateImportPlaceholder(name);
 			try {
-				m = call_aot_init(ait->second, name);
+				m = call_aot_init(ait->second.init, name);
 			} catch (...) {
 				AbortImportPlaceholder(name, placeholder);
 				throw;
 			}
 			FinalizeImportPlaceholder(name, m);
+			return m; // AOT init 已通过占位路径登记缓存，返回 Borrowed
 		}
 	}
 	if (m != nullptr) return cached(m);
@@ -986,7 +1000,7 @@ Module* ImportModule(const std::string& name, BC::Module** out_source,
 				// is_type("Module") 判型，须用精确 type_id。
 				if (child != nullptr &&
 				    child->type_id() == PycpTypeId::Module) {
-					return cached(static_cast<Module*>(child));
+					return cache_module_borrowed(name, static_cast<Module*>(child));
 				}
 				if (diagnostics != nullptr) {
 					*diagnostics += "\n  - submodule: module '" + parent_name +
@@ -1074,35 +1088,35 @@ PYCP_C_API void PYCP_SetAttr(void* obj, const char* name, void* value){
 	PYCP_LEGACY_GUARD_VOID(Pycp::SetAttr(static_cast<Pycp::Object*>(obj), std::string(name),
 	              static_cast<Pycp::Object*>(value)););
 }
-PYCP_C_API void PYCP_Incref(void* obj){
-	Pycp::Incref(static_cast<Pycp::Object*>(obj));
+PYCP_C_API void PYCP_Incref(void* obj) noexcept {
+	PYCP_LEGACY_GUARD_VOID(Pycp::Incref(static_cast<Pycp::Object*>(obj)););
 }
-PYCP_C_API void PYCP_Decref(void* obj){
-	Pycp::Decref(static_cast<Pycp::Object*>(obj));
+PYCP_C_API void PYCP_Decref(void* obj) noexcept {
+	PYCP_LEGACY_GUARD_VOID(Pycp::Decref(static_cast<Pycp::Object*>(obj)););
 }
-PYCP_C_API void PYCP_GC_Track(void* obj){
-	Pycp::GC::Track(static_cast<Pycp::Object*>(obj));
+PYCP_C_API void PYCP_GC_Track(void* obj) noexcept {
+	PYCP_LEGACY_GUARD_VOID(Pycp::GC::Track(static_cast<Pycp::Object*>(obj)););
 }
-PYCP_C_API void PYCP_GC_Untrack(void* obj){
-	Pycp::GC::Untrack(static_cast<Pycp::Object*>(obj));
+PYCP_C_API void PYCP_GC_Untrack(void* obj) noexcept {
+	PYCP_LEGACY_GUARD_VOID(Pycp::GC::Untrack(static_cast<Pycp::Object*>(obj)););
 }
-PYCP_C_API void PYCP_GC_AddRoot(void* obj){
-	Pycp::GC::AddRoot(static_cast<Pycp::Object*>(obj));
+PYCP_C_API void PYCP_GC_AddRoot(void* obj) noexcept {
+	PYCP_LEGACY_GUARD_VOID(Pycp::GC::AddRoot(static_cast<Pycp::Object*>(obj)););
 }
-PYCP_C_API void PYCP_GC_RemoveRoot(void* obj){
-	Pycp::GC::RemoveRoot(static_cast<Pycp::Object*>(obj));
+PYCP_C_API void PYCP_GC_RemoveRoot(void* obj) noexcept {
+	PYCP_LEGACY_GUARD_VOID(Pycp::GC::RemoveRoot(static_cast<Pycp::Object*>(obj)););
 }
-PYCP_C_API void PYCP_GC_Collect(){
-	Pycp::GC::Collect();
+PYCP_C_API void PYCP_GC_Collect() noexcept {
+	PYCP_LEGACY_GUARD_VOID(Pycp::GC::Collect(););
 }
-PYCP_C_API std::size_t PYCP_GC_LiveCount(){
-	return Pycp::GC::LiveCount();
+PYCP_C_API std::size_t PYCP_GC_LiveCount() noexcept {
+	PYCP_LEGACY_GUARD(return Pycp::GC::LiveCount();, 0);
 }
-PYCP_C_API void PYCP_Initialize(){
-	Pycp::Initialize();
+PYCP_C_API void PYCP_Initialize() noexcept {
+	PYCP_LEGACY_GUARD_VOID(Pycp::Initialize(););
 }
-PYCP_C_API void PYCP_Finalize(){
-	Pycp::Finalize();
+PYCP_C_API void PYCP_Finalize() noexcept {
+	PYCP_LEGACY_GUARD_VOID(Pycp::Finalize(););
 }
 
 #ifdef __cplusplus

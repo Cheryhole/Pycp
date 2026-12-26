@@ -667,23 +667,19 @@ private:
 // std::string_view 参与重载，避免与 Call(Object*, Object**, size_t) 混淆。
 template <class... Args>
 [[nodiscard]] inline Object* Call(Object* ns, std::string_view name, Args... args) {
-	Object* callee = Pycp::GetAttr(ns, std::string(name));   // Owned
+	Owned callee(Pycp::GetAttr(ns, std::string(name)));   // Owned，异常路径自动释放
 	std::array<Object*, sizeof...(Args) ? sizeof...(Args) : 1> argv{
 	    static_cast<Object*>(args)...};
-	Object* out = ::Pycp::Call(callee, argv.data(), sizeof...(Args));
-	Decref(callee);
-	return out;
+	return ::Pycp::Call(callee.get(), argv.data(), sizeof...(Args));
 }
 
 template <class... Args>
 [[nodiscard]] inline Object* CallKw(Object* ns, std::string_view name, Map* kwargs,
                                     Args... args) {
-	Object* callee = Pycp::GetAttr(ns, std::string(name));   // Owned
+	Owned callee(Pycp::GetAttr(ns, std::string(name)));   // Owned，异常路径自动释放
 	std::array<Object*, sizeof...(Args) ? sizeof...(Args) : 1> argv{
 	    static_cast<Object*>(args)...};
-	Object* out = ::Pycp::CallKw(callee, argv.data(), sizeof...(Args), kwargs);
-	Decref(callee);
-	return out;
+	return ::Pycp::CallKw(callee.get(), argv.data(), sizeof...(Args), kwargs);
 }
 
 // 逻辑 and / or：返回操作数本身（Python 语义），结果为新 Owned 引用。

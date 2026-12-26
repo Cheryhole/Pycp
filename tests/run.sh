@@ -244,6 +244,25 @@ else
 	bad "进程级导入缓存自测" "编译失败" "$(cat "$WORK/import_cache_build.log")"
 fi
 
+echo "== 6f) Install env script (POSIX escaping / dedup) =="
+env_work="$WORK/install_env"
+env_home="$env_work/home"
+env_prefix="$env_work/a\"b\$c\`d"
+rm -rf "$env_work" && mkdir -p "$env_home"
+env_ok=True
+for run in 1 2; do
+	HOME="$env_home" SHELL=/bin/zsh cmake -DPYCP_INSTALL_ENV=ON \
+		-DCMAKE_INSTALL_PREFIX="$env_prefix" -P "$ROOT/cmake/PycpInstallEnv.cmake" \
+		>"$WORK/install_env.log" 2>&1 || env_ok=False
+done
+if [[ $env_ok == True ]] && zsh -n "$env_home/.zshrc" &&
+   [[ $(grep -Fc 'export PYCP_HOME=' "$env_home/.zshrc") -eq 1 ]] &&
+   [[ $(grep -Fc 'export PATH=' "$env_home/.zshrc") -eq 1 ]]; then
+	ok "安装环境脚本转义与去重"
+else
+	bad "安装环境脚本转义与去重" "$(cat "$env_home/.zshrc" 2>/dev/null)" "$(cat "$WORK/install_env.log" 2>/dev/null)"
+fi
+
 echo "== 6) Package roles =="
 pkg_dir="$CASES/packages"
 lib_out="$(cd "$pkg_dir" && "$PYCP" "$CASES/import_lib.pycp" 2>&1)"; lib_rc=$?
@@ -290,6 +309,18 @@ build_aot_expect_fail() {
 	else bad "AOT $name 运行（预期失败）" "rc=$rc" "$run_out"; fi
 }
 
+build_aot_compile_fail() {
+	local entry="$1" name="$2" expected="$3"
+	local out="$WORK/aot_cfail_$name"
+	local gen_out
+	gen_out="$(cd "$CASES" && "$PYCP" -m aot "$entry" "$out" 2>&1)"; local rc=$?
+	if [[ $rc -ne 0 && "$gen_out" == *"$expected"* ]]; then
+		ok "AOT ${name} 编译期拒绝 (${expected})"
+	else
+		bad "AOT $name 编译期拒绝" "rc=$rc" "$gen_out"
+	fi
+}
+
 build_aot_diag() {
 	local mode="$1" out="$2" name="$3"
 	if ! (cd "$CASES" && "$PYCP" -m aot aot_error.pycp "$out" --mode="$mode" >"$WORK/${name}_aot.log" 2>&1); then
@@ -334,6 +365,14 @@ build_aot "aot_pkg/main.pycp" "$WORK/aot_pkg" "main" "AOT PKG PASS"
 build_aot "circular_import.pycp" "$WORK/aot_circular" "circular_import" "CIRCULAR IMPORT PASS"
 build_aot "import_order.pycp" "$WORK/aot_order" "import_order" "IMPORT ORDER PASS"
 build_aot "shadow_import.pycp" "$WORK/aot_shadow" "shadow_import" "SHADOW IMPORT PASS"
+build_aot "aot_rebind_from_import.pycp" "$WORK/aot_rebind" "aot_rebind_from_import" "fake"
+if grep -Fq "PycpModule_aot_rebind_from_import_Reset" "$WORK/aot_rebind/__pycp_main.gen.cpp"; then
+	ok "AOT 生成模块包含 Reset 入口"
+else
+	bad "AOT 生成模块包含 Reset 入口" "$(grep -n '_Reset' "$WORK/aot_rebind/__pycp_main.gen.cpp" 2>/dev/null)"
+fi
+build_aot_compile_fail "aot_bad_import_in_func.pycp" "bad_import_in_func" "AOT unsupported"
+build_aot_compile_fail "aot_bad_delete.pycp" "bad_delete" "AOT unsupported"
 build_aot_diag "release" "$WORK/aot_error_release" "aot_error"
 build_aot_diag "debug" "$WORK/aot_error_debug" "aot_error"
 
