@@ -636,27 +636,60 @@ int run_shell_capture(const std::string& command, std::string& out,
 #ifdef _WIN32
 struct HandleGuard {
 	HANDLE h = nullptr;
-	~HandleGuard() { if (h != nullptr && h != INVALID_HANDLE_VALUE) ::CloseHandle(h); }
+	~HandleGuard() { close(); }
+	void close() {
+		if (h != nullptr && h != INVALID_HANDLE_VALUE) ::CloseHandle(h);
+		h = nullptr;
+	}
 	HandleGuard() = default;
 	explicit HandleGuard(HANDLE v) : h(v) {}
 	HandleGuard(const HandleGuard&) = delete;
 	HandleGuard& operator=(const HandleGuard&) = delete;
 };
 
-// 非阻塞读取管道中的可用字节，更新尾部缓冲；返回是否仍持有有效读端。
-bool drain_pipe(HANDLE hRead, TailBuffer& buf) {
-	if (hRead == nullptr || hRead == INVALID_HANDLE_VALUE) return false;
-	DWORD avail = 0;
-	if (!::PeekNamedPipe(hRead, nullptr, 0, nullptr, &avail, nullptr)) {
-		return false; // 管道已关闭或出错
+// 单轮管道排空预算（32 个 8192 字节块）：避免每 5ms 只读一块造成的吞吐瓶颈，
+// 同时给 stdout/stderr 公平切换与超时检查留出回合边界。
+constexpr std::size_t kDrainBudgetPerPipe = 256u * 1024u;
+
+enum class DrainResult { Active, Eof, Error };
+
+// 有界排空管道中当前可用字节，更新尾部缓冲。
+// hit_budget 表示触及单轮预算而返回；bytes_read 为本轮读取字节数；
+// err_code 在 Error 时保存 Win32 错误码。
+DrainResult drain_pipe(HANDLE hRead, TailBuffer& buf, std::size_t budget,
+                       bool& hit_budget, std::size_t& bytes_read,
+                       DWORD& err_code) {
+	hit_budget = false;
+	bytes_read = 0;
+	err_code = 0;
+	if (hRead == nullptr || hRead == INVALID_HANDLE_VALUE) {
+		err_code = ERROR_INVALID_HANDLE;
+		return DrainResult::Error;
 	}
-	if (avail == 0) return true;
 	char chunk[8192];
-	const DWORD want = avail < sizeof(chunk) ? avail : static_cast<DWORD>(sizeof(chunk));
-	DWORD got = 0;
-	if (!::ReadFile(hRead, chunk, want, &got, nullptr) || got == 0) return false;
-	buf.append(chunk, got);
-	return true;
+	while (bytes_read < budget) {
+		DWORD avail = 0;
+		if (!::PeekNamedPipe(hRead, nullptr, 0, nullptr, &avail, nullptr)) {
+			err_code = ::GetLastError();
+			return (err_code == ERROR_BROKEN_PIPE || err_code == ERROR_NO_DATA)
+			    ? DrainResult::Eof : DrainResult::Error;
+		}
+		if (avail == 0) return DrainResult::Active;
+		const std::size_t remain = budget - bytes_read;
+		const DWORD want = static_cast<DWORD>(std::min<std::size_t>(
+		    std::min<std::size_t>(avail, sizeof(chunk)), remain));
+		DWORD got = 0;
+		if (!::ReadFile(hRead, chunk, want, &got, nullptr)) {
+			err_code = ::GetLastError();
+			return (err_code == ERROR_BROKEN_PIPE || err_code == ERROR_NO_DATA)
+			    ? DrainResult::Eof : DrainResult::Error;
+		}
+		if (got == 0) return DrainResult::Eof;
+		buf.append(chunk, got);
+		bytes_read += got;
+	}
+	hit_budget = true;
+	return DrainResult::Active;
 }
 
 int run_argv_capture(const std::vector<std::string>& argv,
@@ -754,19 +787,66 @@ int run_windows_command(const std::wstring& cmdline, const std::string& prog_lab
 		throw RuntimeError("run: cannot attach process to job object.");
 	}
 
+	// 子进程已继承写端副本；父进程尽早关闭自己的写端，使读端在子进程树退出后
+	// 能通过 ERROR_BROKEN_PIPE 观察到真实 EOF。
+	gwOut.close();
+	gwOutChild.close();
+	gwErr.close();
+	gwErrChild.close();
+
 	TailBuffer out_buf, err_buf;
 	const auto deadline = timeout_sec < 0.0
 	    ? std::chrono::steady_clock::time_point::max()
 	    : std::chrono::steady_clock::now() + std::chrono::duration<double>(timeout_sec);
 	bool timed_out = false;
+	bool out_eof = false, err_eof = false;
+	const auto idle_wait_ms = [&]() -> DWORD {
+		if (timeout_sec < 0.0) return 5u;
+		return static_cast<DWORD>(std::min(
+		    std::max(std::chrono::duration<double>(
+		        deadline - std::chrono::steady_clock::now()).count(), 0.0) * 1000.0,
+		    5.0));
+	};
+	const auto check_pipe = [](DrainResult r, DWORD err_code, const char* which) {
+		if (r == DrainResult::Error) {
+			std::ostringstream oss;
+			oss << "run: failed reading child " << which
+			    << " (GetLastError=" << err_code << ").";
+			throw RuntimeError(oss.str());
+		}
+	};
+	auto terminate_tree = [&]() {
+		// 保留 Job Object 进程树终止；有界等待进程退出，避免无限挂起。
+		// 即使终止失败，job 关闭时 JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE 仍兜底回收。
+		(void)::TerminateJobObject(job.h, 1);
+		const auto stop_at = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+		while (std::chrono::steady_clock::now() < stop_at) {
+			const DWORD wr = ::WaitForSingleObject(hProc.h, 50);
+			if (wr == WAIT_OBJECT_0 || wr == WAIT_FAILED) break;
+		}
+	};
+
 	for (;;) {
-		const bool o = drain_pipe(rOut, out_buf);
-		const bool e = drain_pipe(rErr, err_buf);
-		const DWORD wait_ms = (timeout_sec < 0.0) ? 5u :
-		    static_cast<DWORD>(std::min(
-		        std::max(std::chrono::duration<double>(
-		            deadline - std::chrono::steady_clock::now()).count(), 0.0) * 1000.0,
-		        5.0));
+		bool o_budget = false, e_budget = false;
+		std::size_t o_read = 0, e_read = 0;
+		DWORD o_err = 0, e_err = 0;
+		// 每轮先排空 stdout，再排空 stderr（各自有界），保证两个管道公平推进。
+		if (!out_eof) {
+			const DrainResult r = drain_pipe(rOut, out_buf, kDrainBudgetPerPipe,
+			                                 o_budget, o_read, o_err);
+			check_pipe(r, o_err, "stdout");
+			if (r == DrainResult::Eof) out_eof = true;
+		}
+		if (!err_eof) {
+			const DrainResult r = drain_pipe(rErr, err_buf, kDrainBudgetPerPipe,
+			                                 e_budget, e_read, e_err);
+			check_pipe(r, e_err, "stderr");
+			if (r == DrainResult::Eof) err_eof = true;
+		}
+		// 本轮有数据或触及预算时直接进入下一轮，不再固定等待 5ms；
+		// 无数据时最多等待 5ms（或剩余超时），每轮都检查截止时间。
+		const DWORD wait_ms = (o_budget || e_budget || o_read > 0 || e_read > 0)
+		    ? 0u : idle_wait_ms();
 		const DWORD wr = ::WaitForSingleObject(hProc.h, wait_ms);
 		if (wr == WAIT_OBJECT_0) break;
 		if (wr == WAIT_FAILED) {
@@ -774,18 +854,34 @@ int run_windows_command(const std::wstring& cmdline, const std::string& prog_lab
 		}
 		if (timeout_sec >= 0.0 && std::chrono::steady_clock::now() >= deadline) {
 			timed_out = true;
-			::TerminateJobObject(job.h, 1);
-			::WaitForSingleObject(hProc.h, INFINITE);
-			break;
-		}
-		if (!o && !e && timeout_sec < 0.0) {
-			::WaitForSingleObject(hProc.h, INFINITE);
+			terminate_tree();
 			break;
 		}
 	}
-	// 最后排空管道中剩余输出（进程树已退出，写端均关闭）。
-	drain_pipe(rOut, out_buf);
-	drain_pipe(rErr, err_buf);
+	// 最后排空管道中剩余输出：循环至两路 EOF 或连续零进展，
+	// 防止单次 8192 字节读取丢失管道内超过 8192 字节的尾部数据。
+	int idle_rounds = 0;
+	int rounds = 0;
+	while ((!out_eof || !err_eof) && idle_rounds < 4 && rounds < 1024) {
+		++rounds;
+		bool o_budget = false, e_budget = false;
+		std::size_t o_read = 0, e_read = 0;
+		DWORD o_err = 0, e_err = 0;
+		if (!out_eof) {
+			const DrainResult r = drain_pipe(rOut, out_buf, kDrainBudgetPerPipe,
+			                                 o_budget, o_read, o_err);
+			check_pipe(r, o_err, "stdout");
+			if (r == DrainResult::Eof) out_eof = true;
+		}
+		if (!err_eof) {
+			const DrainResult r = drain_pipe(rErr, err_buf, kDrainBudgetPerPipe,
+			                                 e_budget, e_read, e_err);
+			check_pipe(r, e_err, "stderr");
+			if (r == DrainResult::Eof) err_eof = true;
+		}
+		if (o_read + e_read > 0) idle_rounds = 0;
+		else ++idle_rounds;
+	}
 	out = std::move(out_buf.data);
 	err = std::move(err_buf.data);
 	if (timed_out) raise_run_timeout(timeout_sec);

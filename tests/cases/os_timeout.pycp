@@ -12,11 +12,13 @@ let slow = "/bin/sh -c 'sleep 5'"
 let slow_argv = ["/bin/sh", "-c", "echo argv"]
 let slow_tree = "/bin/sh -c 'sleep 5 & wait'"
 let big_cmd = "/bin/sh -c 'head -c 1048600 /dev/zero | tr \"\\0\" A; printf TAIL'"
+let dual_cmd = "/bin/sh -c '(head -c 262144 /dev/zero | tr \"\\0\" A; printf OUT) & (head -c 262144 /dev/zero | tr \"\\0\" B >&2; printf ERR >&2) & wait'"
 if (win) {
     slow = "ping -n 6 127.0.0.1 >nul"
     slow_argv = ["cmd", "/C", "echo argv"]
     slow_tree = "start /B ping -n 6 127.0.0.1 >nul & ping -n 6 127.0.0.1 >nul"
     big_cmd = "powershell -NoProfile -Command \"[Console]::Out.Write(('A' * 1048576)); [Console]::Out.Write('TAIL')\""
+    dual_cmd = "powershell -NoProfile -Command \"[Console]::Out.Write(('A' * 262144) + 'OUT'); [Console]::Error.Write(('B' * 262144) + 'ERR')\""
 }
 
 try {
@@ -52,7 +54,33 @@ try {
     io.print("grandchild timeout", e.type)
 }
 
-// 输出上限：保留尾部 1 MiB（stdout 超过上限时不耗尽内存/磁盘）。
-let big = os.run(big_cmd, timeout = 5)
+// timeout = 0：合法但立即到期（使用慢命令避免 VM/AOT 竞态）。
+try {
+    os.run(slow, timeout = 0)
+    io.print("MUST NOT PRINT")
+} catch TimeoutError as e {
+    io.print("zero timeout", e.type)
+}
+
+// 非法 timeout 类型与非有限值继续拒绝。
+try {
+    os.run("echo x", timeout = "x")
+    io.print("MUST NOT PRINT")
+} catch TypeError as e {
+    io.print("bad type rejected", e.type)
+}
+try {
+    os.run("echo x", timeout = pycp.Float("inf"))
+    io.print("MUST NOT PRINT")
+} catch TypeError as e {
+    io.print("inf rejected", e.type)
+}
+
+// 输出上限：保留尾部 1 MiB（大输出捕获与 PowerShell 启动使用宽裕预算）。
+let big = os.run(big_cmd, timeout = 15)
 io.print("capped", big["code"], big["stdout"].length(), big["stdout"].substr(big["stdout"].length() - 4))
+
+// stdout/stderr 同时大量输出：两路独立缓冲且公平排空，不得死锁或丢尾。
+let dual = os.run(dual_cmd, timeout = 15)
+io.print("dual", dual["code"], dual["stdout"].length(), dual["stdout"].substr(dual["stdout"].length() - 3), dual["stderr"].length(), dual["stderr"].substr(dual["stderr"].length() - 3))
 io.print("OS TIMEOUT PASS")
