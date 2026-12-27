@@ -490,6 +490,36 @@ else
 	    "$(grep 'AOT mode' "$WORK/aot_mode_pkg/CMakeLists.txt" "$WORK/aot_mode_pkg_release/CMakeLists.txt" 2>/dev/null)"
 fi
 
+echo "== 8) AOT 等价性调度脚本：JOBS=1/2/4 串行与并行路径 =="
+for jobs in 1 2 4; do
+	# Windows 下显式转成 D:/... 原生路径，避免 CMake -D 解析反斜杠及 worker .cmd 路径歧义。
+	equiv_pycp="$PYCP"
+	equiv_cases="$CASES/language.pycp|$CASES/loop_value.pycp"
+	equiv_work="$WORK/equiv_smoke_$jobs"
+	equiv_script="$ROOT/cmake/PycpAotEquivalence.cmake"
+	if [[ $WINDOWS -eq 1 ]]; then
+		equiv_pycp="$(cygpath -m "$PYCP")"
+		equiv_cases="$(cygpath -m "$CASES/language.pycp")|$(cygpath -m "$CASES/loop_value.pycp")"
+		equiv_work="$(cygpath -m "$WORK/equiv_smoke_$jobs")"
+		equiv_script="$(cygpath -m "$ROOT/cmake/PycpAotEquivalence.cmake")"
+	fi
+	equiv_out="$($TIMEOUT_CMD cmake \
+		-DPYCP="$equiv_pycp" \
+		-DCASES="$equiv_cases" \
+		-DMODES="shared|static" \
+		-DWORK_DIR="$equiv_work" \
+		-DAOT_MODE=debug \
+		-DJOBS="$jobs" \
+		-P "$equiv_script" 2>&1)"; equiv_rc=$?
+	if [[ $equiv_rc -eq 0 && "$equiv_out" == *"Total           : 4"* &&
+	      "$equiv_out" == *"Passed          : 4"* &&
+	      "$equiv_out" == *"Failed          : 0 (generate=0, build=0, mismatch=0, worker=0)"* ]]; then
+		ok "等价性调度 JOBS=$jobs"
+	else
+		bad "等价性调度 JOBS=$jobs" "rc=$equiv_rc" "$equiv_out"
+	fi
+done
+
 echo ""
 echo "RESULT: pass=$pass fail=$fail"
 log_line "RESULT: pass=$pass fail=$fail"

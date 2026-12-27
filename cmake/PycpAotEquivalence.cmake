@@ -171,6 +171,7 @@ set(_failed 0)
 set(_failed_generate 0)
 set(_failed_build 0)
 set(_failed_run 0)
+set(_failed_worker 0)
 set(_skipped 0)
 set(_xfail 0)
 set(_xpass 0)
@@ -179,6 +180,16 @@ set(_failure_report "")
 # 各进程内一致，可安全用作「第 i 个任务归哪个 worker」的分片依据。
 set(_pair_global 0)
 
+# 控制流：只有「worker 进程」或「JOBS <= 1 的串行驱动」才执行测试分片；
+# 并行驱动进程（JOBS > 1 且非 worker）只负责调度与汇总，绝不先串行跑一遍。
+set(_run_shard 0)
+if(WORKER)
+	set(_run_shard 1)
+elseif(NOT JOBS GREATER 1)
+	set(_run_shard 1)
+endif()
+
+if(_run_shard)
 foreach(_case IN LISTS _cases)
 	if(_case STREQUAL "")
 		continue()
@@ -364,12 +375,14 @@ foreach(_case IN LISTS _cases)
 		endif()
 	endforeach()
 endforeach()
+endif() # _run_shard
 
 # =====================================================================
-# 工作进程：把本分片的计数与差异明细落盘，交给驱动进程合并
+# 工作进程：把本分片的计数与差异明细原子落盘，交给驱动进程合并
 # =====================================================================
 if(WORKER)
-	file(WRITE "${RESULT_FILE}"
+	set(_tmp_result "${RESULT_FILE}.tmp")
+	file(WRITE "${_tmp_result}"
 		"\ntotal=${_total}"
 		"\npassed=${_passed}"
 		"\nfailed=${_failed}"
@@ -379,14 +392,16 @@ if(WORKER)
 		"\nfailed_generate=${_failed_generate}"
 		"\nfailed_build=${_failed_build}"
 		"\nfailed_run=${_failed_run}"
+		"\nfailed_worker=${_failed_worker}"
 		"\nreport<<EOF\n${_failure_report}")
+	file(RENAME "${_tmp_result}" "${RESULT_FILE}")
 	message(STATUS "  [worker ${WORKER_INDEX}] channel ${_passed}/${_total}"
 		" (mismatch ${_failed}, skipped ${_skipped}, XFAIL ${_xfail})")
 	return()
 endif()
 
 # =====================================================================
-# 驱动进程：JOBS > 1 时拉起工作进程并合并各分片结果
+# 驱动进程：JOBS > 1 时只拉起工作进程并合并各分片结果
 # =====================================================================
 if(JOBS GREATER 1)
 	math(EXPR _wmax "${JOBS} - 1")
@@ -401,16 +416,32 @@ if(JOBS GREATER 1)
 	message(STATUS "Parallel run: ${JOBS} worker processes (shard logs ${WORK_DIR}/_worker_*.log)")
 
 	set(_spawn_rc 0)
+	set(_m_total 0)
+	set(_m_passed 0)
+	set(_m_failed 0)
+	set(_m_failed_generate 0)
+	set(_m_failed_build 0)
+	set(_m_failed_run 0)
+	set(_m_failed_worker 0)
+	set(_m_skipped 0)
+	set(_m_xfail 0)
+	set(_m_xpass 0)
+	set(_merged_report "")
+	set(_missing_workers "")
+
 	if(WIN32)
-		# Windows：用 start /B 拉起 N-1 个后台 worker，最后一个同步跑，再轮询
-		# 各 worker 的结果文件确认全部收尾（cmd 无 wait 原语）。
+		# Windows：为每个 worker 生成独立的 .cmd，避免 start / cmd /c 多层嵌套引号。
+		# 每条 .cmd 内部只含一条带重定向的完整 cmake 命令，由调度脚本用
+		# `start "" /B call "<worker.cmd>"` 后台启动，再轮询结果文件并设等待上限。
 		set(_runner "${WORK_DIR}/_equiv_workers.bat")
 		file(WRITE "${_runner}" "@echo off\r\nsetlocal\r\n")
 		foreach(_i RANGE 0 ${_wmax})
 			set(_log "${WORK_DIR}/_worker_${_i}.log")
 			set(_res "${WORK_DIR}/_worker_${_i}.result")
+			set(_wcmd "${WORK_DIR}/_worker_${_i}.cmd")
 			file(REMOVE "${_log}")
 			file(REMOVE "${_res}")
+			file(REMOVE "${_res}.tmp")
 			set(_line
 				"\"${CMAKE_COMMAND}\""
 				"\"-DPYCP=${PYCP}\""
@@ -428,31 +459,45 @@ if(JOBS GREATER 1)
 				"\"-P\""
 				"\"${CMAKE_CURRENT_LIST_FILE}\"")
 			list(JOIN _line " " _line_str)
-			file(APPEND "${_runner}"
-				"start \"\" /B cmd /c \"${_line_str} > \"${_log}\" 2>&1\"\r\n")
-		endforeach()
-		file(APPEND "${_runner}" ":pycp_wait\r\n")
-		foreach(_i RANGE 0 ${_wmax})
-			file(APPEND "${_runner}"
-				"if not exist \"${WORK_DIR}/_worker_${_i}.result\" goto pycp_sleep\r\n")
+			file(WRITE "${_wcmd}"
+				"@echo off\r\n"
+				"${_line_str} > \"${_log}\" 2>&1\r\n"
+				"exit /b %ERRORLEVEL%\r\n")
+			file(APPEND "${_runner}" "start \"\" /B call \"${_wcmd}\"\r\n")
 		endforeach()
 		file(APPEND "${_runner}"
-			"goto pycp_done\r\n"
-			":pycp_sleep\r\n"
+			"set /a PYCP_WAIT=0\r\n"
+			":pycp_wait\r\n"
+			"set /a PYCP_DONE=0\r\n")
+		foreach(_i RANGE 0 ${_wmax})
+			file(APPEND "${_runner}"
+				"if exist \"${WORK_DIR}/_worker_${_i}.result\" set /a PYCP_DONE+=1\r\n")
+		endforeach()
+		file(APPEND "${_runner}"
+			"if %PYCP_DONE% EQU ${JOBS} goto pycp_done\r\n"
+			"set /a PYCP_WAIT+=1\r\n"
+			"if %PYCP_WAIT% GEQ 600 goto pycp_timeout\r\n"
 			"timeout /t 1 /nobreak > nul 2>&1\r\n"
 			"ping -n 2 127.0.0.1 > nul 2>&1\r\n"
 			"goto pycp_wait\r\n"
-			":pycp_done\r\n")
+			":pycp_timeout\r\n"
+			"echo pycp-aot-equiv: worker wait timed out 1>&2\r\n"
+			"exit /b 1\r\n"
+			":pycp_done\r\n"
+			"exit /b 0\r\n")
 		execute_process(COMMAND cmd /c "${_runner}" RESULT_VARIABLE _spawn_rc)
 	else()
-		# POSIX：一条 shell 脚本里全部后台拉起 + wait，语义最简且无轮询开销。
+		# POSIX：每个 worker 子 shell 把退出码写进 .rc，wait 后统一检查。
 		set(_runner "${WORK_DIR}/_equiv_workers.sh")
 		file(WRITE "${_runner}" "#!/bin/sh\nset -u\n")
 		foreach(_i RANGE 0 ${_wmax})
 			set(_log "${WORK_DIR}/_worker_${_i}.log")
 			set(_res "${WORK_DIR}/_worker_${_i}.result")
+			set(_rc "${WORK_DIR}/_worker_${_i}.rc")
 			file(REMOVE "${_log}")
 			file(REMOVE "${_res}")
+			file(REMOVE "${_res}.tmp")
+			file(REMOVE "${_rc}")
 			set(_line
 				"\"${CMAKE_COMMAND}\""
 				"\"-DPYCP=${PYCP}\""
@@ -470,23 +515,25 @@ if(JOBS GREATER 1)
 				"\"-P\""
 				"\"${CMAKE_CURRENT_LIST_FILE}\"")
 			list(JOIN _line " " _line_str)
-			file(APPEND "${_runner}" "${_line_str} > \"${_log}\" 2>&1 &\n")
+			file(APPEND "${_runner}"
+				"( ${_line_str} > \"${_log}\" 2>&1; echo $? > \"${_rc}\" ) &\n")
 		endforeach()
 		file(APPEND "${_runner}" "wait\n")
+		foreach(_i RANGE 0 ${_wmax})
+			file(APPEND "${_runner}"
+				"if [ ! -f \"${WORK_DIR}/_worker_${_i}.rc\" ] || [ \"$(cat \"${WORK_DIR}/_worker_${_i}.rc\")\" != 0 ]; then exit 1; fi\n")
+		endforeach()
 		execute_process(COMMAND sh "${_runner}" RESULT_VARIABLE _spawn_rc)
 	endif()
 	if(NOT _spawn_rc EQUAL 0)
 		message(STATUS "Warning: worker dispatch script returned ${_spawn_rc}; merging with the shard results produced so far.")
+		math(EXPR _m_failed "${_m_failed} + 1")
+		math(EXPR _m_failed_worker "${_m_failed_worker} + 1")
+		string(APPEND _merged_report
+			"[FAIL] worker 调度脚本返回 ${_spawn_rc}，详见 ${WORK_DIR}/_worker_*.log\n")
 	endif()
 
 	# ---- 合并：计数求和，差异明细按 worker 序号拼接（顺序稳定，便于比对）----
-	set(_m_total 0)
-	set(_m_passed 0)
-	set(_m_failed 0)
-	set(_m_skipped 0)
-	set(_m_xfail 0)
-	set(_merged_report "")
-	set(_missing_workers "")
 	foreach(_i RANGE 0 ${_wmax})
 		set(_res "${WORK_DIR}/_worker_${_i}.result")
 		if(NOT EXISTS "${_res}")
@@ -494,7 +541,7 @@ if(JOBS GREATER 1)
 			continue()
 		endif()
 		file(READ "${_res}" _txt)
-		foreach(_key IN ITEMS total passed failed skipped xfail xpass failed_generate failed_build failed_run)
+		foreach(_key IN ITEMS total passed failed skipped xfail xpass failed_generate failed_build failed_run failed_worker)
 			string(REGEX MATCH "\n${_key}=([0-9]+)" _hit "${_txt}")
 			if(_hit STREQUAL "")
 				continue()
@@ -515,16 +562,23 @@ if(JOBS GREATER 1)
 		string(REPLACE ";" ", " _mw "${_missing_workers}")
 		list(LENGTH _missing_workers _mw_n)
 		math(EXPR _m_failed "${_m_failed} + ${_mw_n}")
+		math(EXPR _m_failed_worker "${_m_failed_worker} + ${_mw_n}")
 		string(APPEND _merged_report
 			"[FAIL] ${_mw_n} 个工作进程未产出结果（worker ${_mw}），"
 			"详见 ${WORK_DIR}/_worker_*.log\n")
 	endif()
 
+	# 全量回写所有计数与报告，避免旧的串行计数残留污染最终汇总。
 	set(_total ${_m_total})
 	set(_passed ${_m_passed})
 	set(_failed ${_m_failed})
 	set(_skipped ${_m_skipped})
 	set(_xfail ${_m_xfail})
+	set(_xpass ${_m_xpass})
+	set(_failed_generate ${_m_failed_generate})
+	set(_failed_build ${_m_failed_build})
+	set(_failed_run ${_m_failed_run})
+	set(_failed_worker ${_m_failed_worker})
 	set(_failure_report "${_merged_report}")
 endif()
 
@@ -534,7 +588,7 @@ endif()
 message(STATUS "============ Pycp AOT / interpreter equivalence ============")
 message(STATUS "Total           : ${_total}")
 message(STATUS "Passed          : ${_passed}")
-message(STATUS "Failed          : ${_failed} (generate=${_failed_generate}, build=${_failed_build}, mismatch=${_failed_run})")
+message(STATUS "Failed          : ${_failed} (generate=${_failed_generate}, build=${_failed_build}, mismatch=${_failed_run}, worker=${_failed_worker})")
 message(STATUS "XFAIL           : ${_xfail} (declared known differences)")
 message(STATUS "XPASS           : ${_xpass} (clean up manifest entries)")
 message(STATUS "Declared skipped: ${_skipped}")

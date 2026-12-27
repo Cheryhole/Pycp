@@ -129,7 +129,10 @@ jobs:
         run: bash tests/fixtures/object_centric/run.sh
 
       - name: AOT equivalence (debug)
-        run: cmake --build build --parallel 2 --target pycp-aot-equiv
+        run: |
+          # 串行诊断配置：绕过 worker 调度，直接暴露此前被汇总覆盖的比较差异。
+          cmake -S . -B build -DPYCP_EQUIV_JOBS=1
+          cmake --build build --parallel 2 --target pycp-aot-equiv
 
       - name: Upload test logs
         if: always()
