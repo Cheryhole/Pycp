@@ -390,58 +390,91 @@ func emit_call(ctx: Map, e: Object, indent: String, locals_: Map) -> String {
 
 
 
-// match 表达式发射：以 if/else if 链实现四种模式。
-// 所有绑定名预先绑定到 scrutinee（守卫中可直接引用），保证 if 链连续。
-func emit_match(ctx: Map, e: Object, indent: String, locals_: Map) -> None {
-	let scrutinee = emit_expr(ctx, e.scrutinee, indent, locals_)
-	let sv = next_temp(ctx)
-	emitln(ctx, indent + "Pycp::Object* " + sv + " = " + scrutinee + ";")
-	let result = next_temp(ctx)
-	emitln(ctx, indent + "Pycp::Object* " + result + " = Pycp::None::instance;")
+// 为 match 分支绑定构造独立局部名表副本，使守卫与 RHS 能解析该绑定名。
+func _match_bind_locals(locals_: Map, bn: String) -> Map {
+	let bl = #{}
+	for k in locals_.keys() {
+		bl[k] = locals_[k]
+	}
+	bl[bn] = True
+	return bl
+}
 
-	// 预绑定所有 bind 名 -> scrutinee
+func _emit_match_rhs(ctx: Map, br: Object, ind: String, locals_: Map, result: String, matched: String) -> None {
+	if (br.rhs_is_block == True) {
+		_deps["emit_block"](ctx, br.rhs, ind, locals_)
+		emitln(ctx, ind + result + " = __scope.retain(Pycp::None::instance);")
+	} else {
+		let rv = emit_expr(ctx, br.rhs, ind, locals_)
+		emitln(ctx, ind + result + " = " + rv + ";")
+	}
+	emitln(ctx, ind + matched + " = true;")
+}
+
+// match 表达式发射：按源码顺序惰性求值各分支条件，命中后不再求值后续分支；
+// 常量比较、守卫真值判断与结果均使用 Pycp Object 与 Runtime 语义入口。
+func emit_match(ctx: Map, e: Object, indent: String, locals_: Map) -> String {
+	let scrutinee = emit_expr(ctx, e.scrutinee, indent, locals_)
+	// 内部临时加前缀，避免与用户绑定名（如 t0）发生 C++ 重名。
+	let sv = "__pycp_match_" + next_temp(ctx)
+	emitln(ctx, indent + "Pycp::Object* " + sv + " = " + scrutinee + ";")
+	let result = "__pycp_match_" + next_temp(ctx)
+	emitln(ctx, indent + "Pycp::Object* " + result + " = __scope.retain(Pycp::None::instance);")
+	let matched = "__pycp_match_" + next_temp(ctx)
+	emitln(ctx, indent + "bool " + matched + " = false;")
+
 	for br in e.branches {
 		let kind = pycp.String(br.kind)
-		if (kind == "BindGuard" or kind == "Bind") {
-			let bn = pycp.String(br.bind_name)
-			if (str_len(bn) > 0) {
-				if (map_has(locals_, bn)) {
-					emitln(ctx, indent + cpp_id(bn) + " = __scope.retain(" + sv + ");")
-				} else {
-					emitln(ctx, indent + "self[" + cpp_string_literal(bn) + "] = __scope.retain(" + sv + ");")
+		let b_indent = indent + "    "
+		emitln(ctx, indent + "if (" + matched + " == false) {")
+
+		if (kind == "Constants") {
+			// 多候选值顺序求值、命中即短路，对齐 VM 的逐项 COMPARE_OP EQ。
+			let hit = "__pycp_match_" + next_temp(ctx)
+			emitln(ctx, b_indent + "bool " + hit + " = false;")
+			let ci = 0
+			for c in br.constants {
+				let c_indent = b_indent + "    "
+				if (ci > 0) {
+					emitln(ctx, c_indent + "if (" + hit + " == false) {")
+					c_indent = c_indent + "    "
 				}
+				let ce = emit_expr(ctx, c, c_indent, locals_)
+				emitln(ctx, c_indent + "if (Pycp::is_true(__scope.own(Pycp::Compare(" + sv + ", " + ce + ", 2)))) { " + hit + " = true; }")
+				if (ci > 0) {
+					emitln(ctx, b_indent + "    }")
+				}
+				ci = ci + 1
 			}
+			emitln(ctx, b_indent + "if (" + hit + ") {")
+			_emit_match_rhs(ctx, br, b_indent + "    ", locals_, result, matched)
+			emitln(ctx, b_indent + "}")
+		} else {
+			// BindGuard / Bind：C++ 嵌套块内声明私有绑定，词法遮蔽外层同名局部；
+			// __branch_scope 在块退出（含异常展开）时释放该绑定的引用。
+			let bn = pycp.String(br.bind_name)
+			if (bn == "self") {
+				aot_unsupported(ctx, "match binding 'self'", br)
+			}
+			let bl = _match_bind_locals(locals_, bn)
+			let bind_indent = b_indent + "    "
+			emitln(ctx, bind_indent + "Pycp::OwnedScope __branch_scope;")
+			emitln(ctx, bind_indent + "Pycp::Object* " + cpp_id(bn) + " = __branch_scope.retain(" + sv + ");")
+			if (kind == "BindGuard") {
+				let g = emit_expr(ctx, br.guard, bind_indent, bl)
+				emitln(ctx, bind_indent + "if (Pycp::is_true(" + g + ")) {")
+			} else {
+				emitln(ctx, bind_indent + "if (true) {")
+			}
+			_emit_match_rhs(ctx, br, bind_indent + "    ", bl, result, matched)
+			emitln(ctx, bind_indent + "}")
 		}
+		emitln(ctx, indent + "}")
 	}
 
-	let matched = next_temp(ctx)
-	emitln(ctx, indent + "bool " + matched + " = false;")
-	for br in e.branches {
-		let kind = pycp.String(br.kind)
-		let cond = ""
-		if (kind == "Constants") {
-			let tests = []
-			for c in br.constants {
-				let ce = emit_expr(ctx, c, indent, locals_)
-				tests.append("Pycp::is_true(__scope.own(Pycp::Compare(" + sv + ", " + ce + ", 2)))")
-			}
-			cond = join_parts(tests, " or ")
-		} elif (kind == "BindGuard") {
-			let g = emit_expr(ctx, br.guard, indent, locals_)
-			cond = "Pycp::is_true(" + g + ")"
-		} else {
-			cond = "true"
-		}
-
-		emitln(ctx, indent + "if (" + matched + " == false and (" + cond + ")) {")
-		if (br.rhs_is_block == True) {
-			_deps["emit_block"](ctx, br.rhs, indent + "    ", locals_)
-			emitln(ctx, indent + "    " + result + " = __scope.retain(Pycp::None::instance);")
-		} else {
-			let rv = emit_expr(ctx, br.rhs, indent + "    ", locals_)
-			emitln(ctx, indent + "    " + result + " = " + rv + ";")
-		}
-		emitln(ctx, indent + "    " + matched + " = true;")
+	if (e.has_default == False) {
+		emitln(ctx, indent + "if (" + matched + " == false) {")
+		emitln(ctx, indent + "    throw Pycp::MatchError(" + err_pos(ctx, e) + ", \"match expression did not match any branch.\");")
 		emitln(ctx, indent + "}")
 	}
 	return result

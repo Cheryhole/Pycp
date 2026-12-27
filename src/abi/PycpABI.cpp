@@ -928,7 +928,21 @@ bool ExceptionMatchesTypePath(const Exception& e, const std::string& path) {
 	}
 	// 完整点分路径：严格按类身份与继承链匹配，解析失败绝不退回末段名。
 	Class* actual = e.logical_type_class();
-	if (actual == nullptr) return false;
+	if (actual == nullptr) {
+		// 原生 C++ 异常（如 VM 的 Op::MATCH_ERROR 抛出的 MatchError）不带脚本侧
+		// logical_type_class；VM 包装时会经 LookupExceptionClass(error_name) 关联
+		// pycp.exceptions 内建类。仅在路径严格解析为 pycp.exceptions 内建类且与
+		// type_chain 匹配时放行，保持 VM/AOT 一致且不退回末段名误匹配用户异常。
+		if (path.compare(0, 16, "pycp.exceptions.") != 0) return false;
+		try {
+			Class* target = resolve_exception_class_path(path);
+			if (target != nullptr &&
+			    ExceptionChainMatches(e.type_chain, target->get_name())) return true;
+		} catch (const Pycp::Exception&) {
+			// 匹配期间的属性访问/导入异常不得遮蔽正在处理的原始异常。
+		}
+		return false;
+	}
 	for (Class* c = actual; c != nullptr; c = c->get_parent()) {
 		const std::string mod = module_name_from_defining_path(c->defining_module());
 		if (!mod.empty() && mod + "." + c->get_name() == path) return true;

@@ -118,6 +118,12 @@ func walk(path) {
 A function's own loop variables, loop iterators and `match` scrutinee temporaries
 are per-call as well, so recursion and nested calls never clobber each other.
 
+`match` branch **bindings** (`case x ...` and `case x if cond ...`) are the exception
+to function-scoped declarations: each branch gets its own lexical binding that
+shadows an outer variable of the same name while that branch's guard and body run,
+and the outer variable becomes visible again afterwards (see
+[control-flow.md](control-flow.md#branch-bodies-and-scope)).
+
 ### Reading globals vs assigning them
 
 There is no `global` / `nonlocal` declaration. A name that is **only read** inside a

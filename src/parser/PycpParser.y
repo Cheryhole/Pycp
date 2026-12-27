@@ -98,6 +98,38 @@ static void report_syntax_error(int line, const std::string& msg, int column) {
 	          << "SyntaxError: " << msg << std::endl;
 }
 
+// match 分支语义校验：同一 match 内不得混用语句块与表达式分支；
+// 默认绑定分支（裸标识符 Bind）必须是最后一条分支。
+static void validate_match_branches(
+		const std::vector<Pycp::Ast::MatchBranch*>* branches) {
+	using namespace Pycp::Ast;
+	if (branches == nullptr || branches->empty()) return;
+	const bool statement_mode = branches->front()->rhs_is_block;
+	const std::string mode = statement_mode
+		? "statement ({ ... }) branches"
+		: "expression (=> ...) branches";
+	const std::string expected = statement_mode
+		? "a statement block { ... }"
+		: "an expression after =>";
+	bool saw_default = false;
+	for (std::size_t i = 0; i < branches->size(); ++i) {
+		const MatchBranch* b = (*branches)[i];
+		if (b == nullptr) continue;
+		if (b->rhs_is_block != statement_mode) {
+			report_syntax_error(b->line,
+				"cannot mix statement and expression branches in one match: "
+				"this match uses " + mode + ", but branch at line " +
+				std::to_string(b->line) + " should use " + expected + ".", -1);
+		}
+		if (saw_default) {
+			report_syntax_error(b->line,
+				"default binding branch must be the last match branch "
+				"(conflicting branch at line " + std::to_string(b->line) + ").", -1);
+		}
+		if (b->kind == MatchPatternKind::Bind) saw_default = true;
+	}
+}
+
 // f-string 插值内禁止块表达式（loop / match）：首版只允许单行普通表达式。
 // 递归检查各表达式载体（如 `f"{1 + loop { break 2 }}"` 也要拦下），命中返回 true，
 // 由 fstring_item 的语义动作统一报一条固定文案的语法错误。
@@ -297,6 +329,10 @@ static Pycp::Ast::FunctionExpression* make_func_expr(
 }
 
 %define api.prefix {Pycp}
+// 详细语法错误：保留 unexpected / expecting 记号列表，明确提示缺失的 case / 模式 / 分支体。
+%define parse.error verbose
+// LAC：避免空 match_branches 的默认归约把 "expecting KW_CASE" 掩盖成 "expecting OP_RBRACE"。
+%define parse.lac full
 %parse-param { Pycp::Ast::Node*& _final_asttree }
 
 // 启用位置跟踪（%locations）：每个符号携带 first_line/last_line/first_column/last_column。
@@ -422,7 +458,7 @@ static Pycp::Ast::FunctionExpression* make_func_expr(
 %token OP_LT OP_GT OP_LE OP_GE OP_EQ OP_NE OP_BANG
 %token OP_LSHIFT OP_RSHIFT OP_BIT_OR OP_BIT_XOR OP_BIT_AND
 %token OP_DOT OP_AT
-%token KW_MATCH KW_OR KW_AND OP_ARROW OP_TYPE_ARROW ELLIPSIS
+%token KW_MATCH KW_CASE KW_OR KW_AND OP_ARROW OP_TYPE_ARROW ELLIPSIS
 // f-string 字面量 token 流（由词法器在 FSTRING / BRACKET_BODY 状态间产生）：
 //   LT_FSTRING_BEGIN (LT_FSTRING_TEXT | LT_FSTRING_EXPR_BEGIN expr LT_FSTRING_EXPR_END)* LT_FSTRING_END
 %token LT_FSTRING_BEGIN LT_FSTRING_EXPR_BEGIN LT_FSTRING_EXPR_END LT_FSTRING_END
@@ -1629,26 +1665,34 @@ fstring_item: LT_FSTRING_TEXT {
 // ============================================================
 // 语法：
 //   match <scrutinee> {
-//   <常量 [or 常量 …]>  => <表达式> | { <语句…> }
-//   <标识符> if <守卫>  => <表达式> | { <语句…> }
-//   <标识符>            => <表达式> | { <语句…> }   // 裸标识符 = 绑定（默认分支）
+//   case <常量 [or 常量 …]> => <表达式>
+//   case <标识符> if <守卫> => <表达式>
+//   case <标识符>           => <表达式>          // 裸标识符 = 绑定（默认分支）
+//   }
+// 或（语句模式，所有分支均为代码块）：
+//   match <scrutinee> {
+//   case <模式> { <语句…> }
 //   }
 //
 // 约定：
+//   * 每个分支必须以 `case` 开头；表达式分支用 `=>`，语句分支直接跟 `{ ... }`。
+//   * 同一个 match 不得混用语句分支与表达式分支；默认绑定分支必须放在最后。
 //   * scrutinee 只求值一次（codegen 存入临时变量后反复读取）。
 //   * 单个「裸标识符」模式是绑定且恒真（默认分支），RHS 可引用该名；常量必须写成
 //     非裸标识符形式（字面量 / maths.PI / (expr) / or 列表）。
 //   * `or` 列表整体按常量逐项 `==` 比较，命中任一即匹配。
-//   * 分支体为 `{ 语句… }` 时 match 退化为语句；若被用在表达式位置（赋值右侧、
-//     实参等）由 codegen 报错。
+//   * 语句模式 match 若被用在表达式位置（赋值右侧、实参等）由 codegen 报错。
 //   * 模式里的 `or` 是 alternatives 分隔符，与表达式里的逻辑 `or` 同 token 不同
 //     上下文——模式原子取 additive_expression 层级，天然不含 or/and/比较，
 //     从文法上消除歧义。
 // ============================================================
 match_expression: KW_MATCH expression OP_LBRACE match_branches OP_RBRACE {
+			std::vector<MatchBranch*>* branches =
+				static_cast<std::vector<MatchBranch*>*>($4);
+			validate_match_branches(branches);
 			$$ = new MatchExpression(
 				static_cast<Expression*>($2),
-				static_cast<std::vector<MatchBranch*>*>($4),
+				branches,
 				@$.first_line
 			);
 		}
@@ -1737,8 +1781,8 @@ pattern_atom: additive_expression {
 		}
 ;
 
-// match 分支的语句体：结构同 code_block，允许空块 `{}`。
-// Map 字面量使用 `#{`，在词法层与代码块区分，不再有 `=> {}` 歧义。
+// match 分支的语句体：直接跟在模式之后（无 `=>`），结构同 code_block，
+// 允许空块 `{}`。Map 字面量使用 `#{`，在词法层与代码块区分。
 match_rhs_block: OP_LBRACE OP_RBRACE {
 			$$ = new std::vector<Statement*>();
 		}
@@ -1759,15 +1803,15 @@ match_rhs_block: OP_LBRACE OP_RBRACE {
 		}
 ;
 
-match_branch: match_pattern OP_ARROW expression {
-			MatchBranch* b = static_cast<MatchBranch*>($1);
+match_branch: KW_CASE match_pattern OP_ARROW expression {
+			MatchBranch* b = static_cast<MatchBranch*>($2);
 			b->rhs_is_block = false;
-			b->rhs_expr = static_cast<Expression*>($3);
+			b->rhs_expr = static_cast<Expression*>($4);
 			b->line = @$.first_line;
 			$$ = b;
 		}
-		| match_pattern OP_ARROW match_rhs_block {
-			MatchBranch* b = static_cast<MatchBranch*>($1);
+		| KW_CASE match_pattern match_rhs_block {
+			MatchBranch* b = static_cast<MatchBranch*>($2);
 			b->rhs_is_block = true;
 			b->rhs_block = new Program(static_cast<std::vector<Statement*>*>($3));
 			b->line = @$.first_line;
@@ -2290,13 +2334,17 @@ void Pycperror(Node*& _, const char *s) {
 		return;
 	}
 	++Pycp_parse_error_count;
-	// Bison 内部默认 "syntax error" 统一规范为 Python 风格的语法错误文案。
-	if (std::strcmp(s, "syntax error") == 0) {
-		s = "SyntaxError: invalid syntax";
+	// Bison 内部默认 "syntax error" 统一规范为 Python 风格的语法错误文案；
+	// verbose 模式下保留 unexpected / expecting 细节，避免笼统的 invalid syntax。
+	std::string msg(s);
+	if (msg == "syntax error") {
+		msg = "SyntaxError: invalid syntax";
+	} else if (msg.compare(0, 13, "syntax error,") == 0) {
+		msg = "SyntaxError:" + msg.substr(13);
 	}
 	// Python 风格位置块（File 行 + 源码行 + caret）+ 错误文案。
 	std::cerr << Pycp::Diag::FormatLocation(g_current_source_path, Pycplineno, -1)
-	          << s << std::endl;
+	          << msg << std::endl;
 }
 
 Node* parse(const std::string& text){

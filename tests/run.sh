@@ -65,6 +65,7 @@ run_vm() {
 
 echo "== 1) VM: language / operators / objects / stdlib =="
 run_vm "语言基础" language.pycp "LANGUAGE PASS"
+run_vm "match / case 统一语法" match_case.pycp "MATCH CASE PASS"
 run_vm "loop 表达式值语义" loop_value.pycp "LOOP VALUE PASS"
 run_vm "f-string 插值" fstring.pycp "FSTRING PASS"
 run_vm "FixedList 字面量" fixedlist.pycp "FIXEDLIST PASS"
@@ -162,6 +163,42 @@ diag_case "args_default" "*args 默认值" 'func f(*args: List = 10) {}' '*args 
 diag_case "kwargs_default" "**kwargs 默认值" 'func g(**kwargs: Map = #{}) {}' '**kwargs cannot have a default value'
 diag_case "bare_star_empty" "裸 * 后无 keyword-only" 'func h(*, **kwargs) {}' 'named arguments must follow bare *'
 diag_case "import_diag_path" "导入诊断路径" 'import nonexistent_pkg_mod' './nonexistent_pkg_mod.pycp or ./nonexistent_pkg_mod.cpycp'
+
+# match / case 语法诊断：位置与具体原因（负例写入 $WORK，避免被 AOT 等价性 glob 收集）。
+match_mixed_src='match 1 {
+    case 1 {
+        io.print("one")
+    }
+    case 2 => 200
+}'
+match_default_src='match 1 {
+    case x {
+        io.print(x)
+    }
+    case 1 {
+        io.print("one")
+    }
+}'
+diag_case "match_no_case" "match 缺 case" 'match 1 { 1 => 100 }' 'KW_CASE'
+diag_case "match_no_pattern" "match 缺模式" 'match 1 { case => 100 }' 'SyntaxError'
+diag_case "match_no_body" "match 缺分支体" 'match 1 { case 1 }' 'unexpected OP_RBRACE'
+diag_case "match_no_rhs" "match 缺 => 表达式" 'match 1 { case 1 => }' 'SyntaxError'
+diag_case "match_bad_or" "match 非法多候选值" 'match 1 { case 1 or => 100 }' 'SyntaxError'
+diag_case "match_mixed" "match 混合语句/表达式模式" "$match_mixed_src" 'cannot mix statement and expression branches'
+diag_case "match_default_mid" "match 默认分支非末尾" "$match_default_src" 'default binding branch must be the last'
+
+# 同一负例在 -m aot 前端（共享 Parser）也必须报相同错误。
+diag_match_aot() {
+	local id="$1" name="$2" code="$3" expected="$4"
+	local f="$WORK/diag_${id}.pycp"
+	printf '%s\n' "$code" > "$f"
+	local out rc
+	out="$("$PYCP" -m aot "$f" "$WORK/diag_${id}_aot" 2>&1)"; rc=$?
+	if [[ $rc -ne 0 && "$out" == *"$expected"* ]]; then ok "AOT 前端诊断：$name"
+	else bad "AOT 前端诊断：$name" "rc=$rc" "$out"; fi
+}
+diag_match_aot "match_mixed" "match 混合语句/表达式模式" "$match_mixed_src" 'cannot mix statement and expression branches'
+diag_match_aot "match_default_mid" "match 默认分支非末尾" "$match_default_src" 'default binding branch must be the last'
 
 # 裸 throw 在 catch 之外：编译期错误。
 bt_out="$("$PYCP" "$CASES/exceptions_bad_throw.pycp" 2>&1)"; bt_rc=$?
@@ -428,6 +465,7 @@ build_aot "circular_import.pycp" "$WORK/aot_circular" "circular_import" "CIRCULA
 build_aot "import_order.pycp" "$WORK/aot_order" "import_order" "IMPORT ORDER PASS"
 build_aot "shadow_import.pycp" "$WORK/aot_shadow" "shadow_import" "SHADOW IMPORT PASS"
 build_aot "container_literals.pycp" "$WORK/aot_container_literals" "container_literals" "CONTAINER LITERALS PASS"
+build_aot "match_case.pycp" "$WORK/aot_match_case" "match_case" "MATCH CASE PASS"
 build_aot "comparison_chain.pycp" "$WORK/aot_comparison_chain" "comparison_chain" "COMPARISON CHAIN PASS"
 build_aot "catch_path.pycp" "$WORK/aot_catch_path" "catch_path" "CATCH PATH PASS"
 build_aot "aot_rebind_from_import.pycp" "$WORK/aot_rebind" "aot_rebind_from_import" "fake"

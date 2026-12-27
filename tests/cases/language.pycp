@@ -41,7 +41,7 @@ loop {
     if c == 2 { break } else { continue }
 }
 match i {
-    42 => io.print("match")
-    _ => io.print("bad")
+    case 42 => io.print("match")
+    case x => io.print("bad")
 }
 io.print("LANGUAGE PASS")

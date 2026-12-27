@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <stdexcept>
+#include <unordered_map>
 #include <unordered_set>
 
 namespace Pycp::Codegen {
@@ -202,6 +203,9 @@ struct Scope {
 	std::vector<std::string> names;
 	// 是否有局部作用域（函数体为 true，顶层为 false）
 	bool has_locals = false;
+	// 词法遮蔽别名栈：源码名 -> 当前分支私有局部槽名（内层在后）。
+	// 使 match 分支绑定拥有独立槽位，离开分支后原名自动恢复可见。
+	std::vector<std::unordered_map<std::string, std::string>> alias_stack;
 
 	std::size_t index_of(const std::string& name) const {
 		for (std::size_t i = 0; i < names.size(); ++i)
@@ -212,6 +216,30 @@ struct Scope {
 		if (index_of(name) == static_cast<std::size_t>(-1))
 			names.push_back(name);
 	}
+	std::string resolve(const std::string& name) const {
+		for (std::size_t i = alias_stack.size(); i > 0; --i) {
+			auto it = alias_stack[i - 1].find(name);
+			if (it != alias_stack[i - 1].end()) return it->second;
+		}
+		return name;
+	}
+	void push_alias(const std::string& name, const std::string& slot) {
+		alias_stack.emplace_back();
+		alias_stack.back()[name] = slot;
+	}
+	void pop_alias() {
+		if (!alias_stack.empty()) alias_stack.pop_back();
+	}
+};
+
+// RAII：编译分支体/守卫时压入绑定别名，离开分支（含异常路径）自动恢复外层名字。
+struct ScopeAliasGuard {
+	Scope& scope;
+	ScopeAliasGuard(Scope& s, const std::string& name, const std::string& slot)
+		: scope(s) { scope.push_alias(name, slot); }
+	~ScopeAliasGuard() { scope.pop_alias(); }
+	ScopeAliasGuard(const ScopeAliasGuard&) = delete;
+	ScopeAliasGuard& operator=(const ScopeAliasGuard&) = delete;
 };
 
 // 把形参声明写入函数代码对象：局部名（声明顺序，占 slots[0..nparams)）、
@@ -455,8 +483,10 @@ static void compile_expr(Emitter& em, Expression* e, Scope& scope) {
 		}
 		case NodeType::IDENTIFIER_EXPRESSION: {
 			IdentifierExpression* id = static_cast<IdentifierExpression*>(e);
-			// 变量引用统一走 LOAD_VAR（VM 按 局部->捕获->全局 查找）
-			em.emit(Op::LOAD_VAR, static_cast<int32_t>(em.intern_name(*id->name)));
+			// 变量引用统一走 LOAD_VAR（VM 按 局部->捕获->全局 查找）；
+			// 若处于 match 分支绑定作用域内，解析到该分支的私有槽名。
+			em.emit(Op::LOAD_VAR,
+			        static_cast<int32_t>(em.intern_name(scope.resolve(*id->name))));
 			break;
 		}
 		case NodeType::UNARY_EXPRESSION: {
@@ -832,36 +862,46 @@ static void compile_match(Emitter& em, MatchExpression* m, Scope& scope,
 					em.patch_jump(miss, em.here());
 				}
 			} else if (b->kind == MatchPatternKind::BindGuard) {
-				// 绑定 scrutinee 到守卫名，再求值守卫；守卫为假则落到下一分支
+				// 绑定 scrutinee 到该分支私有槽，再求值守卫；守卫为假则落到下一分支。
+				// 私有槽 + 别名栈保证分支绑定遮蔽外层同名变量且不污染后续分支。
 				if (b->bind_name == nullptr) {
 					throw Pycp::Exception(
 						em.make_error(b->line, "match guard branch has no binding name."));
 				}
+				const std::string slot = em.new_temp("bind");
+				scope.add(slot);
 				em.emit(Op::LOAD_VAR, static_cast<int32_t>(em.intern_name(tmp)));
-				em.emit(Op::STORE_VAR, static_cast<int32_t>(em.intern_name(*b->bind_name)));
-				scope.add(*b->bind_name);
-				compile_expr(em, b->guard, scope);
-				std::size_t miss = em.emit(Op::JUMP_IF_FALSE);
-				emit_rhs(b);
-				to_end.push_back(em.emit(Op::JUMP));
-				em.patch_jump(miss, em.here());
+				em.emit(Op::STORE_VAR, static_cast<int32_t>(em.intern_name(slot)));
+				{
+					ScopeAliasGuard alias(scope, *b->bind_name, slot);
+					compile_expr(em, b->guard, scope);
+					std::size_t miss = em.emit(Op::JUMP_IF_FALSE);
+					emit_rhs(b);
+					to_end.push_back(em.emit(Op::JUMP));
+					em.patch_jump(miss, em.here());
+				}
 			} else {
-				// Bind：裸标识符绑定，恒真（默认分支）
+				// Bind：裸标识符绑定，恒真（默认分支）；同样使用分支私有槽。
 				if (b->bind_name == nullptr) {
 					throw Pycp::Exception(
 						em.make_error(b->line, "match binding branch has no name."));
 				}
+				const std::string slot = em.new_temp("bind");
+				scope.add(slot);
 				em.emit(Op::LOAD_VAR, static_cast<int32_t>(em.intern_name(tmp)));
-				em.emit(Op::STORE_VAR, static_cast<int32_t>(em.intern_name(*b->bind_name)));
-				scope.add(*b->bind_name);
-				emit_rhs(b);
-				to_end.push_back(em.emit(Op::JUMP));
+				em.emit(Op::STORE_VAR, static_cast<int32_t>(em.intern_name(slot)));
+				{
+					ScopeAliasGuard alias(scope, *b->bind_name, slot);
+					emit_rhs(b);
+					to_end.push_back(em.emit(Op::JUMP));
+				}
 			}
 		}
 	}
 
-	// 无默认分支：任何分支都未命中时抛 MatchError
+	// 无默认分支：任何分支都未命中时抛 MatchError（行号定位到 match 本身）
 	if (!m->has_default) {
+		em.set_lineno(m->lineno);
 		em.emit(Op::MATCH_ERROR);
 	}
 
@@ -886,9 +926,10 @@ static void compile_stmt(Emitter& em, Statement* s, Scope& scope, bool top_level
 			} else {
 				em.emit(Op::LOAD_DEFAULT_OBJECT);
 			}
-			em.emit(Op::STORE_VAR, static_cast<int32_t>(em.intern_name(*ls->name)));
+			const std::string target = scope.resolve(*ls->name);
+			em.emit(Op::STORE_VAR, static_cast<int32_t>(em.intern_name(target)));
 			// 函数体内的声明属于本帧局部；顶层 has_locals == false → 模块全局。
-			if (scope.has_locals) scope.add(*ls->name);
+			if (scope.has_locals) scope.add(target);
 			break;
 		}
 		case NodeType::ASSIGNMENT_STATEMENT: {
@@ -916,11 +957,12 @@ static void compile_stmt(Emitter& em, Statement* s, Scope& scope, bool top_level
 				// 声明语义（语法糖 `func f(){}`、装饰器声明 `@deco x = v`）：
 				// 无条件绑定；普通裸赋值要求名字已声明（STORE_VAR_ASSIGN）。
 				const bool decl_semantics = as->declaration || as_deco_n > 0;
+				const std::string target = scope.resolve(*id->name);
 				em.emit(decl_semantics ? Op::STORE_VAR : Op::STORE_VAR_ASSIGN,
-				        static_cast<int32_t>(em.intern_name(*id->name)));
+				        static_cast<int32_t>(em.intern_name(target)));
 				// 函数体内任何位置的赋值目标都属于本帧局部（Python 语义）。
 				// 顶层 has_locals == false，赋值仍是模块全局，语义不变。
-				if (scope.has_locals) scope.add(*id->name);
+				if (scope.has_locals) scope.add(target);
 				// 顶层函数定义 @deco func f(){}：装饰器内嵌于 FunctionExpression，
 				// 值已由 FUNCTION_EXPRESSION 分支应用装饰器，此处同样登记绑定属性。
 				bool decorated = (as_deco_n > 0);
@@ -930,7 +972,7 @@ static void compile_stmt(Emitter& em, Statement* s, Scope& scope, bool top_level
 					if (has_decorators(fe->decorators)) decorated = true;
 				}
 				if (decorated) {
-					em.emit(Op::MARK_BINDING, static_cast<int32_t>(em.intern_name(*id->name)));
+					em.emit(Op::MARK_BINDING, static_cast<int32_t>(em.intern_name(target)));
 				}
 			} else if (as->target->get_type() == NodeType::ATTRIBUTE_EXPRESSION) {
 				// 成员赋值：obj.attr = value

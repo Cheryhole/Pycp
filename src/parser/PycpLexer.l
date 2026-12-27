@@ -220,6 +220,7 @@ class    { return KW_CLASS; }
 inherits { return KW_INHERITS; }
 loop     { return KW_LOOP; }
 match    { return KW_MATCH; }
+case     { return KW_CASE; }
 break    { return KW_BREAK; }
 continue { return KW_CONTINUE; }
 delete   { return KW_DELETE; }

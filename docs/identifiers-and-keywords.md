@@ -13,11 +13,11 @@ let _func = func() {}
 
 ## Keywords (reserved words)
 
-The following 28 tokens are reserved and cannot be used as identifiers:
+The following 29 tokens are reserved and cannot be used as identifiers:
 
 ```
 func  return  if  elif  else  None  True  False  let
-import  from  as  class  inherits  loop  match  break  continue
+import  from  as  class  inherits  loop  match  case  break  continue
 delete  for  in  or  and  not  of
 try  catch  throw
 ```

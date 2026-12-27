@@ -1,0 +1,192 @@
+// match / case 统一语法：语句模式、表达式模式、守卫、多常量、绑定与分支作用域。
+import io
+import pycp
+
+// 1) 基础语句模式
+match 1 {
+    case 1 {
+        io.print("one")
+    }
+    case 2 {
+        io.print("two")
+    }
+    case x {
+        io.print("other")
+    }
+}
+
+// 2) 基础表达式模式
+let result = match 2 {
+    case 1 => 100
+    case 2 => 200
+    case x => 300
+}
+io.print(result)
+
+// 3) 守卫：先匹配、再判定；守卫为假继续检查后续分支
+let g1 = match 10 {
+    case x if x > 100 => "large"
+    case x if x > 0 => "positive"
+    case x => "other"
+}
+io.print(g1)
+let g2 = match -5 {
+    case x if x > 0 => "positive"
+    case x if x < 0 => "negative"
+    case x => "zero"
+}
+io.print(g2)
+
+// 4) 多常量（or 候选按源码顺序，命中即停止）
+let multi = match 2 {
+    case 1 or 2 or 3 => "matched"
+    case x => "other"
+}
+io.print(multi)
+
+// 5) 默认绑定分支
+let defv = match 999 {
+    case 1 => "one"
+    case x => x
+}
+io.print(defv)
+
+// 6) 不同分支返回不同类型的 Pycp Object
+let a = match 1 {
+    case 1 => 123
+    case x => "other"
+}
+let b = match 2 {
+    case 1 => 123
+    case x => "other"
+}
+let seq = match 3 {
+    case 1 or 2 => None
+    case 3 => [1, 2, 3]
+    case x => "fallback"
+}
+io.print(a)
+io.print(b)
+io.print(seq.length())
+
+// 7) 匹配对象只求值一次
+let counter = #{"n": 0}
+func get_value(c) {
+    c["n"] = c["n"] + 1
+    return 1
+}
+match get_value(counter) {
+    case 1 {
+        io.print("matched")
+    }
+    case x {
+        io.print("other")
+    }
+}
+io.print(counter["n"])
+
+// 8) 分支作用域：绑定遮蔽外层同名变量，离开分支恢复
+let x = 100
+match 1 {
+    case x {
+        io.print("shadow", x)
+    }
+}
+io.print("outer", x)
+
+func scoped(v) {
+    let y = 50
+    match v {
+        case y if y > 0 {
+            io.print("guard", y)
+        }
+        case z {
+            io.print("bind", z)
+        }
+    }
+    io.print("after", y)
+}
+scoped(7)
+scoped(-3)
+
+// 9) 不同分支绑定相互隔离（守卫分支不是默认分支）；未命中分支不执行
+match 1 {
+    case x if x == 1 {
+        io.print("branch", x)
+    }
+    case y if y == 1 {
+        io.print("never", y)
+    }
+    case z {
+        io.print("default", z)
+    }
+}
+io.print("still", x)
+
+// 10) 无匹配且无默认分支时抛 MatchError（语句与表达式模式均适用）
+try {
+    let boom = match 999 {
+        case 1 => "one"
+        case 2 => "two"
+    }
+    io.print("UNEXPECTED")
+} catch pycp.exceptions.MatchError as e {
+    io.print("err", e.type)
+}
+try {
+    match 999 {
+        case 1 {
+            io.print("UNEXPECTED")
+        }
+    }
+} catch pycp.exceptions.MatchError as e {
+    io.print("stmt err", e.type)
+}
+
+// 11) 空代码块
+match 1 {
+    case 1 {}
+    case x {
+        io.print("UNEXPECTED")
+    }
+}
+io.print("empty ok")
+
+// 12) 嵌套 Match（表达式中嵌套）
+let nested = match 1 {
+    case 1 => match 2 {
+        case 2 => "nested"
+        case x => "other"
+    }
+    case x => "outer"
+}
+io.print(nested)
+
+// 13) 副作用与短路：不匹配的后续候选/守卫/RHS 不求值
+let steps = #{"n": 0}
+func tick(s, v) {
+    s["n"] = s["n"] + 1
+    return v
+}
+let eff = match 9 {
+    case tick(steps, 1) or tick(steps, 2) or tick(steps, 9) => "hit"
+    case x if tick(steps, 10) > 20 => "guard-1"
+    case x if tick(steps, 10) > 5 => "guard-2"
+    case x => tick(steps, "default")
+}
+io.print(eff, steps["n"])
+
+let eff2 = match 3 {
+    case x if tick(steps, 100) > 500 => "large"
+    case x if tick(steps, 3) > 2 => "small"
+    case x => tick(steps, "default")
+}
+io.print(eff2, steps["n"])
+
+let eff3 = match 1 {
+    case tick(steps, 1) or tick(steps, 2) => "first-candidate"
+    case x => "other"
+}
+io.print(eff3, steps["n"])
+
+io.print("MATCH CASE PASS")

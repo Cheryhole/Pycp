@@ -61,7 +61,7 @@ Annotations are accepted on:
 
 A bare `x: T` is **not** a statement — declaring a variable always needs `let`.
 
-`=>` remains the match-branch arrow; `->` is only a return-type marker.
+`case ... =>` remains the match expression-branch arrow; `->` is only a return-type marker.
 
 ## Ellipsis
 

@@ -26,15 +26,15 @@ io.print(make_config()["version"], make_config()["tag"][1])
 
 let choice = 1
 match choice {
-    1 => #{"result": "one"}
-    2 => #[2, 3]
-    _ => {}
+    case 1 => #{"result": "one"}
+    case 2 => #[2, 3]
+    case x => #{}
 }
 match choice {
-    1 => {
+    case 1 {
         io.print("block")
     }
-    _ => {}
+    case x {}
 }
 
 io.print(f"interp { #{\"k\": 1}[\"k\"] }")

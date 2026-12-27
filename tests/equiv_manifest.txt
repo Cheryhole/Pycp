@@ -66,6 +66,7 @@ entry cases/integer_parse.pycp
 entry cases/language.pycp
 entry cases/loop_value.pycp
 entry cases/map_view.pycp
+entry cases/match_case.pycp
 entry cases/modules_stdlib.pycp
 entry cases/multiline_callback.pycp
 entry cases/numeric_semantics.pycp

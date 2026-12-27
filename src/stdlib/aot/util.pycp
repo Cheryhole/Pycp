@@ -68,11 +68,11 @@ func oct3(n: Integer) -> String {
 
 func is_ident_byte(c: Object) -> Boolean {
 	return match c {
-		95 => True
-		v if v >= 48 and v <= 57 => True
-		v if v >= 65 and v <= 90 => True
-		v if v >= 97 and v <= 122 => True
-		_ => False
+		case 95 => True
+		case v if v >= 48 and v <= 57 => True
+		case v if v >= 65 and v <= 90 => True
+		case v if v >= 97 and v <= 122 => True
+		case x => False
 	}
 }
 
@@ -82,12 +82,12 @@ func cpp_string_literal(s: String) -> String {
 	out << "\""
 	for ch in s {
 		match ch {
-			"\\" => { out << "\\\\" }
-			"\"" => { out << "\\\"" }
-			"\n" => { out << "\\n" }
-			"\r" => { out << "\\r" }
-			"\t" => { out << "\\t" }
-			_ => {
+			case "\\" { out << "\\\\" }
+			case "\"" { out << "\\\"" }
+			case "\n" { out << "\\n" }
+			case "\r" { out << "\\r" }
+			case "\t" { out << "\\t" }
+			case x {
 				let c = bytecode.char_code(ch)
 				if (c < 32) {
 					out << "\\" << oct3(c)
@@ -120,8 +120,8 @@ func sanitize_module_name(name: String) -> String {
 	let out = sstream.StringStream()
 	for ch in name {
 		match ch {
-			"." => { out << "__" }
-			_ => { out << ch }
+			case "." { out << "__" }
+			case x { out << ch }
 		}
 	}
 	return out.str()

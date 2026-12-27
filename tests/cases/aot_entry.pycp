@@ -23,8 +23,8 @@ func clamp(x: Integer, lo: Integer, hi: Integer) -> Integer {
 
 let x = 6
 match x {
-    6 => io.print("six")
-    _ => io.print("other")
+    case 6 => io.print("six")
+    case other => io.print("other")
 }
 for i in pycp.range(3) {
     io.print(i)

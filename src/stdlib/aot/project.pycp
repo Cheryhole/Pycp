@@ -12,9 +12,9 @@ func cmake_escape(s: String) -> String {
 	let out = sstream.StringStream()
 	for ch in s {
 		match ch {
-			"\\" => { out << "\\\\" }
-			"\"" => { out << "\\\"" }
-			_ => { out << ch }
+			case "\\" { out << "\\\\" }
+			case "\"" { out << "\\\"" }
+			case x { out << ch }
 		}
 	}
 	return out.str()
@@ -24,9 +24,9 @@ func cmake_path(s: String) -> String {
 	let out = sstream.StringStream()
 	for ch in s {
 		match ch {
-			"\\" => { out << "/" }
-			"\"" => { out << "\\\"" }
-			_ => { out << ch }
+			case "\\" { out << "/" }
+			case "\"" { out << "\\\"" }
+			case x { out << ch }
 		}
 	}
 	return out.str()

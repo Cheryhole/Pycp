@@ -126,17 +126,28 @@ r[-1]                              // 8
 
 ## match
 
-`match` selects a branch by comparing a *scrutinee* against patterns. It is an
-**expression**: when every branch body is a single expression, the whole `match`
-evaluates to that value — so it can be assigned, passed as an argument, or used in a
-larger expression.
+`match` selects a branch by comparing a *scrutinee* against patterns. Every branch
+starts with the `case` keyword. There are two forms:
+
+- **Expression form** (`=>`): the matched branch evaluates its expression, whose
+  value is the result of the whole `match` (so it can be assigned, passed as an
+  argument, or used in a larger expression). Branch results may have different
+  Pycp types.
+- **Statement form** (`{ ... }`): the matched branch executes its statement block;
+  the `match` produces no value.
 
 ```pycp
 let label = match n {
-    0              => "zero"
-    1 or 2 or 3    => "small"
-    v if v > 100   => "big"
-    other          => "number " + pycp.String(other)
+    case 0              => "zero"
+    case 1 or 2 or 3    => "small"
+    case v if v > 100   => "big"
+    case other          => "number " + pycp.String(other)
+}
+
+match cmd {
+    case "quit" { running = False }
+    case "help" { io.print(help_text) }
+    case other  { io.print("unknown: " + other) }
 }
 ```
 
@@ -145,50 +156,51 @@ let label = match n {
 | Pattern | Meaning |
 | --- | --- |
 | `<constant>` | compared with `==`. Constants are literals (`0`, `"a"`, `None`, `True`, `-5`, `1 + 2`), attribute access (`maths.PI`), parenthesised expressions, … |
-| `<c1> or <c2> …` | matches if the scrutinee equals **any** of the constants |
+| `<c1> or <c2> …` | matches if the scrutinee equals **any** of the constants; candidates are evaluated in source order and stop at the first match |
 | `<name> if <cond>` | binds the scrutinee to `name`, then evaluates `<cond>`; matches when it is true |
 | `<name>` | **binds** the scrutinee to `name` and always matches — the default branch |
 
 - A **bare identifier** pattern is a *binding* (it always matches), never a constant.
   Write constants as literals / attribute access / parenthesised expressions.
-- Branches are tried in source order and the first match wins; a binding branch placed
-  before other branches makes them unreachable.
+- Guards (`if`) are supported on binding patterns (`<name> if <cond>`), after the
+  binding is established. A false guard continues with the next branch.
+- Branches are tried in source order and the first match wins.
+- The **default binding branch must be the last branch**; it is a parse-time
+  `SyntaxError` if any branch follows it.
 - The `or` inside a pattern is an *alternatives* separator, not the logical `or`
   operator (see [operators.md](operators.md)).
 
-### Branch bodies
+### Branch bodies and scope
 
-`=>` is followed by either an expression (the branch has a value) or a block of
-statements:
-
-```pycp
-match cmd {
-    "quit" => { running = False }
-    "help" => { io.print(help_text) }
-    other  => { io.print("unknown: " + other) }
-}
-```
-
+- An expression branch is `case <pattern> => <expression>`; a statement branch is
+  `case <pattern> { <statements> }` (no `=>`). `case <pattern> {}` is a valid empty
+  block; `case <pattern> => #{}` is an empty `Map` expression branch.
+- **Statement and expression branches cannot be mixed in one `match`** — mixing is
+  rejected at parse time with a `SyntaxError` naming the conflicting branch and
+  expected form.
 - With statement blocks the `match` is a **statement**. Using it in an expression
   position (for example the right-hand side of an assignment) is a **compile-time
   error**: `match with statement branches cannot be used as an expression.`
-- The scrutinee is evaluated **exactly once**.
+- The scrutinee is evaluated **exactly once** and reused by every branch.
+- A branch binding (including a guard's `<name>`) is **lexically scoped to that
+  branch**: it shadows any outer variable of the same name while the guard and
+  branch body run, and the outer binding is restored afterwards. Different branches
+  may reuse the same name independently.
 
 ### Errors
 
 - If no branch matches and there is no default (bare-identifier) branch, a
-  **`MatchError`** is raised:
+  **`MatchError`** is raised in both the interpreter and AOT:
   `MatchError: match expression did not match any branch.`
 
 ### Limitations
 
-- No destructuring (`[a, b] => …`), no type narrowing, no exhaustiveness checking.
+- No destructuring (`case [a, b] => …`), no type narrowing, no exhaustiveness checking.
+- Guards apply only to bare-identifier binding patterns, not to constant patterns.
 - An `or` list must be written on **one line**: there is no line-continuation syntax,
   and wrapping it in parentheses changes the meaning — `("A" or "B")` is parsed as a
   single pattern atom whose value is the *logical* `or` of the two (i.e. `"A"`), not as
   an alternatives list.
-- `=> { }` is now a valid empty statement block; `=> #{ }` is an empty `Map`
-  literal expression branch. Both are unambiguous in the lexer.
 - A `match` written inside `()` / `[]` / `#[...]` / `#{...}` cannot use multi-line branch bodies:
   newlines are suppressed inside brackets (implicit line continuation) while branches
   are separated by newlines. Compute the `match` into a variable first.
@@ -196,9 +208,11 @@ match cmd {
 
 ### In practice: the AOT compiler
 
-The AST-structured AOT emitter (`src/stdlib/aot/emit.pycp`) lowers `match`
-expressions into ordered `if` / `else if` chains with explicit `is_true`
-guards, rather than relying on C++ control-flow syntax.
+The AST-structured AOT emitter (`src/stdlib/aot/emit_expr.pycp`) lowers `match`
+expressions into ordered guarded C++ blocks with lazy branch condition evaluation,
+explicit `Pycp::Compare` / `Pycp::is_true` runtime checks, C++-scoped binding
+shadowing, and `Pycp::MatchError` on fallthrough — matching interpreter semantics
+without relying on C++ native value operations.
 
 ## break
 
