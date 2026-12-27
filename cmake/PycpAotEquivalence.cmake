@@ -73,6 +73,25 @@ endif()
 file(MAKE_DIRECTORY "${WORK_DIR}")
 
 # ---------------------------------------------------------------------
+# Windows：AOT 生成的可执行文件靠 PATH 查找 PycpRuntime.dll 与扩展 DLL
+# （PE 无 rpath，生成的 CMake 也不会把 PycpRuntime.dll 放到 exe 同级目录）。
+# 仅在等价性脚本运行 AOT 产物时给子进程补上 SDK 目录，不影响 CI 原有 PATH，
+# Linux 完全不走此分支。
+# ---------------------------------------------------------------------
+set(_aot_dll_dirs "")
+set(_aot_win_path "")
+if(WIN32)
+	get_filename_component(_pycp_bin_dir "${PYCP}" DIRECTORY)
+	set(_aot_dll_dirs
+		"${_pycp_bin_dir}"
+		"${_pycp_bin_dir}/dist"
+		"${_pycp_bin_dir}/dist/lib"
+		"${_pycp_bin_dir}/stdlib"
+		"${_pycp_bin_dir}/backend")
+	set(_aot_win_path "${_aot_dll_dirs};$ENV{PATH}")
+endif()
+
+# ---------------------------------------------------------------------
 # 并行度（JOBS）
 #   每个 (用例, 模式) 组合互相独立：各自的 AOT 工程目录、各自的 configure/
 #   build/run，唯一共享的是只读的 pycp 可执行文件与 dist SDK。因此把任务按
@@ -319,7 +338,16 @@ foreach(_case IN LISTS _cases)
 			endif()
 		endif()
 
+		# execute_process 无 ENVIRONMENT 选项：仅在运行 AOT 产物时临时扩展 PATH，
+		# 立即恢复，避免影响解释器基准、构建工具或 worker 调度。
+		if(WIN32)
+			set(_saved_path "$ENV{PATH}")
+			set(ENV{PATH} "${_aot_win_path}")
+		endif()
 		pycp_equiv_run(_aot "${_case_dir}" "${_exe}")
+		if(WIN32)
+			set(ENV{PATH} "${_saved_path}")
+		endif()
 		pycp_equiv_normalize(_aot_out "${_aot_OUT}")
 		pycp_equiv_normalize(_aot_err "${_aot_ERR}")
 
@@ -328,6 +356,18 @@ foreach(_case IN LISTS _cases)
 		if(NOT _aot_RC STREQUAL _interp_RC)
 			string(APPEND _diffs
 				"   退出码: 解释器=${_interp_RC}  AOT=${_aot_RC}\n")
+			if(WIN32 AND (_aot_RC STREQUAL "3221225781" OR _aot_RC STREQUAL "0xc0000135"))
+				string(APPEND _diffs
+					"   [DIAG] STATUS_DLL_NOT_FOUND；已配置 DLL 搜索目录: ${_aot_dll_dirs}\n")
+				set(_found_dlls "")
+				foreach(_d IN LISTS _aot_dll_dirs)
+					if(EXISTS "${_d}/PycpRuntime.dll")
+						string(APPEND _found_dlls " ${_d}/PycpRuntime.dll")
+					endif()
+				endforeach()
+				string(APPEND _diffs
+					"   [DIAG] PycpRuntime.dll 命中:${_found_dlls}\n")
+			endif()
 		endif()
 		if(NOT _aot_out STREQUAL _interp_out)
 			string(APPEND _diffs

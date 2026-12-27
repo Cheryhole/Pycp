@@ -603,7 +603,10 @@ bool processImpl(const std::string& source,
     while (pos < n) {
         std::size_t eol = source.find('\n', pos);
         if (eol == std::string::npos) eol = n;
-        const std::string line = source.substr(pos, eol - pos);
+        std::string line = source.substr(pos, eol - pos);
+        // CRLF 行尾归一化为 LF：否则空行携带 '\r' 被 ExpandText 判为有产出，
+        // 导致主循环不插入行指令，而 CompactOutput 又删掉该空行，行号整体前移。
+        if (!line.empty() && line.back() == '\r') line.pop_back();
 
         const bool is_directive = IsDirectiveLine(line);
         const bool block_skipped = !IsOutputActive(ctx.cond_stack);
