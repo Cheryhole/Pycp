@@ -1,0 +1,66 @@
+name: Pycp Sanitizers
+
+# 与主 CI 分离：不阻塞普通 PR 的快速反馈，用于定期/手动内存与 UB 验证。
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 3 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pycp-sanitizers-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux-asan-ubsan:
+    name: Linux x86_64 (ASan + UBSan)
+    runs-on: ubuntu-24.04
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build flex bison zsh coreutils clang
+
+      - name: Configure
+        shell: bash
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_C_COMPILER=clang \
+            -DCMAKE_CXX_COMPILER=clang++ \
+            -DPYCP_SANITIZE_ADDRESS=ON \
+            -DPYCP_SANITIZE_UNDEFINED=ON \
+            -DPYCP_INSTALL_ENV=OFF
+
+      - name: Build
+        run: cmake --build build --parallel 3
+
+      - name: Unified test suite
+        shell: bash
+        env:
+          ASAN_OPTIONS: detect_leaks=0
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        run: bash tests/run.sh
+
+      - name: VM/AOT semantic consistency
+        shell: bash
+        env:
+          ASAN_OPTIONS: detect_leaks=0
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        run: bash tests/fixtures/object_centric/run.sh
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs-sanitizers
+          path: |
+            build/**/*.log
+            *.log
+          if-no-files-found: ignore
+          retention-days: 14

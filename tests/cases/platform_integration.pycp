@@ -1,0 +1,44 @@
+// 跨平台系统集成最小用例：Unicode/空格路径、相对/绝对路径、cwd、
+// 环境变量、子进程 argv/shell、文件复制/删除与临时目录清理。
+import io
+import os
+import pycp
+
+let win = os.getenv("OS") == "Windows_NT"
+let orig = os.getcwd()
+let dir = os.join(orig, "pycp 集成_测试")
+if (os.exists(dir)) { os.remove(os.join(dir, "data file.txt")) }
+os.mkdir(dir)
+
+let sub = os.join(dir, "子目录 with spaces")
+let renamed = os.join(dir, "renamed 目录")
+os.mkdir(sub)
+os.rename(sub, renamed)
+io.print("dir", os.is_dir(renamed), os.is_dir(sub) == False)
+
+let fname = "data file.txt"
+let fpath = os.join(dir, fname)
+let w = os.run("echo hello > \"" + fpath + "\"", timeout = 5)
+io.print("write", w["code"], os.exists(fpath), os.is_file(fpath), os.size(fpath) > 0)
+
+let copy = os.join(dir, "copy 文件.txt")
+os.copy(fpath, copy)
+io.print("copy", os.is_file(copy), os.size(copy) == os.size(fpath))
+os.remove(fpath)
+os.remove(copy)
+io.print("removed", os.exists(fpath) == False, os.exists(copy) == False)
+
+let argv_cmd = ["echo", "argv with spaces"]
+if (win) { argv_cmd = ["cmd", "/C", "echo argv with spaces"] }
+let a = os.run(argv_cmd, timeout = 5)
+let s = os.run("echo shell", timeout = 5)
+io.print("proc", a["code"], a["stdout"].strip(), s["code"], s["stdout"].strip())
+io.print("env", os.getenv("PATH") != None, os.getenv("PYCP_NO_SUCH_ENV_VAR") == None)
+io.print("sdk", os.is_dir(os.stdlib_dir()), os.is_dir(os.exe_dir()))
+
+os.chdir(dir)
+io.print("cwd", os.basename(os.getcwd()) == "pycp 集成_测试", os.is_dir("renamed 目录"))
+os.chdir(orig)
+os.rmdir(renamed)
+os.rmdir(dir)
+io.print("PLATFORM INTEGRATION PASS")

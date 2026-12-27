@@ -119,4 +119,41 @@ seq.clear()
 get_holder().value = mark("attr_val", 33)
 io.print(seq, h.value)
 
+// 8) 其他表达式求值顺序审计：调用（callee/位置/关键字）、容器、二元、比较、f-string
+let order = []
+func tick(tag: String, v: Integer) -> Integer {
+    order.append(tag)
+    return v
+}
+func pick(fn: Object, x: Integer) -> Integer {
+    return fn(x)
+}
+func pick_kw(*, a: Integer, b: Integer) -> Integer {
+    return a + b
+}
+func get_fn(tag: String) -> Object {
+    order.append(tag)
+    return double
+}
+let r1 = pick(get_fn("callee"), tick("arg", 3))
+io.print(order, r1)
+order.clear()
+let r2 = pick_kw(a = tick("kw_a", 1), b = tick("kw_b", 2))
+io.print(order, r2)
+order.clear()
+let lit = [tick("l0", 1), tick("l1", 2)]
+io.print(order, lit)
+order.clear()
+let mp = #{ tick("mk", "k"): tick("mv", 3) }
+io.print(order, mp)
+order.clear()
+let bin = tick("left", 2) * tick("right", 5)
+io.print(order, bin)
+order.clear()
+let cmp = tick("c0", 1) < tick("c1", 2) < tick("c2", 3)
+io.print(order, cmp)
+order.clear()
+let fs = f"{tick('f0', 1)}-{tick('f1', 2)}"
+io.print(order, fs)
+
 io.print("MODULE STATE PASS")

@@ -64,6 +64,30 @@ if(NOT CMAKE_BUILD_TYPE)
 endif()
 
 # =====================================================================
+# 可选 Sanitizer 构建（独立于主 CI 的验证配置）
+#   -DPYCP_SANITIZE_ADDRESS=ON -DPYCP_SANITIZE_UNDEFINED=ON
+# ASan 下 libfl 符号可能冲突，故自动跳过可选 Flex 库链接。
+# =====================================================================
+option(PYCP_SANITIZE_ADDRESS "Build with AddressSanitizer" OFF)
+option(PYCP_SANITIZE_UNDEFINED "Build with UndefinedBehaviorSanitizer" OFF)
+if(PYCP_SANITIZE_ADDRESS OR PYCP_SANITIZE_UNDEFINED)
+    if(MSVC)
+        message(FATAL_ERROR "Sanitizer options require Clang or GCC (not MSVC).")
+    endif()
+    set(_pycp_san_flags "")
+    if(PYCP_SANITIZE_ADDRESS)
+        list(APPEND _pycp_san_flags -fsanitize=address)
+    endif()
+    if(PYCP_SANITIZE_UNDEFINED)
+        list(APPEND _pycp_san_flags -fsanitize=undefined)
+    endif()
+    list(APPEND _pycp_san_flags -fno-omit-frame-pointer)
+    add_compile_options(${_pycp_san_flags})
+    add_link_options(${_pycp_san_flags})
+    set(PYCP_SKIP_FLEX_LINK ON)
+endif()
+
+# =====================================================================
 # Flex & Bison
 # ---------------------------------------------------------------------
 # Windows 下系统通常不自带 bison/flex，需安装 win_flex_bison

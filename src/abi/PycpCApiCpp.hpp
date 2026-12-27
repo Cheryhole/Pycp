@@ -57,8 +57,6 @@ private:
 inline Handle unwrap(Pycp_Result r) {
 	if (r.code == PYCP_OK) return Handle(r.value);
 	const std::string msg = r.error.message;
-	const int line = r.error.line;
-	const std::string file = r.error.file;
 	switch (r.code) {
 		case PYCP_ERR_TYPE:      throw TypeError(msg);
 		case PYCP_ERR_NAME:      throw NameError(msg);

@@ -121,6 +121,9 @@ jobs:
       - name: VM/AOT semantic consistency
         run: bash tests/fixtures/object_centric/run.sh
 
+      - name: AOT equivalence (debug)
+        run: cmake --build build --parallel 2 --target pycp-aot-equiv
+
       - name: Upload test logs
         if: always()
         uses: actions/upload-artifact@v4

@@ -273,7 +273,13 @@ foreach(_case IN LISTS _cases)
 			continue()
 		endif()
 
-		pycp_equiv_run(_bld "${_proj}/build" "make" -j16)
+		if(WIN32)
+			# "MinGW Makefiles" 生成器对应 mingw32-make（MSYS2 UCRT64 提供）。
+			set(_make_cmd "mingw32-make")
+		else()
+			set(_make_cmd "make")
+		endif()
+		pycp_equiv_run(_bld "${_proj}/build" "${_make_cmd}" -j16)
 		if(NOT _bld_RC EQUAL 0)
 			math(EXPR _failed "${_failed} + 1")
 			math(EXPR _failed_build "${_failed_build} + 1")
@@ -369,6 +375,10 @@ if(WORKER)
 		"\nfailed=${_failed}"
 		"\nskipped=${_skipped}"
 		"\nxfail=${_xfail}"
+		"\nxpass=${_xpass}"
+		"\nfailed_generate=${_failed_generate}"
+		"\nfailed_build=${_failed_build}"
+		"\nfailed_run=${_failed_run}"
 		"\nreport<<EOF\n${_failure_report}")
 	message(STATUS "  [worker ${WORKER_INDEX}] channel ${_passed}/${_total}"
 		" (mismatch ${_failed}, skipped ${_skipped}, XFAIL ${_xfail})")
@@ -484,7 +494,7 @@ if(JOBS GREATER 1)
 			continue()
 		endif()
 		file(READ "${_res}" _txt)
-		foreach(_key IN ITEMS total passed failed skipped xfail)
+		foreach(_key IN ITEMS total passed failed skipped xfail xpass failed_generate failed_build failed_run)
 			string(REGEX MATCH "\n${_key}=([0-9]+)" _hit "${_txt}")
 			if(_hit STREQUAL "")
 				continue()
@@ -538,6 +548,11 @@ if(NOT _failed EQUAL 0)
 	message(FATAL_ERROR
 		"pycp-aot-equiv: ${_failed} case(s) failed (generate/build/run); "
 		"see the diff details above.")
+endif()
+if(NOT _xpass EQUAL 0)
+	message(FATAL_ERROR
+		"pycp-aot-equiv: ${_xpass} unexpected pass(es); "
+		"remove obsolete XFAIL entries from tests/equiv_manifest.txt.")
 endif()
 if(_total EQUAL 0)
 	message(FATAL_ERROR "pycp-aot-equiv: no case was actually executed.")
