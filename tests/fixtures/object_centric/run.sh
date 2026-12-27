@@ -2,6 +2,7 @@
 # Opt-in VM/AOT semantic consistency check. Not part of tests/run.sh.
 set -u
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
+main() {
 case "$(uname -s)" in
 	MINGW*|MSYS*|CYGWIN*)
 		EXE_SUFFIX=".exe"
@@ -49,4 +50,13 @@ if [[ $fail -eq 0 ]]; then
 fi
 if [[ $fail -eq 0 ]] && ! grep -Fq "SEMANTICS PASS" "$WORK/vm.out"; then echo "[FAIL] missing PASS marker"; fail=1; fi
 if [[ $fail -eq 0 ]]; then echo "OBJECT CONSISTENCY PASS"; fi
-exit $fail
+return $fail
+}
+
+if [[ -n "${PYCP_TEST_LOG_DIR:-}" ]]; then
+    mkdir -p "$PYCP_TEST_LOG_DIR"
+    main 2>&1 | tee "$PYCP_TEST_LOG_DIR/vm-aot.log"
+    exit ${PIPESTATUS[0]}
+else
+    main
+fi

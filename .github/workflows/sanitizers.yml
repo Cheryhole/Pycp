@@ -17,6 +17,8 @@ jobs:
   linux-asan-ubsan:
     name: Linux x86_64 (ASan + UBSan)
     runs-on: ubuntu-24.04
+    env:
+      PYCP_TEST_LOG_DIR: build/test-logs
 
     steps:
       - uses: actions/checkout@v4
@@ -36,6 +38,7 @@ jobs:
             -DPYCP_SANITIZE_ADDRESS=ON \
             -DPYCP_SANITIZE_UNDEFINED=ON \
             -DPYCP_INSTALL_ENV=OFF
+          mkdir -p build/test-logs
 
       - name: Build
         run: cmake --build build --parallel 3
@@ -60,7 +63,8 @@ jobs:
         with:
           name: logs-sanitizers
           path: |
+            build/test-logs/
             build/**/*.log
             *.log
-          if-no-files-found: ignore
+          if-no-files-found: warn
           retention-days: 14

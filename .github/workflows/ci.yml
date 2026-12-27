@@ -18,6 +18,8 @@ jobs:
   linux-x86_64:
     name: Linux x86_64
     runs-on: ubuntu-24.04
+    env:
+      PYCP_TEST_LOG_DIR: build/test-logs
 
     steps:
       - uses: actions/checkout@v4
@@ -39,6 +41,7 @@ jobs:
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DPYCP_INSTALL_ENV=OFF
+          mkdir -p build/test-logs
 
       - name: Build
         run: cmake --build build --parallel 3
@@ -60,9 +63,10 @@ jobs:
         with:
           name: logs-ubuntu-24.04
           path: |
+            build/test-logs/
             build/**/*.log
             *.log
-          if-no-files-found: ignore
+          if-no-files-found: warn
           retention-days: 14
 
   windows-ucrt64:
@@ -71,6 +75,8 @@ jobs:
     defaults:
       run:
         shell: msys2 {0}
+    env:
+      PYCP_TEST_LOG_DIR: build/test-logs
 
     steps:
       - uses: actions/checkout@v4
@@ -105,6 +111,7 @@ jobs:
           export CMAKE_GENERATOR="MinGW Makefiles"
           cmake -S . -B build -G "MinGW Makefiles" -DCMAKE_BUILD_TYPE=Release \
             -DPYCP_INSTALL_ENV=OFF
+          mkdir -p build/test-logs
 
       - name: Build
         run: cmake --build build --parallel 2
@@ -130,7 +137,8 @@ jobs:
         with:
           name: logs-windows-ucrt64
           path: |
+            build/test-logs/
             build/**/*.log
             *.log
-          if-no-files-found: ignore
+          if-no-files-found: warn
           retention-days: 14

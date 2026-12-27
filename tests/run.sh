@@ -29,21 +29,36 @@ if [[ $WINDOWS -eq 0 ]]; then RPATH_FLAG="-Wl,-rpath,$DIST/lib"; fi
 TIMEOUT_CMD=""
 if command -v timeout >/dev/null 2>&1; then TIMEOUT_CMD="timeout 60"; fi
 
+LOG_DIR="${PYCP_TEST_LOG_DIR:-$WORK}"
+mkdir -p "$LOG_DIR"
+UNIFIED_LOG="$LOG_DIR/unified.log"
+: > "$UNIFIED_LOG"
+log_line() { printf '%s\n' "$*" >> "$UNIFIED_LOG"; }
+
 pass=0
 fail=0
 
 if [[ ! -x "$PYCP" || ! -d "$DIST/include" ]]; then
 	echo "ERROR: 缺少 build/pycp${EXE_SUFFIX} 或 build/dist，请先构建" >&2
+	log_line "ERROR: 缺少 build/pycp${EXE_SUFFIX} 或 build/dist"
 	exit 2
 fi
 
-ok() { echo "[PASS] $1"; pass=$((pass + 1)); }
-bad() { echo "[FAIL] $1"; shift; echo "$@"; fail=$((fail + 1)); }
+ok() { echo "[PASS] $1"; log_line "[PASS] $1"; pass=$((pass + 1)); }
+bad() {
+	local label="$1"
+	shift
+	echo "[FAIL] $label"
+	echo "$@"
+	log_line "[FAIL] $label" "$@"
+	fail=$((fail + 1))
+}
 
 run_vm() {
 	local name="$1" file="$2" marker="$3"
 	local out rc
 	out="$(cd "$CASES" && $TIMEOUT_CMD "$PYCP" "$file" 2>&1)"; rc=$?
+	log_line "--- $name (rc=$rc) ---" "$out"
 	if [[ $rc -eq 0 && "$out" == *"$marker"* ]]; then ok "$name"
 	else bad "$name" "rc=$rc" "$out"; fi
 }
@@ -439,4 +454,5 @@ fi
 
 echo ""
 echo "RESULT: pass=$pass fail=$fail"
+log_line "RESULT: pass=$pass fail=$fail"
 [[ $fail -eq 0 ]]

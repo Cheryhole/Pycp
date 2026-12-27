@@ -57,7 +57,9 @@
 #include <map>
 
 #if defined(_WIN32)
-#include <windows.h>   // SetConsoleOutputCP（仅 Windows 下设置 UTF-8 控制台代码页）
+#include <windows.h>   // SetConsoleOutputCP / GetCommandLineW
+#include <shellapi.h>  // CommandLineToArgvW
+#include "abi/PycpUtf8.hpp"
 #endif
 
 // 由 Flex/Bison 生成的解析器提供
@@ -87,7 +89,7 @@ struct Options {
 	bool module_mode = false;
 };
 
-void print_help(const char* prog) {
+void print_help(const std::string& prog) {
 	std::cout
 		<< "Pycp - Python-like language compiler & interpreter\n\n"
 		<< "Usage:\n"
@@ -142,9 +144,9 @@ bool has_suffix(const std::string& s, const std::string& suffix) {
 }
 
 // 解析命令行参数
-bool parse_args(int argc, char** argv, Options& opt) {
-	for (int i = 1; i < argc; ++i) {
-		const std::string arg = argv[i];
+bool parse_args(const std::vector<std::string>& argv, Options& opt) {
+	for (std::size_t i = 1; i < argv.size(); ++i) {
+		const std::string& arg = argv[i];
 		if (arg == "-h" || arg == "--help") {
 			opt.show_help = true;
 		} else if (arg == "-c" || arg == "--compile") {
@@ -156,7 +158,7 @@ bool parse_args(int argc, char** argv, Options& opt) {
 		} else if (arg == "-i" || arg == "--interpret") {
 			opt.interpret = true;
 		} else if (arg == "-o" || arg == "--output") {
-			if (i + 1 >= argc) {
+			if (i + 1 >= argv.size()) {
 				std::cerr << "Error: -o/--output requires an argument." << std::endl;
 				return false;
 			}
@@ -174,14 +176,14 @@ bool parse_args(int argc, char** argv, Options& opt) {
 			// 以程序角色运行。-m 之后的 argv 原样交给包的 main(argv)，
 			// 不再被宿主当作自己的选项解析（如 -o / --compile-*）。
 			opt.module_mode = true;
-			if (i + 1 >= argc) {
+			if (i + 1 >= argv.size()) {
 				std::cerr << "Error: -m/--module expects a module folder "
 				             "(a directory containing "
 				          << Pycp::MODULE_MANIFEST_FILENAME << ")." << std::endl;
 				return false;
 			}
 			opt.input_file = argv[++i];          // 模块名（包名或路径）
-			while (++i < argc) {                 // 其余参数原样交给包的 main
+			while (++i < argv.size()) {                 // 其余参数原样交给包的 main
 				opt.script_args.push_back(argv[i]);
 			}
 			break;
@@ -713,19 +715,19 @@ void run_repl() {
 
 } // anonymous namespace
 
-int main(int argc, char** argv) {
+int pycp_main(const std::vector<std::string>& args) {
 #if defined(_WIN32)
 	// 将控制台输出代码页设为 UTF-8，保证后续输出（含中文报错信息）在
 	// UTF-8 终端正确显示；必须与终端代码页（如 chcp 65001）配合。
 	SetConsoleOutputCP(CP_UTF8);
 #endif
 	Options opt;
-	if (!parse_args(argc, argv, opt)) {
-		print_help(argv[0]);
+	if (!parse_args(args, opt)) {
+		print_help(args[0]);
 		return 2;
 	}
 	if (opt.show_help) {
-		print_help(argv[0]);
+		print_help(args[0]);
 		return 0;
 	}
 	if (opt.input_file.empty()) {
@@ -843,3 +845,29 @@ int main(int argc, char** argv) {
 
 	return ret;
 }
+
+#if defined(_WIN32)
+// Windows 命令行统一从 UTF-16 取回并转成 UTF-8，避免窄 main(argv) 受 ACP 破坏。
+int main() {
+	int argc_w = 0;
+	LPWSTR* argv_w = ::CommandLineToArgvW(::GetCommandLineW(), &argc_w);
+	if (argv_w == nullptr) return 2;
+	std::vector<std::string> args;
+	args.reserve(static_cast<std::size_t>(argc_w));
+	for (int i = 0; i < argc_w; ++i) {
+		try {
+			args.push_back(Pycp::winutf8::WideToUtf8(argv_w[i]));
+		} catch (...) {
+			::LocalFree(argv_w);
+			throw;
+		}
+	}
+	::LocalFree(argv_w);
+	return pycp_main(args);
+}
+#else
+int main(int argc, char** argv) {
+	std::vector<std::string> args(argv, argv + argc);
+	return pycp_main(args);
+}
+#endif

@@ -16,6 +16,7 @@
 
 #if defined(_WIN32)
 	#include <windows.h>
+#include "abi/PycpUtf8.hpp"
 #elif defined(__APPLE__)
 	#include <dlfcn.h>
 	#include <mach-o/dyld.h>   // _NSGetExecutablePath
@@ -85,9 +86,9 @@ std::lock_guard<std::mutex> lock(g_exe_dir_mutex);
 if (!g_exe_dir_computed) {
 	std::string p;
 #if defined(_WIN32)
-	char buf[MAX_PATH];
-	DWORD len = GetModuleFileNameA(nullptr, buf, MAX_PATH);
-	if (len != 0 && len < MAX_PATH) p.assign(buf, static_cast<std::size_t>(len));
+	wchar_t buf[MAX_PATH];
+	DWORD len = GetModuleFileNameW(nullptr, buf, MAX_PATH);
+	if (len != 0 && len < MAX_PATH) p = winutf8::WideToUtf8(std::wstring(buf, len));
 #elif defined(__APPLE__)
 	// macOS 无 /proc，改用 _NSGetExecutablePath：首传 nullptr 取得所需
 	// 缓冲区大小，再按该大小重建缓冲区取真实路径。
@@ -271,7 +272,7 @@ Module* load_native_from_path(const std::string& path, const std::string& name) 
 
 	void* handle = nullptr;
 #if defined(_WIN32)
-	handle = static_cast<void*>(LoadLibraryA(path.c_str()));
+	handle = static_cast<void*>(LoadLibraryW(winutf8::Utf8ToWide(path).c_str()));
 	if (handle == nullptr) {
 		throw ImportError("Failed to load extension '" + path + "'");
 	}

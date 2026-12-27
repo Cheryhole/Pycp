@@ -54,6 +54,8 @@
 #  include <unistd.h>
 #endif
 
+#include "abi/PycpUtf8.hpp"
+
 namespace Pycp {
 
 namespace {
@@ -71,6 +73,32 @@ std::string require_string(const char* fn, const char* param, Object* v) {
 		                (v != nullptr ? v->type_name() : std::string("None")) + "'.");
 	}
 	return AsString(v);
+}
+
+// Pycp 路径字符串为 UTF-8；Windows 下显式转换为 UTF-16 构造 fs::path，
+// 回传时再显式转回 UTF-8，不依赖 ACP 或标准库窄路径的隐式编码假设。
+fs::path Utf8ToPath(const std::string& s) {
+#ifdef _WIN32
+	return fs::path(winutf8::Utf8ToWide(s));
+#else
+	return fs::path(s);
+#endif
+}
+
+std::string PathToUtf8(const fs::path& p) {
+#ifdef _WIN32
+	return winutf8::WideToUtf8(p.wstring());
+#else
+	return p.string();
+#endif
+}
+
+std::string PathToUtf8Generic(const fs::path& p) {
+#ifdef _WIN32
+	return winutf8::WideToUtf8(p.generic_wstring());
+#else
+	return p.generic_string();
+#endif
 }
 
 Object* BoolObj(bool b) {
@@ -111,9 +139,9 @@ Object* _builtin_mkdir(Object*, FixedList* args, Map* kwargs) {
 
 	std::error_code ec;
 	if (parents) {
-		fs::create_directories(path, ec);
+		fs::create_directories(Utf8ToPath(path), ec);
 	} else {
-		fs::create_directory(path, ec);
+		fs::create_directory(Utf8ToPath(path), ec);
 	}
 	if (ec) {
 		throw RuntimeError("mkdir: cannot create directory '" + path +
@@ -131,12 +159,12 @@ Object* _builtin_listdir(Object*, FixedList* args, Map* kwargs) {
 	const std::string path = require_string("listdir", "path", r["path"]);
 
 	std::error_code ec;
-	if (!fs::is_directory(path, ec)) {
+	if (!fs::is_directory(Utf8ToPath(path), ec)) {
 		throw RuntimeError("listdir: not a directory: '" + path + "'.");
 	}
 	List* out = List::New();
-	for (const fs::directory_entry& entry : fs::directory_iterator(path, ec)) {
-		Object* name = String::FromString(entry.path().filename().string());
+	for (const fs::directory_entry& entry : fs::directory_iterator(Utf8ToPath(path), ec)) {
+		Object* name = String::FromString(PathToUtf8(entry.path().filename()));
 		out->append(name);
 		Decref(name);
 	}
@@ -157,9 +185,9 @@ Object* _builtin_join(Object*, FixedList* args, Map* kwargs) {
 	for (std::size_t i = 0; i < parts->size(); ++i) {
 		Object* e = parts->at(i);
 		if (!IsString(e)) throw TypeError("join: all parts must be strings.");
-		p /= AsString(e);
+		p /= Utf8ToPath(AsString(e));
 	}
-	return String::FromString(p.generic_string());
+	return String::FromString(PathToUtf8Generic(p));
 }
 
 // basename(path) -> String
@@ -169,7 +197,7 @@ Object* _builtin_basename(Object*, FixedList* args, Map* kwargs) {
 	});
 	Extension::ArgResult r = spec.Bind(args, kwargs);
 	const std::string path = require_string("basename", "path", r["path"]);
-	return String::FromString(fs::path(path).filename().string());
+	return String::FromString(PathToUtf8(fs::path(Utf8ToPath(path)).filename()));
 }
 
 // dirname(path) -> String（无父目录时返回 "."）
@@ -179,7 +207,7 @@ Object* _builtin_dirname(Object*, FixedList* args, Map* kwargs) {
 	});
 	Extension::ArgResult r = spec.Bind(args, kwargs);
 	const std::string path = require_string("dirname", "path", r["path"]);
-	std::string parent = fs::path(path).parent_path().generic_string();
+	std::string parent = PathToUtf8Generic(fs::path(Utf8ToPath(path)).parent_path());
 	if (parent.empty()) parent = ".";
 	return String::FromString(parent);
 }
@@ -192,7 +220,7 @@ Object* _builtin_exists(Object*, FixedList* args, Map* kwargs) {
 	Extension::ArgResult r = spec.Bind(args, kwargs);
 	const std::string path = require_string("exists", "path", r["path"]);
 	std::error_code ec;
-	return BoolObj(fs::exists(path, ec));
+	return BoolObj(fs::exists(Utf8ToPath(path), ec));
 }
 
 Object* _builtin_is_file(Object*, FixedList* args, Map* kwargs) {
@@ -202,7 +230,7 @@ Object* _builtin_is_file(Object*, FixedList* args, Map* kwargs) {
 	Extension::ArgResult r = spec.Bind(args, kwargs);
 	const std::string path = require_string("is_file", "path", r["path"]);
 	std::error_code ec;
-	return BoolObj(fs::is_regular_file(path, ec));
+	return BoolObj(fs::is_regular_file(Utf8ToPath(path), ec));
 }
 
 Object* _builtin_is_dir(Object*, FixedList* args, Map* kwargs) {
@@ -212,7 +240,7 @@ Object* _builtin_is_dir(Object*, FixedList* args, Map* kwargs) {
 	Extension::ArgResult r = spec.Bind(args, kwargs);
 	const std::string path = require_string("is_dir", "path", r["path"]);
 	std::error_code ec;
-	return BoolObj(fs::is_directory(path, ec));
+	return BoolObj(fs::is_directory(Utf8ToPath(path), ec));
 }
 
 // getenv(name [, default]) -> String 或 default（未给出时 None）
@@ -224,9 +252,19 @@ Object* _builtin_getenv(Object*, FixedList* args, Map* kwargs) {
 	Extension::ArgResult r = spec.Bind(args, kwargs);
 	const std::string name = require_string("getenv", "name", r["name"]);
 
+#ifdef _WIN32
+	DWORD n = ::GetEnvironmentVariableW(winutf8::Utf8ToWide(name).c_str(), nullptr, 0);
+	if (n > 0) {
+		std::wstring val(n, L'\0');
+		DWORD got = ::GetEnvironmentVariableW(winutf8::Utf8ToWide(name).c_str(), val.data(), n);
+		if (got > 0 && got < n) val.resize(got);
+		return String::FromString(winutf8::WideToUtf8(val));
+	}
+#else
 	if (const char* v = std::getenv(name.c_str())) {
 		return String::FromCString(v);
 	}
+#endif
 	Object* def = r["default"];
 	if (def == nullptr) def = None::instance;
 	Incref(def); // 以 Owned 语义返回
@@ -238,7 +276,7 @@ Object* _builtin_getcwd(Object*, FixedList* args, Map* kwargs) {
 	static const Extension::ArgTable spec = Extension::CompileArgs("getcwd", {});
 	spec.Bind(args, kwargs);
 	std::error_code ec;
-	return String::FromString(fs::current_path(ec).generic_string());
+	return String::FromString(PathToUtf8Generic(fs::current_path(ec)));
 }
 
 // chdir(path) -> None
@@ -249,7 +287,7 @@ Object* _builtin_chdir(Object*, FixedList* args, Map* kwargs) {
 	Extension::ArgResult r = spec.Bind(args, kwargs);
 	const std::string path = require_string("chdir", "path", r["path"]);
 	std::error_code ec;
-	fs::current_path(path, ec);
+	fs::current_path(Utf8ToPath(path), ec);
 	if (ec) {
 		throw RuntimeError("chdir: cannot change directory to '" + path +
 		                   "': " + ec.message());
@@ -283,10 +321,10 @@ Object* _builtin_remove(Object*, FixedList* args, Map* kwargs) {
 	const std::string path = require_string("remove", "path", r["path"]);
 
 	std::error_code ec;
-	if (fs::is_directory(path, ec)) {
+	if (fs::is_directory(Utf8ToPath(path), ec)) {
 		throw RuntimeError("remove: '" + path + "' is a directory; use rmdir.");
 	}
-	if (!fs::remove(path, ec) || ec) {
+	if (!fs::remove(Utf8ToPath(path), ec) || ec) {
 		throw RuntimeError("remove: cannot remove '" + path + "': " +
 		                   (ec ? ec.message() : std::string("no such file")));
 	}
@@ -302,10 +340,10 @@ Object* _builtin_rmdir(Object*, FixedList* args, Map* kwargs) {
 	const std::string path = require_string("rmdir", "path", r["path"]);
 
 	std::error_code ec;
-	if (!fs::is_directory(path, ec)) {
+	if (!fs::is_directory(Utf8ToPath(path), ec)) {
 		throw RuntimeError("rmdir: '" + path + "' is not a directory.");
 	}
-	if (!fs::remove(path, ec) || ec) {
+	if (!fs::remove(Utf8ToPath(path), ec) || ec) {
 		throw RuntimeError("rmdir: cannot remove directory '" + path + "': " +
 		                   (ec ? ec.message() : std::string("not empty")));
 	}
@@ -323,7 +361,7 @@ Object* do_rename(const char* fn, FixedList* args, Map* kwargs) {
 	const std::string to = require_string(fn, "new", r["new"]);
 
 	std::error_code ec;
-	fs::rename(from, to, ec);
+	fs::rename(Utf8ToPath(from), Utf8ToPath(to), ec);
 	if (ec) {
 		throw RuntimeError(std::string(fn) + ": cannot rename '" + from +
 		                   "' to '" + to + "': " + ec.message());
@@ -350,7 +388,7 @@ Object* _builtin_copy(Object*, FixedList* args, Map* kwargs) {
 	const std::string dst = require_string("copy", "dst", r["dst"]);
 
 	std::error_code ec;
-	fs::copy_file(src, dst, fs::copy_options::overwrite_existing, ec);
+	fs::copy_file(Utf8ToPath(src), Utf8ToPath(dst), fs::copy_options::overwrite_existing, ec);
 	if (ec) {
 		throw RuntimeError("copy: cannot copy '" + src + "' to '" + dst +
 		                   "': " + ec.message());
@@ -371,7 +409,7 @@ Object* _builtin_size(Object*, FixedList* args, Map* kwargs) {
 	const std::string path = require_string("size", "path", r["path"]);
 
 	std::error_code ec;
-	const auto n = fs::file_size(path, ec);
+	const auto n = fs::file_size(Utf8ToPath(path), ec);
 	if (ec) {
 		throw RuntimeError("size: cannot stat '" + path + "': " + ec.message());
 	}
@@ -387,7 +425,7 @@ Object* _builtin_mtime(Object*, FixedList* args, Map* kwargs) {
 	const std::string path = require_string("mtime", "path", r["path"]);
 
 	std::error_code ec;
-	const fs::file_time_type ft = fs::last_write_time(path, ec);
+	const fs::file_time_type ft = fs::last_write_time(Utf8ToPath(path), ec);
 	if (ec) {
 		throw RuntimeError("mtime: cannot stat '" + path + "': " + ec.message());
 	}
@@ -403,7 +441,7 @@ Object* _builtin_stat(Object*, FixedList* args, Map* kwargs) {
 	const std::string path = require_string("stat", "path", r["path"]);
 
 	std::error_code ec;
-	const fs::file_status st = fs::status(path, ec);
+	const fs::file_status st = fs::status(Utf8ToPath(path), ec);
 	if (ec) {
 		throw RuntimeError("stat: cannot stat '" + path + "': " + ec.message());
 	}
@@ -411,13 +449,13 @@ Object* _builtin_stat(Object*, FixedList* args, Map* kwargs) {
 	std::uintmax_t sz = 0;
 	if (fs::is_regular_file(st)) {
 		std::error_code sec;
-		sz = fs::file_size(path, sec);
+		sz = fs::file_size(Utf8ToPath(path), sec);
 		if (sec) sz = 0;
 	}
 	int64_t mt = 0;
 	{
 		std::error_code mec;
-		const fs::file_time_type ft = fs::last_write_time(path, mec);
+		const fs::file_time_type ft = fs::last_write_time(Utf8ToPath(path), mec);
 		if (!mec) mt = to_epoch_seconds(ft);
 	}
 
@@ -444,7 +482,7 @@ Object* _builtin_chmod(Object*, FixedList* args, Map* kwargs) {
 	const int mode = static_cast<int>(static_cast<Integer*>(mo)->get_value());
 
 	std::error_code ec;
-	fs::permissions(path, static_cast<fs::perms>(mode),
+	fs::permissions(Utf8ToPath(path), static_cast<fs::perms>(mode),
 	                fs::perm_options::replace, ec);
 	if (ec) {
 		throw RuntimeError("chmod: cannot change permissions of '" + path +
@@ -522,54 +560,80 @@ int exit_code_from_system(int rc) {
 #endif
 }
 
-// 前置声明：shell 路径现将命令交给 shell 可执行文件，复用 argv 捕获/超时逻辑。
+#ifdef _WIN32
+// 统一底层：接收 UTF-16 命令行，保留管道、句柄白名单、Job Object 与超时回收。
+int run_windows_command(const std::wstring& cmdline, const std::string& prog_label,
+                        std::string& out, std::string& err, double timeout_sec);
+
+// cmd.exe /C 与 CRT argv 解析规则不同：/S /C 只剥离首尾一对引号，
+// 中间的命令文本（含重定向与内层引号）交由 cmd.exe 自身解析，不做 \" 转义。
+std::wstring BuildWindowsShellCommandLine(const std::wstring& comspec,
+                                          const std::wstring& command) {
+	std::wstring inner = command;
+	if (!inner.empty() && inner[0] == L'"') inner.insert(inner.begin(), L' ');
+	return L"\"" + comspec + L"\" /S /C \"" + inner + L"\"";
+}
+
+// 直接执行程序：按 list2cmdline 规则把 UTF-16 argv 拼成命令行。
+std::wstring windows_quote_arg_w(const std::wstring& a) {
+	if (!a.empty() && a.find_first_of(L" \t\n\v\"") == std::wstring::npos) return a;
+	std::wstring r = L"\"";
+	for (std::size_t i = 0; i < a.size(); ++i) {
+		std::size_t bs = 0;
+		while (i < a.size() && a[i] == L'\\') { ++bs; ++i; }
+		if (i == a.size()) {
+			r.append(bs * 2, L'\\');
+		} else if (a[i] == L'"') {
+			r.append(bs * 2 + 1, L'\\');
+			r.push_back(L'"');
+		} else {
+			r.append(bs, L'\\');
+			r.push_back(a[i]);
+		}
+	}
+	r.push_back(L'"');
+	return r;
+}
+
+std::wstring windows_join_args_w(const std::vector<std::wstring>& argv) {
+	std::wstring cmd;
+	for (std::size_t i = 0; i < argv.size(); ++i) {
+		if (i > 0) cmd.push_back(L' ');
+		cmd += windows_quote_arg_w(argv[i]);
+	}
+	return cmd;
+}
+#endif
+
+#ifndef _WIN32
 int run_argv_capture(const std::vector<std::string>& argv, std::string& out,
                      std::string& err, double timeout_sec);
+#endif
 
 // shell 形式：命令经系统 shell 执行，stdout/stderr 由统一捕获路径重定向读回。
 int run_shell_capture(const std::string& command, std::string& out,
                       std::string& err, double timeout_sec) {
 #ifdef _WIN32
-	const char* comspec = std::getenv("COMSPEC");
-	const std::vector<std::string> argv = {
-	    comspec != nullptr ? comspec : "cmd.exe", "/C", command};
+	// 从 Unicode 环境取 COMSPEC，避免 ACP 窄字符串破坏系统目录路径。
+	std::wstring comspec;
+	DWORD len = ::GetEnvironmentVariableW(L"COMSPEC", nullptr, 0);
+	if (len > 0) {
+		comspec.resize(len);
+		DWORD got = ::GetEnvironmentVariableW(L"COMSPEC", comspec.data(), len);
+		if (got > 0 && got < len) comspec.resize(got);
+		else comspec.clear();
+	}
+	if (comspec.empty()) comspec = L"cmd.exe";
+	std::wstring cmdline = BuildWindowsShellCommandLine(
+	    comspec, winutf8::Utf8ToWide(command));
+	return run_windows_command(cmdline, "cmd.exe", out, err, timeout_sec);
 #else
 	const std::vector<std::string> argv = {"/bin/sh", "-c", command};
-#endif
 	return run_argv_capture(argv, out, err, timeout_sec);
+#endif
 }
 
 #ifdef _WIN32
-// Windows 无 argv 版 exec：按 list2cmdline 规则把 argv 拼成命令行后 CreateProcess。
-std::string windows_quote_arg(const std::string& a) {
-	if (!a.empty() && a.find_first_of(" \t\n\v\"") == std::string::npos) return a;
-	std::string r = "\"";
-	for (std::size_t i = 0; i < a.size(); ++i) {
-		std::size_t bs = 0;
-		while (i < a.size() && a[i] == '\\') { ++bs; ++i; }
-		if (i == a.size()) {
-			r.append(bs * 2, '\\');
-		} else if (a[i] == '"') {
-			r.append(bs * 2 + 1, '\\');
-			r.push_back('"');
-		} else {
-			r.append(bs, '\\');
-			r.push_back(a[i]);
-		}
-	}
-	r.push_back('"');
-	return r;
-}
-
-std::string windows_join_args(const std::vector<std::string>& argv) {
-	std::string cmd;
-	for (std::size_t i = 0; i < argv.size(); ++i) {
-		if (i > 0) cmd.push_back(' ');
-		cmd += windows_quote_arg(argv[i]);
-	}
-	return cmd;
-}
-
 struct HandleGuard {
 	HANDLE h = nullptr;
 	~HandleGuard() { if (h != nullptr && h != INVALID_HANDLE_VALUE) ::CloseHandle(h); }
@@ -597,6 +661,15 @@ bool drain_pipe(HANDLE hRead, TailBuffer& buf) {
 
 int run_argv_capture(const std::vector<std::string>& argv,
                      std::string& out, std::string& err, double timeout_sec) {
+	std::vector<std::wstring> wargv;
+	wargv.reserve(argv.size());
+	for (const std::string& a : argv) wargv.push_back(winutf8::Utf8ToWide(a));
+	return run_windows_command(windows_join_args_w(wargv), argv[0],
+	                           out, err, timeout_sec);
+}
+
+int run_windows_command(const std::wstring& cmdline, const std::string& prog_label,
+                        std::string& out, std::string& err, double timeout_sec) {
 	SECURITY_ATTRIBUTES sa{};
 	sa.nLength = sizeof(sa);
 	sa.bInheritHandle = FALSE; // 先创建不可继承的管道端，再仅复制写端给子进程
@@ -625,7 +698,7 @@ int run_argv_capture(const std::vector<std::string>& argv,
 
 	// STARTUPINFOEX + 句柄白名单：子进程只继承两个管道写端。
 	std::vector<char> attr_buf;
-	STARTUPINFOEXA si{};
+	STARTUPINFOEXW si{};
 	si.StartupInfo.cb = sizeof(si);
 	si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
 	si.StartupInfo.hStdInput = nullptr;
@@ -648,7 +721,7 @@ int run_argv_capture(const std::vector<std::string>& argv,
 	}
 
 	// Job Object 覆盖子进程树，超时一并终止。
-	HandleGuard job(::CreateJobObjectA(nullptr, nullptr));
+	HandleGuard job(::CreateJobObjectW(nullptr, nullptr));
 	if (job.h == nullptr) {
 		::DeleteProcThreadAttributeList(attrs);
 		throw RuntimeError("run: cannot create job object.");
@@ -662,21 +735,24 @@ int run_argv_capture(const std::vector<std::string>& argv,
 	}
 
 	PROCESS_INFORMATION pi{};
-	std::string cmdline = windows_join_args(argv);
-	std::vector<char> buf(cmdline.begin(), cmdline.end());
-	buf.push_back('\0');
+	// CreateProcessW 可能就地修改 lpCommandLine，必须使用可写缓冲区。
+	std::wstring buf = cmdline;
 	const DWORD flags = CREATE_NEW_PROCESS_GROUP | CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT;
-	const BOOL ok = ::CreateProcessA(nullptr, buf.data(), nullptr, nullptr, TRUE,
+	const BOOL ok = ::CreateProcessW(nullptr, buf.data(), nullptr, nullptr, TRUE,
 	                                 flags, nullptr, nullptr,
 	                                 &si.StartupInfo, &pi);
+	const DWORD start_err = ok ? 0 : ::GetLastError();
 	::DeleteProcThreadAttributeList(attrs);
 	if (!ok) {
-		throw RuntimeError("run: cannot start process '" + argv[0] +
-		                   "' (not found or not executable).");
+		std::ostringstream oss;
+		oss << "run: cannot start process '" << prog_label
+		    << "' (not found or not executable, GetLastError=" << start_err << ").";
+		throw RuntimeError(oss.str());
 	}
 	HandleGuard hProc(pi.hProcess), hThread(pi.hThread);
-	::AssignProcessToJobObject(job.h, hProc.h);
-	::ResumeThread(hThread.h);
+	if (!::AssignProcessToJobObject(job.h, hProc.h) || ::ResumeThread(hThread.h) == static_cast<DWORD>(-1)) {
+		throw RuntimeError("run: cannot attach process to job object.");
+	}
 
 	TailBuffer out_buf, err_buf;
 	const auto deadline = timeout_sec < 0.0
@@ -702,7 +778,7 @@ int run_argv_capture(const std::vector<std::string>& argv,
 			::WaitForSingleObject(hProc.h, INFINITE);
 			break;
 		}
-		if (!o && !e) {
+		if (!o && !e && timeout_sec < 0.0) {
 			::WaitForSingleObject(hProc.h, INFINITE);
 			break;
 		}
@@ -884,7 +960,11 @@ Object* _builtin_system(Object*, FixedList* args, Map* kwargs) {
 	});
 	Extension::ArgResult r = spec.Bind(args, kwargs);
 	const std::string cmd = require_string("system", "command", r["command"]);
+#ifdef _WIN32
+	const int rc = ::_wsystem(winutf8::Utf8ToWide(cmd).c_str());
+#else
 	const int rc = std::system(cmd.c_str());
+#endif
 	return Integer::FromLong(static_cast<long long>(exit_code_from_system(rc)));
 }
 

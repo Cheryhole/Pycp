@@ -1,44 +1,87 @@
-// 跨平台系统集成最小用例：Unicode/空格路径、相对/绝对路径、cwd、
-// 环境变量、子进程 argv/shell、文件复制/删除与临时目录清理。
+// 跨平台系统集成用例：ASCII / 空格 / Unicode 路径、相对/绝对路径、cwd、
+// 环境变量、子进程 argv 与 Shell 模式、文件复制/删除与临时目录清理。
+// Shell 重定向结果显式检查退出码、stderr、文件存在与大小，便于定位编码问题。
 import io
 import os
 import pycp
 
 let win = os.getenv("OS") == "Windows_NT"
 let orig = os.getcwd()
-let dir = os.join(orig, "pycp 集成_测试")
-if (os.exists(dir)) { os.remove(os.join(dir, "data file.txt")) }
-os.mkdir(dir)
+let root = os.join(orig, "pycp_integration_tmp")
 
-let sub = os.join(dir, "子目录 with spaces")
-let renamed = os.join(dir, "renamed 目录")
-os.mkdir(sub)
-os.rename(sub, renamed)
-io.print("dir", os.is_dir(renamed), os.is_dir(sub) == False)
+func clean_dir(d: String) -> None {
+    if (os.is_dir(d)) {
+        for n in os.listdir(d) {
+            let p = os.join(d, n)
+            if (os.is_dir(p)) {
+                clean_dir(p)
+                os.rmdir(p)
+            } else {
+                os.remove(p)
+            }
+        }
+    }
+}
 
-let fname = "data file.txt"
-let fpath = os.join(dir, fname)
-let w = os.run("echo hello > \"" + fpath + "\"", timeout = 5)
-io.print("write", w["code"], os.exists(fpath), os.is_file(fpath), os.size(fpath) > 0)
+func shell_file(label: String, dirname: String, fname: String) -> Boolean {
+    let d = os.join(root, dirname)
+    os.mkdir(d)
+    let f = os.join(d, fname)
+    let w = os.run("echo hello > \"" + f + "\"", timeout = 5)
+    let exists = os.exists(f)
+    let sz = -1
+    if (exists) { sz = os.size(f) }
+    io.print(label, "code", w["code"], "stderr", w["stderr"].strip(),
+             "exists", exists, "size", sz)
+    let ok = w["code"] == 0 and exists and sz > 0
+    if (exists) {
+        let c = os.join(d, "copy.txt")
+        os.copy(f, c)
+        let copied = os.is_file(c) and os.size(c) == sz
+        io.print(label, "copy", copied)
+        ok = ok and copied
+        os.remove(f)
+        os.remove(c)
+        let removed = os.exists(f) == False and os.exists(c) == False
+        io.print(label, "removed", removed)
+        ok = ok and removed
+    }
+    os.rmdir(d)
+    return ok
+}
 
-let copy = os.join(dir, "copy 文件.txt")
-os.copy(fpath, copy)
-io.print("copy", os.is_file(copy), os.size(copy) == os.size(fpath))
-os.remove(fpath)
-os.remove(copy)
-io.print("removed", os.exists(fpath) == False, os.exists(copy) == False)
+if (os.exists(root)) { clean_dir(root) }
+os.mkdir(root)
 
-let argv_cmd = ["echo", "argv with spaces"]
-if (win) { argv_cmd = ["cmd", "/C", "echo argv with spaces"] }
+let all_ok = True
+all_ok = shell_file("ascii", "pycp_test", "data.txt") and all_ok
+all_ok = shell_file("space", "pycp test", "data file.txt") and all_ok
+all_ok = shell_file("zh", "pycp 集成_测试", "data file.txt") and all_ok
+all_ok = shell_file("ja", "pycp 日本語 test", "データ file.txt") and all_ok
+all_ok = shell_file("ko", "pycp 한국어 test", "데이터 file.txt") and all_ok
+all_ok = shell_file("mixed", "pycp 集成_日本語_한국어", "mixed 文件.txt") and all_ok
+
+// 直接 argv 模式：空格、Unicode、引号与反斜杠，与 Shell 模式分开验证。
+let argv_cmd = ["echo", "arg with spaces", "日本語", "한국어", "a\"b", "c\\d"]
+if (win) { argv_cmd = ["cmd", "/C", "echo", "arg with spaces", "日本語", "한국어", "a\"b", "c\\d"] }
 let a = os.run(argv_cmd, timeout = 5)
 let s = os.run("echo shell", timeout = 5)
 io.print("proc", a["code"], a["stdout"].strip(), s["code"], s["stdout"].strip())
+all_ok = all_ok and a["code"] == 0 and s["code"] == 0
+
 io.print("env", os.getenv("PATH") != None, os.getenv("PYCP_NO_SUCH_ENV_VAR") == None)
 io.print("sdk", os.is_dir(os.stdlib_dir()), os.is_dir(os.exe_dir()))
 
-os.chdir(dir)
-io.print("cwd", os.basename(os.getcwd()) == "pycp 集成_测试", os.is_dir("renamed 目录"))
+let sub = os.join(root, "renamed 目录")
+os.mkdir(sub)
+os.chdir(root)
+io.print("cwd", os.basename(os.getcwd()) == "pycp_integration_tmp", os.is_dir("renamed 目录"))
 os.chdir(orig)
-os.rmdir(renamed)
-os.rmdir(dir)
-io.print("PLATFORM INTEGRATION PASS")
+clean_dir(root)
+os.rmdir(root)
+
+if (all_ok) {
+    io.print("PLATFORM INTEGRATION PASS")
+} else {
+    io.print("PLATFORM INTEGRATION FAIL")
+}

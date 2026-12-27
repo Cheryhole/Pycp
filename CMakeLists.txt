@@ -209,6 +209,11 @@ target_include_directories(pycp
     ${LINENOISE_INCLUDE_DIR}
 )
 
+if(WIN32)
+    # CommandLineToArgvW 位于 shell32（UTF-8 命令行入口）。
+    target_link_libraries(pycp PRIVATE shell32)
+endif()
+
 pycp_target_warnings(pycp)
 
 # =====================================================================
