@@ -1,0 +1,77 @@
+{
+  "version": 2,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 20,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "windows-msvc",
+      "displayName": "Windows x86_64 (MSVC)",
+      "generator": "Visual Studio 17 2022",
+      "binaryDir": "${sourceDir}/build/windows-msvc",
+      "cacheVariables": {
+        "PYCP_INSTALL_ENV": "OFF"
+      }
+    },
+    {
+      "name": "windows-mingw",
+      "displayName": "Windows x86_64 (MinGW-w64 UCRT64)",
+      "generator": "MinGW Makefiles",
+      "binaryDir": "${sourceDir}/build/windows-mingw",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "PYCP_INSTALL_ENV": "OFF"
+      }
+    },
+    {
+      "name": "linux-gcc",
+      "displayName": "Linux x86_64 (GCC)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/linux-gcc",
+      "cacheVariables": {
+        "CMAKE_C_COMPILER": "gcc",
+        "CMAKE_CXX_COMPILER": "g++",
+        "CMAKE_BUILD_TYPE": "Release",
+        "PYCP_INSTALL_ENV": "OFF"
+      }
+    },
+    {
+      "name": "linux-clang",
+      "displayName": "Linux x86_64 (Clang)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/linux-clang",
+      "cacheVariables": {
+        "CMAKE_C_COMPILER": "clang",
+        "CMAKE_CXX_COMPILER": "clang++",
+        "CMAKE_BUILD_TYPE": "Release",
+        "PYCP_INSTALL_ENV": "OFF"
+      }
+    },
+    {
+      "name": "macos-appleclang",
+      "displayName": "macOS ARM64 (Apple Clang)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/macos-appleclang",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "PYCP_INSTALL_ENV": "OFF"
+      }
+    }
+  ],
+  "buildPresets": [
+    { "name": "windows-msvc", "configurePreset": "windows-msvc", "configuration": "Release" },
+    { "name": "windows-mingw", "configurePreset": "windows-mingw" },
+    { "name": "linux-gcc", "configurePreset": "linux-gcc" },
+    { "name": "linux-clang", "configurePreset": "linux-clang" },
+    { "name": "macos-appleclang", "configurePreset": "macos-appleclang" }
+  ],
+  "testPresets": [
+    { "name": "windows-msvc", "configurePreset": "windows-msvc", "configuration": "Release" },
+    { "name": "windows-mingw", "configurePreset": "windows-mingw" },
+    { "name": "linux-gcc", "configurePreset": "linux-gcc" },
+    { "name": "linux-clang", "configurePreset": "linux-clang" },
+    { "name": "macos-appleclang", "configurePreset": "macos-appleclang" }
+  ]
+}

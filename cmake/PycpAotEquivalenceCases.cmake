@@ -1,9 +1,9 @@
 # 读取 tests/equiv_manifest.txt，构造 AOT 等价性显式入口清单。
 # 任何 tests/*.pycp 未登记都会导致 configure 失败，避免新增用例被静默忽略。
-set(_manifest "${CMAKE_CURRENT_SOURCE_DIR}/tests/equiv_manifest.txt")
+set(_manifest "${CMAKE_SOURCE_DIR}/tests/equiv_manifest.txt")
 file(STRINGS "${_manifest}" _manifest_lines)
 
-file(GLOB_RECURSE _discovered "${CMAKE_CURRENT_SOURCE_DIR}/tests/*.pycp")
+file(GLOB_RECURSE _discovered "${CMAKE_SOURCE_DIR}/tests/*.pycp")
 set(_registered "")
 set(_pycp_equiv_case_list "")
 set(_pycp_equiv_xfail_debug "")
@@ -24,7 +24,7 @@ foreach(_line IN LISTS _manifest_lines)
 	if(NOT _status MATCHES "^(entry|xfail|xfail-release|skip|skip-static|helper)$")
 		message(FATAL_ERROR "equiv manifest: invalid status '${_status}' in '${_line}'")
 	endif()
-	set(_abs "${CMAKE_CURRENT_SOURCE_DIR}/tests/${_rel}")
+	set(_abs "${CMAKE_SOURCE_DIR}/tests/${_rel}")
 	if(NOT EXISTS "${_abs}")
 		message(FATAL_ERROR "equiv manifest: missing file '${_abs}'")
 	endif()

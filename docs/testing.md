@@ -1,83 +1,99 @@
 # Testing
 
-The main suite is unified:
+CMake manages the build and **CTest is the single source of truth for all
+tests**. Platform shell scripts (`tests/run.sh`, `tests/run.bat`,
+`tests/fixtures/object_centric/run.sh`) are thin wrappers that only call CMake
+and CTest; they do not implement separate test logic.
+
+## Configure, build, test
 
 ```sh
-bash tests/run.sh
+cmake --preset macos-appleclang            # or linux-gcc / linux-clang / windows-msvc / windows-mingw
+cmake --build --preset macos-appleclang --parallel 2
+ctest --test-dir build/macos-appleclang -N
+ctest --test-dir build/macos-appleclang --output-on-failure --parallel 2
 ```
 
-All fixtures live under `tests/cases/`. There are no separate per-feature
-`run.sh` scripts.
+Presets require CMake >= 3.20 (schema version 2); project minimum remains
+CMake 3.15, which supports the plain form:
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --parallel 3
+(cd build && ctest --output-on-failure)
+```
+
+Visual Studio is a multi-config generator: build with `--config Release` and
+run `ctest --test-dir build/windows-msvc -C Release --output-on-failure`.
+
+### Filtering and labels
+
+```sh
+ctest --test-dir build -N                  # list all registered tests
+ctest --test-dir build -R language         # by name
+ctest --test-dir build -L runtime          # by label
+ctest --test-dir build -L equivalence_debug
+ctest --test-dir build -R vm_aot_consistency
+ctest --test-dir build --parallel 2
+```
+
+Labels: `language`, `runtime`, `object`, `import`, `aot`, `diagnostics`,
+`cpp-api`, `semantic`, `equivalence`, `equivalence_debug`,
+`equivalence_release`, `xfail`. Every test has an explicit `TIMEOUT`,
+`WORKING_DIRECTORY`, `ENVIRONMENT` (centralized in `cmake/PycpTestEnv.cmake`)
+and labels (set in `tests/CMakeLists.txt`).
+
+The `pycp-aot-equiv` and `pycp-aot-equiv-release` convenience targets simply
+invoke `ctest -L equivalence_debug` / `equivalence_release`.
 
 ## Conventions
 
-- Each comprehensive `.pycp` fixture prints a unique PASS marker.
-- The shell script checks exit codes and markers; assertions stay minimal.
-- Error-path tests check for a nonzero exit and an error-category keyword.
-- AOT cases only verify generation, CMake build, and execution. They do not
-  compare VM and AOT output byte for byte.
+- Each comprehensive `.pycp` fixture prints a unique PASS marker; CTest tests
+  assert both exit code and marker via `cmake/PycpExpectSuccess.cmake`.
+- Error-path tests assert nonzero exit, required substrings and forbidden
+  substrings via `cmake/PycpExpectFailure.cmake`.
+- Inline negative fixtures are generated into the build tree (never under
+  `tests/`, which is guarded by the `equiv_manifest.txt` glob).
+- AOT cases (`cmake/PycpAotCase.cmake`) assert generation, CMake configure,
+  build, execution and optional generated-source text; they do not compare VM
+  and AOT output byte-for-byte.
+- C/C++ selftests are CMake executable targets linked to `PycpRuntime`; no
+  direct `gcc`/`c++` or `-Wl,-rpath` flags are needed.
 
-## Main groups
+## Coverage groups
 
-1. VM: `language.pycp`, `operators.pycp`, `objects.pycp`, `modules_stdlib.pycp`
-   and focused fixtures for exceptions, diagnostics, undeclared assignment,
-   and package roles.
-2. Preprocessor: `preprocessor.pycp` is run with `pycp -p`.
-3. Diagnostics and REPL: bad fixtures must fail with Python-like errors;
-   `repl_input.txt` is piped into the interpreter.
-4. Bytecode: `language.pycp` is compiled with `-c` and executed from the
-   resulting `.cpycp`.
-5. C API: `capi.c` is compiled against `build/dist/include` and
-   `build/dist/lib`.
-6. C++ interop: `PycpInteropSelfTest.cpp` checks `Owned` / `Ref`, factories,
-   operator forwarding, membership, lifetime and self-reset.
-7. AOT: `aot_entry.pycp` and `project/main.pycp` are generated, built and run.
-   `aot_error.pycp` is generated twice, with `--mode=release` and
-   `--mode=debug`, to verify that release prints only `ErrorType: message`
-   while debug prints the full traceback with file and line information.
-
-## Opt-in semantic consistency
-
-```sh
-bash tests/fixtures/object_centric/run.sh
-```
-
-This is not part of the default suite. It generates, builds and runs a dedicated
-fixture and compares interpreter and AOT stdout/stderr. It covers short-circuit
-`and` / `or`, `elif` condition evaluation, arithmetic, comparisons and bitwise
-operators.
-
-Keep new opt-in fixtures outside `tests/cases/` unless they are also intended
-for the unified suite.
+1. **Language / runtime / object / import**: 36 VM fixtures, preprocessor,
+   REPL, bytecode compile+run, dynamic `.cpycp` and bad native entry imports,
+   package roles, diagnostics, f-string negative cases, and 6 C/C++ selftests.
+2. **Object-centric consistency**: `vm_aot_consistency` compares VM and AOT
+   stdout/stderr after CRLF and `0xADDR` normalization
+   (`cmake/PycpObjectCentric.cmake`), replacing `sed` / `diff`.
+3. **AOT build cases**: 21 generation/configure/build/run cases plus
+   diagnostics, source assertions and mode override checks.
+4. **AOT equivalence**: each manifest entry is registered per
+   `(case, debug/release, shared/static)` and executed by
+   `cmake/PycpAotEquivalenceCase.cmake` under CTest scheduling (no internal
+   `sh`/`cmd` worker scripts).
 
 ## AOT equivalence manifest
 
-```sh
-cmake --build build --target pycp-aot-equiv
-cmake --build build --target pycp-aot-equiv-release
-```
+`tests/equiv_manifest.txt` is parsed by `cmake/PycpAotEquivalenceCases.cmake`
+at configure time; every `.pycp` under `tests/` must be registered or CMake
+configure fails. Statuses: `entry`, `xfail`, `xfail-release`, `skip-static`,
+`skip`, `helper`. Declared `xfail` tests pass when a difference exists and fail
+on XPASS (forcing cleanup of obsolete entries).
 
-These targets compare the interpreter with shared and static AOT builds in both
-`debug` and `release` modes. The explicit entry list lives in
-`tests/equiv_manifest.txt` (parsed by `cmake/PycpAotEquivalenceCases.cmake`);
-every `.pycp` under `tests/` must be registered or CMake configure fails.
+## Compiler and platform notes
 
-Statuses:
-
-- `entry`: must match the interpreter in both modes.
-- `xfail` / `xfail-release`: declared known differences (all modes / release
-  only); each entry carries a reason.
-- `skip-static`: declared static-runtime capability boundary; the shared mode
-  still runs and must pass.
-- `skip`: declared capability boundary, excluded from execution.
-- `helper`: auxiliary modules, package members, negative fixtures and `-p`
-  fixtures; never treated as standalone programs.
-
-Governance: AOT generation, CMake configure, build, missing artifact, timeout,
-exit-code/stdout/stderr mismatch and XPASS all fail the target. Only statuses
-declared in the manifest may produce SKIP or XFAIL; never turn an unexpected
-AOT failure into SKIP, and remove obsolete XFAIL entries promptly (XPASS fails CI
-to force cleanup).
+- Windows MSVC uses Visual Studio 17 2022 (or Ninja from a Developer Prompt)
+  and needs `win_flex_bison` for parser generation; the static runtime is named
+  `PycpRuntime_static.lib` to avoid colliding with the shared import library
+  `PycpRuntime.lib`. Generated AOT projects inherit the active generator,
+  compiler and configuration and copy `PycpRuntime.dll` next to the exe.
+- Windows MinGW-w64 UCRT64 uses `MinGW Makefiles` / Ninja.
+- POSIX install-env escaping test (`install_env_script_escape`) is registered
+  only when `zsh` is found on a non-Windows host, matching the documented POSIX
+  shell profile behavior; no silent skipping on Windows.
 
 ## Platform responsibilities
 

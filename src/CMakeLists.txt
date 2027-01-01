@@ -277,8 +277,15 @@ if(BUILD_RUNTIME_STATIC)
     # mpdecimal（PycpDecimal 依赖）必须直接链接到本库：OBJECT 库的链接接口
     # 不会经 $<TARGET_OBJECTS> 聚合传递，消费方需经此处 PUBLIC 接口获得 mpdec。
     target_link_libraries(PycpRuntime_static PUBLIC mpdec)
+    # MSVC 下静态库与动态库导入库同为 .lib：若都叫 PycpRuntime.lib，
+    # 生成 AOT 项目按裸名链接 PycpRuntime 时会与导入库冲突，故静态库
+    # 在 MSVC 下使用独立输出名 PycpRuntime_static.lib。
+    set(_pycp_static_runtime_name "PycpRuntime")
+    if(MSVC)
+        set(_pycp_static_runtime_name "PycpRuntime_static")
+    endif()
     set_target_properties(PycpRuntime_static PROPERTIES
-        OUTPUT_NAME "PycpRuntime"
+        OUTPUT_NAME "${_pycp_static_runtime_name}"
         ARCHIVE_OUTPUT_DIRECTORY ${OUTPUT_DIR}
     )
     # 原生扩展加载依赖 dlopen/dlsym（POSIX）；Windows 无额外库。

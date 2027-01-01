@@ -93,7 +93,8 @@ func validate_sdk_root(root: String) -> Map {
 			break
 		}
 	}
-	for rc in ["libPycpRuntime.a", "PycpRuntime.lib", "libPycpRuntime.lib"] {
+	// MSVC 静态运行时使用 PycpRuntime_static.lib，避免与导入库 PycpRuntime.lib 同名。
+	for rc in ["libPycpRuntime.a", "PycpRuntime_static.lib", "PycpRuntime.lib", "libPycpRuntime.lib"] {
 		let a = os.join(res["lib_dir"], rc)
 		if (os.is_file(a)) {
 			res["static_runtime"] = a

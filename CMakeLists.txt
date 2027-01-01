@@ -38,6 +38,10 @@ project(Pycp
     LANGUAGES C CXX
 )
 
+# CTest 统一管理全部测试；BUILD_TESTING 控制是否注册测试（默认 ON），
+# 普通 cmake --build 不会执行测试。
+include(CTest)
+
 # 平台相关的相对 rpath 原点：
 #   macOS dyld 只识别 @loader_path / @executable_path，不展开 Linux 的 $ORIGIN；
 #   Linux ELF 使用 $ORIGIN；Windows 靠 DLL 搜索路径，不使用 rpath。
@@ -523,57 +527,25 @@ add_dependencies(pycp-dist
 )
 
 # =====================================================================
-# AOT / 解释器一致性对比（pycp-aot-equiv）
-# ---------------------------------------------------------------------
-# 对每个用例分别跑「解释器」与「pycp -m aot 生成的 AOT 产物」，逐字节比对
-# stdout / stderr / 退出码（地址归一化），把两套实现的语义漂移暴露出来。
-#
-# 不挂 ALL：构建 AOT 项目较慢，不应拖慢常规构建。单独执行：
-#   cmake --build build --target pycp-aot-equiv
+# AOT / 解释器等价性：CTest 逐用例注册（tests/CMakeLists.txt），
+# 以下两个目标仅作为便捷入口调用 CTest，不挂 ALL。
 # =====================================================================
-set(PYCP_EQUIV_JOBS "" CACHE STRING
-    "pycp-aot-equiv 并行工作进程数（空 = 按 CPU 核数自动，上限 8）")
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/PycpAotEquivalenceCases.cmake)
-string(REPLACE ";" "|" _pycp_equiv_xfail_debug_str "${_pycp_equiv_xfail_debug}")
-string(REPLACE ";" "|" _pycp_equiv_xfail_release_str "${_pycp_equiv_xfail_release}")
-string(REPLACE ";" "|" _pycp_equiv_skip_static_str "${_pycp_equiv_skip_static}")
 
 add_custom_target(pycp-aot-equiv
-    COMMAND ${CMAKE_COMMAND}
-        -DPYCP=$<TARGET_FILE:pycp>
-        -DCASES=${_pycp_equiv_case_list}
-        -DWORK_DIR=${CMAKE_BINARY_DIR}/aot-equiv
-        -DMODES=shared$<SEMICOLON>static
-        # debug 为主验收：完整 File/line/in 回溯 + 未声明变量 NameError。
-        -DAOT_MODE=debug
-        -DSKIP_STATIC=${_pycp_equiv_skip_static_str}
-        # 并行分片：空 -> 脚本按 CPU 核数自动决定
-        -DJOBS=${PYCP_EQUIV_JOBS}
-        # 已知缺陷用例降级为 XFAIL（来自显式清单）。
-        -DXFAIL=${_pycp_equiv_xfail_debug_str}
-        -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/PycpAotEquivalence.cmake
-    COMMENT "Comparing debug AOT vs interpreter behaviour on ${_pycp_equiv_case_count} test case(s)"
+    COMMAND ${CMAKE_CTEST_COMMAND} -C $<CONFIG> -L equivalence_debug
+            --output-on-failure
+    WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+    COMMENT "Run debug AOT equivalence tests via CTest"
     VERBATIM
 )
-add_dependencies(pycp-aot-equiv pycp pycp-dist)
-
-# release 基线：错误类型/简述/退出码与 debug 一致，但省略详细位置信息。
-# 这些差异是刻意保留的，故对应用例降级为 XFAIL，避免基线目标误报失败。
 add_custom_target(pycp-aot-equiv-release
-    COMMAND ${CMAKE_COMMAND}
-        -DPYCP=$<TARGET_FILE:pycp>
-        -DCASES=${_pycp_equiv_case_list}
-        -DWORK_DIR=${CMAKE_BINARY_DIR}/aot-equiv-release
-        -DMODES=shared$<SEMICOLON>static
-        -DAOT_MODE=release
-        -DSKIP_STATIC=${_pycp_equiv_skip_static_str}
-        -DJOBS=${PYCP_EQUIV_JOBS}
-        -DXFAIL=${_pycp_equiv_xfail_release_str}
-        -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/PycpAotEquivalence.cmake
-    COMMENT "Comparing release AOT vs interpreter behaviour (baseline differences are XFAIL)"
+    COMMAND ${CMAKE_CTEST_COMMAND} -C $<CONFIG> -L equivalence_release
+            --output-on-failure
+    WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+    COMMENT "Run release AOT equivalence tests via CTest"
     VERBATIM
 )
-add_dependencies(pycp-aot-equiv-release pycp pycp-dist)
 
 # =====================================================================
 # Low-noise quality gates (only enabled when tools are available)
@@ -638,3 +610,10 @@ message(STATUS "Runtime link mode: ${_runtime_link_mode}")
 message(STATUS "Dist directory   : ${PYCP_DIST_OUT_DIR}")
 message(STATUS "Compiler: ${CMAKE_CXX_COMPILER_ID}")
 message(STATUS "================================================")
+
+# =====================================================================
+# 统一测试注册（CTest）
+# =====================================================================
+if(BUILD_TESTING)
+    add_subdirectory(tests)
+endif()

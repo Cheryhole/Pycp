@@ -237,6 +237,15 @@ func emit_cmake(spec: Map) -> String {
 	txt << "    COMMAND ${CMAKE_COMMAND} -E copy_directory\n"
 	txt << "            \"${PYCP_DIST}/lib\" $<TARGET_FILE_DIR:" << exe << ">/lib\n"
 	txt << ")\n\n"
+	// Windows 无 rpath：把运行时 DLL 复制到 exe 同级，避免依赖外部 PATH。
+	txt << "if(WIN32)\n"
+	txt << "  foreach(_pycp_dll \"${PYCP_DIST}/PycpRuntime.dll\" \"${PYCP_DIST}/lib/PycpRuntime.dll\" \"${PYCP_DIST}/bin/PycpRuntime.dll\")\n"
+	txt << "    if(EXISTS \"${_pycp_dll}\")\n"
+	txt << "      add_custom_command(TARGET " << exe << " POST_BUILD\n"
+	txt << "        COMMAND ${CMAKE_COMMAND} -E copy_if_different \"${_pycp_dll}\" $<TARGET_FILE_DIR:" << exe << ">)\n"
+	txt << "    endif()\n"
+	txt << "  endforeach()\n"
+	txt << "endif()\n\n"
 
 	return txt.str()
 }

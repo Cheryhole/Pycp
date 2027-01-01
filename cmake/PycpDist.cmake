@@ -107,12 +107,11 @@ function(pycp_dist_copy src dst)
 		set(_need_exec TRUE)
 	endif()
 	if(_need_exec AND NOT CMAKE_HOST_WIN32)
-		file(CHMOD "${dst}"
-			PERMISSIONS
-				OWNER_READ OWNER_WRITE OWNER_EXECUTE
-				GROUP_READ GROUP_EXECUTE
-				WORLD_READ WORLD_EXECUTE
-		)
+		# file(CHMOD) 需要 CMake >=3.19；项目声明最低 3.15，故用 chmod 命令。
+		execute_process(COMMAND chmod 755 "${dst}" RESULT_VARIABLE _chmod_rc ERROR_QUIET)
+		if(NOT _chmod_rc EQUAL 0)
+			message(WARNING "pycp-dist: chmod failed for ${dst}")
+		endif()
 	endif()
 
 	math(EXPR _count "${PYCP_DIST_COUNT} + 1")
