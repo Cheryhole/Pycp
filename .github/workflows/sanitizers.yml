@@ -21,7 +21,7 @@ jobs:
       PYCP_TEST_LOG_DIR: build/test-logs
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
       - name: Install dependencies
         run: |
@@ -59,7 +59,7 @@ jobs:
 
       - name: Upload logs
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: logs-sanitizers
           path: |

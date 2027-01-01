@@ -22,7 +22,7 @@ jobs:
       PYCP_TEST_LOG_DIR: build/test-logs
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
       - name: Install Linux dependencies
         run: |
@@ -62,7 +62,7 @@ jobs:
 
       - name: Upload test logs
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: logs-ubuntu-24.04
           path: |
@@ -82,7 +82,7 @@ jobs:
       PYCP_TEST_LOG_DIR: build/test-logs
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
       - uses: msys2/setup-msys2@v2
         with:
@@ -142,7 +142,7 @@ jobs:
 
       - name: Upload test logs
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: logs-windows-ucrt64
           path: |
