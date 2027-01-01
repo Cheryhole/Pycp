@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   artifacts:
@@ -28,6 +28,17 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+
+      - name: Check tag matches project version
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        run: |
+          ver="$(grep -oE 'constexpr const char\* PYCP_VERSION = "[^"]+"' src/object/PycpConfig.hpp | grep -oE '[0-9]+\.[0-9]+\.[0-9]+')"
+          if [[ "${{ github.ref_name }}" != "v${ver}" ]]; then
+            echo "::error::tag ${{ github.ref_name }} does not match PYCP_VERSION v${ver}"
+            exit 1
+          fi
+          echo "PYCP_VERSION=${ver}" >> "$GITHUB_ENV"
 
       - name: Install Linux dependencies
         if: runner.os == 'Linux'
@@ -80,25 +91,77 @@ jobs:
             -DPYCP_INSTALL_ENV=OFF
           cmake --build build --parallel 2
 
+      # ---- 发布门禁：仅 Linux / Windows 执行；macOS 测试由维护者本机完成，
+      # macOS job 不承担测试职责（见 docs/testing.md 平台职责）。----
+      - name: Test gates (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          bash tests/run.sh
+          bash tests/fixtures/object_centric/run.sh
+          cmake --build build --target pycp-aot-equiv --parallel 3
+          cmake --build build --target pycp-aot-equiv-release --parallel 3
+
+      - name: Test gates (Windows UCRT64)
+        if: runner.os == 'Windows'
+        shell: msys2 {0}
+        run: |
+          bash tests/run.sh
+          bash tests/fixtures/object_centric/run.sh
+          cmake --build build --target pycp-aot-equiv --parallel 2
+          cmake --build build --target pycp-aot-equiv-release --parallel 2
+
       - name: Package dist (Unix)
         if: runner.os != 'Windows'
         shell: bash
         run: |
-          tar -czf "Pycp-${{ matrix.asset }}.tar.gz" -C build/dist .
-          shasum -a 256 "Pycp-${{ matrix.asset }}.tar.gz" > "Pycp-${{ matrix.asset }}.sha256"
+          name="Pycp-${PYCP_VERSION}-${{ matrix.asset }}"
+          tar -czf "${name}.tar.gz" -C build/dist .
+          shasum -a 256 "${name}.tar.gz" > "${name}.sha256"
 
       - name: Package dist (Windows)
         if: runner.os == 'Windows'
         shell: msys2 {0}
         run: |
-          cd build/dist && zip -r "../../Pycp-${{ matrix.asset }}.zip" . && cd ../..
-          sha256sum "Pycp-${{ matrix.asset }}.zip" > "Pycp-${{ matrix.asset }}.sha256"
+          name="Pycp-${PYCP_VERSION}-${{ matrix.asset }}"
+          cd build/dist && zip -r "../../${name}.zip" . && cd ../..
+          sha256sum "${name}.zip" > "${name}.sha256"
 
       - name: Upload release artifacts
         uses: actions/upload-artifact@v4
         with:
           name: pycp-${{ matrix.asset }}
           path: |
-            Pycp-${{ matrix.asset }}.*
+            Pycp-*.tar.gz
+            Pycp-*.zip
+            Pycp-*.sha256
           if-no-files-found: error
           retention-days: 30
+
+      # Tag push 时把产物自动附加到同 Tag 的 GitHub Release；
+      # Release 尚未创建时降级为仅 artifact，由维护者先建 Release 再重跑。
+      - name: Attach assets to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/') && runner.os != 'macOS'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" \
+              Pycp-*.tar.gz Pycp-*.zip Pycp-*.sha256 --clobber
+          else
+            echo "::warning::Release $GITHUB_REF_NAME 不存在，跳过资产附加（仅保留 artifact）"
+          fi
+
+      - name: Attach assets to GitHub Release (Windows)
+        if: startsWith(github.ref, 'refs/tags/') && runner.os == 'Windows'
+        shell: msys2 {0}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" \
+              Pycp-*.tar.gz Pycp-*.zip Pycp-*.sha256 --clobber
+          else
+            echo "::warning::Release $GITHUB_REF_NAME 不存在，跳过资产附加（仅保留 artifact）"
+          fi

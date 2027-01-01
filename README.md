@@ -146,7 +146,7 @@ import foo as bar
 from foo import a, b
 ```
 
-运行期查找顺序（命中即止）：进程内符号 / AOT 注册表 → cwd → 脚本目录 → 可执行文件同级 `stdlib/`；每层 `.pycp` 源码优先于同名动态库。
+运行期查找顺序（命中即止，仅动态导入）：模块缓存 → cwd → 脚本目录 → 可执行文件同级 `stdlib/`；每层 `.pycp` 源码优先于同名动态库。AOT 静态链接模块不参与运行时查找：生成代码直接引用 `PycpModule_<name>` 并经 `InitStaticModule` 初始化（复用模块缓存与循环导入语义）。
 
 **模块文件夹（package）**：一个目录即一个模块，`package.mpycp` 为清单，其余 `.pycp` 为包内子模块（点号全名 `pkg.sub`）。
 

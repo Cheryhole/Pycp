@@ -177,7 +177,7 @@ Module* make_ast_module() {
 } // anonymous namespace
 
 // 动态库入口（符号名 PycpModule_ast，按模块名导出）。
-// 由 VM::load_module 经 LoadNativeModule 的 dlsym("PycpModule_ast") 调用。
+// 由 VM::load_module 经 Pycp::ImportModule 动态加载后 dlsym("PycpModule_ast") 调用。
 // 必须走 PYCP_EXPORT_MODULE：Windows 下没有 __declspec(dllexport) 时，
 // 一旦本 TU 出现其它导出符号，GetProcAddress 就找不到入口，import 会静默失效。
 PYCP_EXPORT_MODULE(ast) {

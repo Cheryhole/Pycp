@@ -62,7 +62,6 @@ inline Handle unwrap(Pycp_Result r) {
 		case PYCP_ERR_NAME:      throw NameError(msg);
 		case PYCP_ERR_ATTRIBUTE: throw AttributeError(msg);
 		case PYCP_ERR_IMPORT:    throw ImportError(msg);
-		case PYCP_ERR_SYNTAX:    throw RuntimeError(msg); // 编译期不抛异常对象，折为运行期错误
 		case PYCP_ERR_IO:        throw IOError(msg);
 		case PYCP_ERR_FILE_NOT_FOUND: throw FileNotFoundError(msg);
 		case PYCP_ERR_INDEX:     throw IndexError(msg);

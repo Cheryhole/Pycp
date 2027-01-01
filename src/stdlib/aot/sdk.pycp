@@ -5,7 +5,7 @@ from pycp import range
 import os
 from util import str_len, substr, find, str_less
 
-let PYCP_VERSION: String = "1.0.1"
+let PYCP_VERSION: String = "1.0.0"
 
 func _static_ext_module_name(fname: String) -> String {
 	let pos = find(fname, "PycpExt_")

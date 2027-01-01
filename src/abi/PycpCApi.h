@@ -11,7 +11,8 @@
  *      绝不跨 extern "C" 外泄（对 C / FFI 是 UB）；
  *   4) value 为 Owned（调用方负责 PycpCAPI_Decref 或 Pycp_Result_Discard）；
  *      入参为 Borrowed（调用方保留自己的引用）；
- *   5) 旧 PYCP_* C 符号保留兼容，语义不变但内部转发到本 CAPI。
+ *   5) 旧 PYCP_* C 符号已删除（ABI v1 无兼容层）；规范入口即本头的
+ *      PycpCAPI_* 系列。
  *
  * 本头与 src/abi/PycpABI.hpp 的 namespace Pycp C++ ABI 并存：后者签名
  * 不变，供 VM / 存量 AOT 产物 / stdlib 原生扩展使用。
@@ -56,15 +57,13 @@ typedef enum {
 	PYCP_ERR_NAME = 2,
 	PYCP_ERR_ATTRIBUTE = 3,
 	PYCP_ERR_IMPORT = 4,
-	PYCP_ERR_SYNTAX = 5,
 	PYCP_ERR_IO = 6,
 	PYCP_ERR_FILE_NOT_FOUND = 7,
 	PYCP_ERR_INDEX = 8,
 	PYCP_ERR_VALUE = 9,
 	PYCP_ERR_RUNTIME = 10,
 	PYCP_ERR_MATCH = 11,
-	PYCP_ERR_STOP_ITERATION = 12,
-	PYCP_ERR_UNKNOWN = 127
+	PYCP_ERR_STOP_ITERATION = 12
 } PycpStatus;
 
 /* 固定缓冲错误描述：避免慢路径以外的堆分配。 */

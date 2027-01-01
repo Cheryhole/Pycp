@@ -10,7 +10,7 @@
 //     empty() 读取与清空；io.print(ss) 直接打印当前内容。
 //
 // 动态库导出入口符号 PycpModule_sstream（extern "C"，按模块名导出），由运行时
-// VM::load_module 经 LoadNativeModule 的 dlsym("PycpModule_sstream") 调用。
+// VM::load_module 经 Pycp::ImportModule 动态加载后 dlsym("PycpModule_sstream") 调用。
 // =============================================================
 
 namespace Pycp {

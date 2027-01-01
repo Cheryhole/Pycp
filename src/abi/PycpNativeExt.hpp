@@ -170,13 +170,6 @@ Module* LoadNativeModuleFrom(const std::string& dir, const std::string& name,
                              BC::Module** out_source = nullptr,
                              bool* out_source_is_package = nullptr);
 
-// 兼容旧入口：等价于按既有顺序（cwd -> search_dir -> stdlib）依次调用
-// LoadNativeModuleFrom。新代码应直接使用 LoadNativeModuleFrom 自行编排，
-// 保留本函数仅为不破坏既有外部调用方。
-Module* LoadNativeModule(const std::string& name,
-                         const std::string& search_dir,
-                         BC::Module** out_source = nullptr);
-
 // 统一关闭所有已加载的 dlopen 句柄并清空句柄缓存（进程退出前调用）。
 void NativeExt_Finalize();
 

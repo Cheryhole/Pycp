@@ -12,7 +12,10 @@ Fixtures in `tests/benchmarks/fixtures/` match the table below. The harness repo
 median and minimum wall-clock milliseconds; it is intended for before/after
 comparison, not as a CI pass/fail gate.
 
-Current baseline (3 runs, 2026-12-20, single-thread VM; absolute numbers are
+The numbers below are **historical baselines**, not current guarantees; re-run
+`python3 tests/benchmarks/bench.py` on your machine before drawing conclusions.
+
+Baseline snapshot (3 runs, 2026-12-20, single-thread VM; absolute numbers are
 machine-dependent):
 
 | Fixture | median ms |

@@ -18,7 +18,7 @@
 // 当前命名空间，之后即可作为普通标识符使用。
 //
 // 动态库导出入口符号 PycpModule_classtools（extern "C"，按模块名导出），由运行时
-// VM::load_module 经 LoadNativeModule 的 dlsym("PycpModule_classtools") 调用。
+// VM::load_module 经 Pycp::ImportModule 动态加载后 dlsym("PycpModule_classtools") 调用。
 // =============================================================
 
 namespace Pycp {

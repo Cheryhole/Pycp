@@ -1,31 +1,10 @@
 #ifndef PYCP_HPP
 #define PYCP_HPP
 
-#include "object/PycpObject.hpp"
-#include "object/PycpNone.hpp"
-#include "object/PycpInteger.hpp"
-#include "object/PycpFloat.hpp"
-#include "object/PycpDecimal.hpp"
-#include "object/PycpString.hpp"
-#include "object/PycpException.hpp"
-#include "object/PycpFunction.hpp"
+// 旧 umbrella 入口：为兼容既有 include 路径保留文件本身，内容统一转发到
+// PycpRuntime.hpp（ABI / CAPI C++ 包装 / Interop / Scope / Config）。
+// 新代码应直接 #include "abi/PycpRuntime.hpp"。
 
-#include "object/PycpConfig.hpp"
-#include "object/PycpGC.hpp"
-#include "abi/PycpABI.hpp"
-
-#include "object/PycpManager.hpp"
-
-namespace Pycp{
-
-using ObjectPtr = Object*;
-using IntegerPtr = Integer*;
-using FloatPtr = Float*;
-using DecimalPtr = Decimal*;
-using StringPtr = String*;
-using NonePtr = None*;
-using FunctionPtr = Function*;
-
-} // namespace Pycp
+#include "abi/PycpRuntime.hpp"
 
 #endif // PYCP_HPP

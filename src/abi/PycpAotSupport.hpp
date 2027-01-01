@@ -15,8 +15,9 @@
 // 发布位置：<PYCP_DIST>/include/abi/PycpAotSupport.hpp
 // 引用方式：#include "abi/PycpAotSupport.hpp"
 //
-// 所有定义均为 inline / template / 类内定义，不新增运行时导出符号，
-// 也不需要额外 target_link_libraries。
+// 除少数 TLS 状态（LiveFrames / PendingFrames / scopes::Stack，定义在
+// 运行时 TU 并以 PYCP_API 导出，保证 PE/COFF 跨 DLL 单一实体）外，
+// 其余定义均为 inline / template / 类内定义，不新增运行时导出符号。
 // =====================================================================
 
 #include "abi/PycpABI.hpp"
@@ -41,22 +42,17 @@
 #include "abi/PycpCApiCpp.hpp"
 #include "object/PycpException.hpp"
 #include "object/PycpExceptionInstance.hpp"
-
-#include <cstdlib>
-#include <exception>
-#include <initializer_list>
-#include <iostream>
-#include <string>
-#include <vector>
-#include "object/PycpException.hpp"
 #include "object/PycpExtension.hpp"
 #include "object/PycpFrameContext.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstdlib>
 #include <cstring>
+#include <exception>
 #include <functional>
+#include <initializer_list>
 #include <iostream>
 #include <memory>
 #include <string>
@@ -165,15 +161,6 @@ inline bool bind_native_args(::Pycp::Object* function_object,
                              ::Pycp::FixedList* args,
                              ::Pycp::Map* kwargs,
                              NativeBindResult& out) {
-	return bind_native_args_impl(function_object, receiver, args, kwargs, out);
-}
-
-// **kwargs 专用入口：共用 ArgTable/ArgResult，只显式强调 kwargs 路径。
-inline bool bind_native_args_kwargs(::Pycp::Object* function_object,
-                                    ::Pycp::Object* receiver,
-                                    ::Pycp::FixedList* args,
-                                    ::Pycp::Map* kwargs,
-                                    NativeBindResult& out) {
 	return bind_native_args_impl(function_object, receiver, args, kwargs, out);
 }
 
@@ -321,15 +308,6 @@ inline bool pycp_bind_native_args(::Pycp::Object* function_object,
                                   ::Pycp::AotSupport::NativeBindResult& out) {
 	return Pycp::AotSupport::bind_native_args(function_object, receiver,
 	                                           args, kwargs, out);
-}
-
-inline bool pycp_bind_native_args_kwargs(::Pycp::Object* function_object,
-                                         ::Pycp::Object* receiver,
-                                         ::Pycp::FixedList* args,
-                                         ::Pycp::Map* kwargs,
-                                         ::Pycp::AotSupport::NativeBindResult& out) {
-	return Pycp::AotSupport::bind_native_args_kwargs(function_object, receiver,
-	                                                  args, kwargs, out);
 }
 
 inline bool pycp_has_kwargs(::Pycp::Object* function_object) {

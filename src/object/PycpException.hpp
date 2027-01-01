@@ -314,8 +314,7 @@ class IOError : public Exception {
 	public:
 		explicit IOError(const std::string& msg)
 				: Exception("IOError: " + msg) {}
-		IOError(const std::string& file_, int lineno_, const std::string
-& msg)
+		IOError(const std::string& file_, int lineno_, const std::string& msg)
 				: Exception(file_, lineno_, "IOError: " + msg) {}
 };
 

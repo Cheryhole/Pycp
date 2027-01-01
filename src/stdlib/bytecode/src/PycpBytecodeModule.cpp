@@ -114,7 +114,6 @@ Object* _builtin_aot_config(Object*, FixedList* args, Map* kwargs) {
 	put("ext_cpp", EXT_CPP);
 	put("aot_cpp_suffix", AOT_CPP_SUFFIX);
 	put("aot_entry_cpp_filename", AOT_ENTRY_CPP_FILENAME);
-	put("aot_builtin_reg_cpp_filename", AOT_BUILTIN_REG_CPP_FILENAME);
 	put("aot_module_init_prefix", AOT_MODULE_INIT_PREFIX);
 	put("aot_fn_prefix", AOT_FN_PREFIX);
 	put("aot_entry_fn_name", AOT_ENTRY_FN_NAME);

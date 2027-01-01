@@ -469,29 +469,6 @@ Module* LoadNativeModuleFrom(const std::string& dir, const std::string& name,
 	return nullptr;
 }
 
-Module* LoadNativeModule(const std::string& name,
-                         const std::string& search_dir,
-                         BC::Module** out_source) {
-	// 兼容旧入口：保持既有顺序（cwd -> search_dir -> stdlib）。
-	Module* m = LoadNativeModuleFrom(std::string(), name, out_source);
-	if (m != nullptr || (out_source != nullptr && *out_source != nullptr)) {
-		return m;
-	}
-	if (!search_dir.empty()) {
-		m = LoadNativeModuleFrom(search_dir, name, out_source);
-		if (m != nullptr || (out_source != nullptr && *out_source != nullptr)) {
-			return m;
-		}
-	}
-	const std::string& stdlib_dir = GetStdlibDir();
-	if (!stdlib_dir.empty()) {
-		m = LoadNativeModuleFrom(stdlib_dir, name, out_source);
-		if (m != nullptr || (out_source != nullptr && *out_source != nullptr)) {
-			return m;
-		}
-	}
-	return nullptr;
-}
 
 void NativeExt_Finalize() {
 	std::lock_guard<std::mutex> lock(g_handles_mutex);

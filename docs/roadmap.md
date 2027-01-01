@@ -21,3 +21,4 @@ Status: `Open` / `Fixed` (implemented, awaiting full verification) / `Verified` 
 | `.clang-format` + low-noise quality targets | Fixed | `format-check`, `clang-tidy-check` |
 | CAPI wrapper header naming | Fixed | `abi/PycpCApiCpp.hpp` |
 | Internal helper and member naming | Fixed | build + `tests/run.sh` |
+| v1.0.0 Stable release readiness | Verified | `STABLE_RELEASE_AUDIT.md` + `tests/run.sh` + `pycp-aot-equiv(-release)` |

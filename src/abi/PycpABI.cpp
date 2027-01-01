@@ -235,41 +235,38 @@ void MarkBinding(void* globals, const std::string& name) {
 // 结果经 Integer::FromLong 命中池，与虚调用的 New<Integer> 语义一致。
 namespace {
 enum class IntOp { ADD, SUB, MUL, DIV };
-inline Object* fast_int_binary(Object* lhs, Object* rhs, IntOp op, bool& handled) {
-	handled = false;
+// 精确 Integer 快速路径：无法处理（非 Integer / 溢出 / 平台无内建）时返回
+// nullptr，交由虚方法路径给出与 VM 一致的语义与错误信息。
+inline Object* fast_int_binary(Object* lhs, Object* rhs, IntOp op) {
 	if (!IsExact<Integer>(lhs) || !IsExact<Integer>(rhs)) return nullptr;
 	const int64_t a = static_cast<Integer*>(lhs)->get_value();
 	const int64_t b = static_cast<Integer*>(rhs)->get_value();
-	handled = true;
 	int64_t r = 0;
 	switch (op) {
 		case IntOp::ADD:
 #if defined(__GNUC__) || defined(__clang__)
-			if (__builtin_add_overflow(a, b, &r)) { handled = false; return nullptr; }
+			if (__builtin_add_overflow(a, b, &r)) return nullptr;
 			return Integer::FromLong(r);
 #else
-			handled = false;
 			return nullptr;
 #endif
 		case IntOp::SUB:
 #if defined(__GNUC__) || defined(__clang__)
-			if (__builtin_sub_overflow(a, b, &r)) { handled = false; return nullptr; }
+			if (__builtin_sub_overflow(a, b, &r)) return nullptr;
 			return Integer::FromLong(r);
 #else
-			handled = false;
 			return nullptr;
 #endif
 		case IntOp::MUL:
 #if defined(__GNUC__) || defined(__clang__)
-			if (__builtin_mul_overflow(a, b, &r)) { handled = false; return nullptr; }
+			if (__builtin_mul_overflow(a, b, &r)) return nullptr;
 			return Integer::FromLong(r);
 #else
-			handled = false;
 			return nullptr;
 #endif
 		case IntOp::DIV:
 			if (b == 0) throw ValueError("Division by zero.");
-			if (a == INT64_MIN && b == -1) { handled = false; return nullptr; }
+			if (a == INT64_MIN && b == -1) return nullptr;
 			return Integer::FromLong(a / b);
 	}
 	return nullptr;
@@ -278,33 +275,25 @@ inline Object* fast_int_binary(Object* lhs, Object* rhs, IntOp op, bool& handled
 
 Object* Add(Object* lhs, Object* rhs){
 	if (lhs == nullptr || rhs == nullptr) throw TypeError("Cannot add null object.");
-	bool handled = false;
-	if (Object* r = fast_int_binary(lhs, rhs, IntOp::ADD, handled)) return r;
-	if (handled) return Integer::FromLong(0); // 结果恰为 nullptr 不可能（池/新对象非 null）
+	if (Object* r = fast_int_binary(lhs, rhs, IntOp::ADD)) return r;
 	return lhs->__addition__(rhs);
 }
 
 Object* Sub(Object* lhs, Object* rhs){
 	if (lhs == nullptr || rhs == nullptr) throw TypeError("Cannot subtract null object.");
-	bool handled = false;
-	if (Object* r = fast_int_binary(lhs, rhs, IntOp::SUB, handled)) return r;
-	if (handled) return Integer::FromLong(0);
+	if (Object* r = fast_int_binary(lhs, rhs, IntOp::SUB)) return r;
 	return lhs->__subtraction__(rhs);
 }
 
 Object* Mul(Object* lhs, Object* rhs){
 	if (lhs == nullptr || rhs == nullptr) throw TypeError("Cannot multiply null object.");
-	bool handled = false;
-	if (Object* r = fast_int_binary(lhs, rhs, IntOp::MUL, handled)) return r;
-	if (handled) return Integer::FromLong(0);
+	if (Object* r = fast_int_binary(lhs, rhs, IntOp::MUL)) return r;
 	return lhs->__multiplication__(rhs);
 }
 
 Object* Div(Object* lhs, Object* rhs){
 	if (lhs == nullptr || rhs == nullptr) throw TypeError("Cannot divide null object.");
-	bool handled = false;
-	if (Object* r = fast_int_binary(lhs, rhs, IntOp::DIV, handled)) return r;
-	if (handled) return Integer::FromLong(0);
+	if (Object* r = fast_int_binary(lhs, rhs, IntOp::DIV)) return r;
 	return lhs->__division__(rhs);
 }
 
@@ -530,7 +519,7 @@ Object* Neg(Object* value){
 
 Object* Not(Object* value){
 	if (value == nullptr)
-		throw TypeError("Cannot negate null object.");
+		throw TypeError("Cannot apply logical not to null object.");
 	// 真值经 IsFalse（统一调 __boolean__，None/0/空为假）→ 取反为 Boolean。
 	return IsFalse(value) ? Boolean::True() : Boolean::False();
 }
@@ -674,13 +663,18 @@ void Env::Store(BC::Environment* env, const std::string& name,
 	}
 
 	if (env->globals) {
+		// 模块常量绑定：以绑定级属性为权威（@readonly 声明经 MARK_BINDING
+		// 登记）。不再回退值级 is_readonly，避免被池化共享值（小整数等）
+		// 误标只读导致无关变量重赋值被拒。「已存在」与「新名字」两个分支
+		// 都必须校验，否则宿主预先标记为只读、尚未写入 globals 的名字
+		// （如入口模块的 __name__）可以被脚本覆盖。
+		auto readonly_binding = [&](const std::string& n) -> bool {
+			Module* owner = LookupGlobalsModule(env->globals);
+			return owner != nullptr && owner->is_readonly_binding(n);
+		};
 		auto it = env->globals->find(name);
 		if (it != env->globals->end()) {
-			// 模块常量绑定：以绑定级属性为权威（@readonly 声明经 MARK_BINDING
-			// 登记）。不再回退值级 is_readonly，避免被池化共享值（小整数等）
-			// 误标只读导致无关变量重赋值被拒。
-			Module* owner = LookupGlobalsModule(env->globals);
-			if (owner != nullptr && owner->is_readonly_binding(name)) {
+			if (readonly_binding(name)) {
 				Decref(value); // 消费待写引用（Env::Store 接管所有权）
 				throw AttributeError("cannot reassign read-only binding '" +
 				                     name + "'.");
@@ -688,11 +682,7 @@ void Env::Store(BC::Environment* env, const std::string& name,
 			if (it->second) Decref(it->second);
 			it->second = value;
 		} else {
-			// 新名字分支：同样要查绑定级只读（此前仅「已存在」分支校验，
-			// 导致宿主预先标记为只读、但尚未写入 globals 的名字——如入口
-			// 模块的 __name__ —— 可以被脚本覆盖）。
-			Module* owner = LookupGlobalsModule(env->globals);
-			if (owner != nullptr && owner->is_readonly_binding(name)) {
+			if (readonly_binding(name)) {
 				Decref(value);
 				throw AttributeError("cannot reassign read-only binding '" +
 				                     name + "'.");
@@ -1110,110 +1100,3 @@ Module* ImportModule(const std::string& name, BC::Module** out_source,
 }
 
 } // namespace Pycp
-
-// =============================================================
-// C 语言 ABI 转发（保留 PYCP 前缀，extern "C"）
-//   历史符号（27 个，全仓无调用方）保留兼容。
-//   C++ 异常不得跨 extern "C" 外泄：以下转发现有 try/catch 包裹，
-//   失败时返回 nullptr（void 入口静默忽略），规范调用方请用 PycpCApi.h
-//   的 Pycp_Result 版本（PycpCAPI_*），可获得错误码与描述。
-// =============================================================
-
-#ifdef __cplusplus
-extern "C" {
-#endif
-
-// 旧符号统一经「不抛异常」包装：失败返回 nullptr / 0。
-// 规范调用方请改用 PycpCApi.h 的 Pycp_Result 版本。
-#define PYCP_LEGACY_GUARD(body, fail) \
-	try { body; } catch (...) { return fail; }
-#define PYCP_LEGACY_GUARD_VOID(body) \
-	try { body; } catch (...) {}
-
-PYCP_C_API void* PYCP_Integer_FromLong_void(long long value){
-	PYCP_LEGACY_GUARD(return static_cast<void*>(Pycp::Integer::FromLong(value)), nullptr);
-}
-PYCP_C_API void* PYCP_String_FromCString_void(const char* value){
-	PYCP_LEGACY_GUARD(return static_cast<void*>(Pycp::String::FromCString(value)), nullptr);
-}
-PYCP_C_API void* PYCP_Add(void* lhs, void* rhs){
-	PYCP_LEGACY_GUARD(return static_cast<void*>(Pycp::Add(static_cast<Pycp::Object*>(lhs), static_cast<Pycp::Object*>(rhs))), nullptr);
-}
-PYCP_C_API void* PYCP_Sub(void* lhs, void* rhs){
-	PYCP_LEGACY_GUARD(return static_cast<void*>(Pycp::Sub(static_cast<Pycp::Object*>(lhs), static_cast<Pycp::Object*>(rhs))), nullptr);
-}
-PYCP_C_API void* PYCP_Mul(void* lhs, void* rhs){
-	PYCP_LEGACY_GUARD(return static_cast<void*>(Pycp::Mul(static_cast<Pycp::Object*>(lhs), static_cast<Pycp::Object*>(rhs))), nullptr);
-}
-PYCP_C_API void* PYCP_Div(void* lhs, void* rhs){
-	PYCP_LEGACY_GUARD(return static_cast<void*>(Pycp::Div(static_cast<Pycp::Object*>(lhs), static_cast<Pycp::Object*>(rhs))), nullptr);
-}
-PYCP_C_API void* PYCP_Pow(void* lhs, void* rhs){
-	PYCP_LEGACY_GUARD(return static_cast<void*>(Pycp::Pow(static_cast<Pycp::Object*>(lhs), static_cast<Pycp::Object*>(rhs))), nullptr);
-}
-PYCP_C_API void* PYCP_Compare(void* lhs, void* rhs, int op){
-	PYCP_LEGACY_GUARD(return static_cast<void*>(Pycp::Compare(static_cast<Pycp::Object*>(lhs), static_cast<Pycp::Object*>(rhs), op)), nullptr);
-}
-PYCP_C_API void* PYCP_Contains(void* container, void* value){
-	PYCP_LEGACY_GUARD(return static_cast<void*>(Pycp::Contains(static_cast<Pycp::Object*>(container), static_cast<Pycp::Object*>(value))), nullptr);
-}
-PYCP_C_API void* PYCP_Not(void* value){
-	PYCP_LEGACY_GUARD(return static_cast<void*>(Pycp::Not(static_cast<Pycp::Object*>(value))), nullptr);
-}
-PYCP_C_API int PYCP_IsFalse(void* v){
-	PYCP_LEGACY_GUARD(return Pycp::IsFalse(static_cast<Pycp::Object*>(v)) ? 1 : 0, 1);
-}
-PYCP_C_API void* PYCP_Call(void* callable, void** argv, std::size_t argc){
-	PYCP_LEGACY_GUARD(return static_cast<void*>(Pycp::Call(static_cast<Pycp::Object*>(callable), reinterpret_cast<Pycp::Object**>(argv), argc)), nullptr);
-}
-PYCP_C_API void* PYCP_Class_New_void(const char* name){
-	PYCP_LEGACY_GUARD(return static_cast<void*>(Pycp::Class::New(std::string(name))), nullptr);
-}
-PYCP_C_API void* PYCP_Instance_New_void(void* cls){
-	PYCP_LEGACY_GUARD(return static_cast<void*>(Pycp::Instance::New(static_cast<Pycp::Class*>(cls))), nullptr);
-}
-PYCP_C_API void PYCP_Class_AddMethod(void* cls, const char* name, void* fn){
-	PYCP_LEGACY_GUARD_VOID(Pycp::Class::AddMethod(static_cast<Pycp::Class*>(cls), std::string(name),
-	                       static_cast<Pycp::Object*>(fn)););
-}
-PYCP_C_API void* PYCP_GetAttr(void* obj, const char* name){
-	PYCP_LEGACY_GUARD(return static_cast<void*>(Pycp::GetAttr(static_cast<Pycp::Object*>(obj), std::string(name))), nullptr);
-}
-PYCP_C_API void PYCP_SetAttr(void* obj, const char* name, void* value){
-	PYCP_LEGACY_GUARD_VOID(Pycp::SetAttr(static_cast<Pycp::Object*>(obj), std::string(name),
-	              static_cast<Pycp::Object*>(value)););
-}
-PYCP_C_API void PYCP_Incref(void* obj) noexcept {
-	PYCP_LEGACY_GUARD_VOID(Pycp::Incref(static_cast<Pycp::Object*>(obj)););
-}
-PYCP_C_API void PYCP_Decref(void* obj) noexcept {
-	PYCP_LEGACY_GUARD_VOID(Pycp::Decref(static_cast<Pycp::Object*>(obj)););
-}
-PYCP_C_API void PYCP_GC_Track(void* obj) noexcept {
-	PYCP_LEGACY_GUARD_VOID(Pycp::GC::Track(static_cast<Pycp::Object*>(obj)););
-}
-PYCP_C_API void PYCP_GC_Untrack(void* obj) noexcept {
-	PYCP_LEGACY_GUARD_VOID(Pycp::GC::Untrack(static_cast<Pycp::Object*>(obj)););
-}
-PYCP_C_API void PYCP_GC_AddRoot(void* obj) noexcept {
-	PYCP_LEGACY_GUARD_VOID(Pycp::GC::AddRoot(static_cast<Pycp::Object*>(obj)););
-}
-PYCP_C_API void PYCP_GC_RemoveRoot(void* obj) noexcept {
-	PYCP_LEGACY_GUARD_VOID(Pycp::GC::RemoveRoot(static_cast<Pycp::Object*>(obj)););
-}
-PYCP_C_API void PYCP_GC_Collect() noexcept {
-	PYCP_LEGACY_GUARD_VOID(Pycp::GC::Collect(););
-}
-PYCP_C_API std::size_t PYCP_GC_LiveCount() noexcept {
-	PYCP_LEGACY_GUARD(return Pycp::GC::LiveCount();, 0);
-}
-PYCP_C_API void PYCP_Initialize() noexcept {
-	PYCP_LEGACY_GUARD_VOID(Pycp::Initialize(););
-}
-PYCP_C_API void PYCP_Finalize() noexcept {
-	PYCP_LEGACY_GUARD_VOID(Pycp::Finalize(););
-}
-
-#ifdef __cplusplus
-}
-#endif

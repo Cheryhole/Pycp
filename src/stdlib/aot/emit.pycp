@@ -13,7 +13,7 @@ from pycp import range
 import pycp
 import sstream
 import ast
-from util import cpp_string_literal, sanitize_module_name, map_has, sorted_map_keys, str_len, substr, find
+from util import cpp_string_literal, sanitize_module_name, map_has, sorted_map_keys, str_len, substr, find, list_has
 from model import node_type, node_line, stmts, function_name, expr_name
 from symbols import collect_globals, collect_stmt_targets, _import_bind_name
 from validate import validate_program
@@ -29,7 +29,7 @@ from emit_expr import emit_expr, emit_match, set_expr_deps
 from emit_stmt import emit_block, emit_stmt
 from emit_function import emit_function, emit_func_expr, flush_pending, needs_kw, set_function_deps
 from emit_class import emit_class
-from emit_import import emit_import_binding, emit_from_import, emit_import_err, import_module_expr
+from emit_import import emit_import_binding, emit_from_import, emit_import_err, import_module_expr, new_diag_var
 
 // 注入跨层回调，避免发射模块之间循环导入。
 func _emit_func_expr_delegate(ctx: Map, fn: Object, indent: String, locals_: Map) -> String {
@@ -222,8 +222,14 @@ func emit_module(ctx: Map, module_name: String, program: Object, is_entry: Boole
 	let module_guard = next_temp(ctx)
 	emitln(ctx, "        Pycp::scopes::ScopeGuard " + module_guard + "(self, g_module);")
 	emitln(ctx, "        struct __PycpModuleInitGuard { Pycp::Module*& mod_; bool ok_ = false; explicit __PycpModuleInitGuard(Pycp::Module*& m) : mod_(m) {} ~__PycpModuleInitGuard() { if (!ok_) Pycp::AbortImportPlaceholder(" + cpp_string_literal(module_name) + ", mod_); } } __pycp_init_guard(mod);")
-	emitln(ctx, "        g_pycp = " + import_module_expr(ctx, "pycp") + ";")
-	emitln(ctx, "        if (g_pycp == nullptr) throw Pycp::ImportError(\"No module named 'pycp'.\");")
+	if (list_has(ctx["static_modules"], "pycp") == False) {
+		emitln(ctx, "        std::string __pycp_diag_gpycp;")
+		emitln(ctx, "        g_pycp = " + import_module_expr(ctx, "pycp", "__pycp_diag_gpycp") + ";")
+		emitln(ctx, "        if (g_pycp == nullptr) throw Pycp::ImportError(std::string(\"No module named 'pycp'.\") + __pycp_diag_gpycp);")
+	} else {
+		emitln(ctx, "        g_pycp = " + import_module_expr(ctx, "pycp") + ";")
+		emitln(ctx, "        if (g_pycp == nullptr) throw Pycp::ImportError(\"No module named 'pycp'.\");")
+	}
 	// 编译器隐式依赖（如 fstring 的 sstream）：无源码 import 位置，集中发射。
 	for name in sorted_map_keys(ctx["imports"]) {
 		let bind = pycp.String(name)
@@ -236,9 +242,17 @@ func emit_module(ctx: Map, module_name: String, program: Object, is_entry: Boole
 		for name in sorted_map_keys(reexports) {
 			let leaf = pycp.String(reexports[pycp.String(name)])
 			let subname = module_name + "." + leaf
-			emitln(ctx, "        { Pycp::Module* __sub = " + import_module_expr(ctx, subname) + ";")
-			emit_import_err(ctx, "__sub", subname, "          ")
-			emitln(ctx, "          mod->set_variable(" + cpp_string_literal(pycp.String(name)) + ", Pycp::GetAttr(__sub, " + cpp_string_literal(pycp.String(name)) + ")); }")
+			if (list_has(ctx["static_modules"], subname) == False) {
+				let rdv = new_diag_var(ctx)
+				emitln(ctx, "        std::string " + rdv + ";")
+				emitln(ctx, "        { Pycp::Module* __sub = " + import_module_expr(ctx, subname, rdv) + ";")
+				emit_import_err(ctx, "__sub", subname, "          ", rdv)
+				emitln(ctx, "          mod->set_variable(" + cpp_string_literal(pycp.String(name)) + ", Pycp::GetAttr(__sub, " + cpp_string_literal(pycp.String(name)) + ")); }")
+			} else {
+				emitln(ctx, "        { Pycp::Module* __sub = " + import_module_expr(ctx, subname) + ";")
+				emit_import_err(ctx, "__sub", subname, "          ")
+				emitln(ctx, "          mod->set_variable(" + cpp_string_literal(pycp.String(name)) + ", Pycp::GetAttr(__sub, " + cpp_string_literal(pycp.String(name)) + ")); }")
+			}
 		}
 	}
 	// 顶层语句按源码顺序发射，import / from-import 在各自的原始位置执行。

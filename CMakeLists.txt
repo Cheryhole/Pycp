@@ -34,7 +34,7 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 option(PYCP_INSTALL_ENV "Update user PATH after install" ON)
 
 project(Pycp
-    VERSION 1.0.1
+    VERSION 1.0.0
     LANGUAGES C CXX
 )
 

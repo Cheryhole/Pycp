@@ -15,7 +15,7 @@
 //     返回截止至换行符之前的字符串（对齐 Python3 input）。
 //
 // 动态库导出入口符号 PycpModule_io（extern "C"，按模块名导出），由运行时
-// VM::load_module 经 LoadNativeModule 的 dlsym("PycpModule_io") 调用，
+// VM::load_module 经 Pycp::ImportModule 动态加载后 dlsym("PycpModule_io") 调用，
 // 返回构建好的 Module。
 // =============================================================
 

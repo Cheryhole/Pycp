@@ -69,12 +69,13 @@ for generated code and C++ embeddings. Increment it when exported function
 signatures, object-lifetime contracts, or helper entry points used by generated
 code change. Pure runtime bug fixes do not change it.
 
-Pending ABI decision: the AOT static-module import contract changed (generated
-code references `PycpModule_<name>` directly and initializes it through
-`InitStaticModule`; `RegisterAotModule` was replaced by `RegisterAotModuleReset`
-(lifecycle reset only), and `ImportModule` no longer discovers statically linked
-modules), but the version number has not been bumped yet. Regenerate static AOT
-projects built against older runtimes.
+`PYCP_ABI_VERSION = 1` records the current single contract (see the repo-root
+`ABI_CONTRACT.md`): generated static AOT code references `PycpModule_<name>`
+directly and initializes it through `InitStaticModule`; `RegisterAotModuleReset`
+handles lifecycle resets only; `ImportModule` performs dynamic imports and never
+discovers statically linked modules. Old compatibility layers (`PYCP_*` legacy C
+symbols, `RegisterAotModule`, `LoadLinkedModule`, `LoadNativeModule`) have been
+removed; regenerate older AOT projects.
 
 Installed packages provide `find_package(Pycp)` and the imported target
 `Pycp::Runtime`.

@@ -428,12 +428,11 @@ private:
 template <Module* (*InitFn)()>
 class StaticExtRef {
 public:
-	// name 非空时经 InitStaticModule 复用进程级缓存/占位/失败回滚；
-	// 为空保留旧的直接调用行为。
-	explicit StaticExtRef(const char* name = nullptr) : name_(name) {}
+	// 必须提供模块名：经 InitStaticModule 复用进程级缓存/占位/失败回滚，
+	// 与 AOT 静态模块语义一致（不允许绕过缓存的裸初始化）。
+	explicit StaticExtRef(const char* name) : name_(name) {}
 	Module* resolve() {   // 懒执行模块顶层；返回 Borrowed
-		if (name_ != nullptr) return InitStaticModule(name_, InitFn);
-		return InitFn();
+		return InitStaticModule(name_, InitFn);
 	}
 	Ref<Object> attr(const char* name) {
 		return Ref<Object>(Module::GetAttr(resolve(), name));

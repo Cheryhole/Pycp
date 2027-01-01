@@ -14,14 +14,13 @@
 namespace Pycp {
 
 // 版本号：单一事实来源，CMake 与运行时均读取此处
-constexpr const char* PYCP_VERSION = "1.0.1";
+constexpr const char* PYCP_VERSION = "1.0.0";
 
-// AOT / C++ 嵌入层 ABI 版本。新增或改变跨边界对象生命周期、导出函数签名、
-// 生成代码依赖的辅助入口时递增；纯实现修复不递增。
-// 注：当前静态模块导入契约调整（生成代码直接引用 PycpModule_<name> 并经
-// InitStaticModule 初始化、新增 RegisterAotModuleReset、移除
-// RegisterAotModule / 静态注册表动态发现）尚未计入此版本号，是否递增待定。
-constexpr uint32_t PYCP_ABI_VERSION = 2;
+// AOT / C++ 嵌入层 ABI 版本。
+// v1：当前唯一契约 —— Object-centric ABI + C API(Pycp_Result) + Interop 句柄 +
+//     静态模块直接初始化（InitStaticModule / RegisterAotModuleReset）+ 动态
+//     导入（ImportModule）。无旧版本兼容承诺；契约详见仓库根 ABI_CONTRACT.md。
+constexpr uint32_t PYCP_ABI_VERSION = 1;
 
 // =============================================================
 // 文件扩展名（源文件 / 字节码 / 生成 C++ 产物）
@@ -59,11 +58,6 @@ inline std::string SanitizeModuleName(const std::string& name) {
 constexpr const char* AOT_CPP_SUFFIX = ".gen.cpp";
 // 入口 .pycp 生成的 C++ 文件固定名（含 main 函数）
 constexpr const char* AOT_ENTRY_CPP_FILENAME = "__pycp_main.gen.cpp";
-// 静态链接模式（--static）专用：内置原生扩展的注册/链接拉入桩文件名。
-// 该文件显式引用各内置扩展的 PycpModule_<name> 并登记进运行时注册表，
-// 既让静态链接下 import 能命中，也强制链接器保留对应静态库成员。
-constexpr const char* AOT_BUILTIN_REG_CPP_FILENAME = "__pycp_builtin_reg.gen.cpp";
-
 // =============================================================
 // 字节码魔数与格式版本（单一事实来源，序列化/反序列化共享）
 // =============================================================

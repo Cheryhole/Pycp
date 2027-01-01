@@ -45,31 +45,22 @@ void copy_str(char* dst, size_t cap, const char* src) {
 	dst[cap - 1] = '\0';
 }
 
-/* 固定缓冲前缀匹配：OOM 路径下不分配 std::string。 */
-bool starts_with(const char* s, const char* prefix) {
-	if (s == nullptr || prefix == nullptr) return false;
-	while (*prefix != '\0') {
-		if (*s != *prefix) return false;
-		++s;
-		++prefix;
-	}
-	return true;
-}
-
-/* 异常类 -> 错误码。按「最具体优先」排列。 */
+/* 异常类 -> 错误码：按 C++ 异常类型 dynamic_cast 分派（不依赖消息前缀）。
+ * 「最具体优先」：FileNotFoundError/TimeoutError 派生自 IOError，需先判。 */
 PycpStatus classify(const Pycp::Exception& e) noexcept {
-	const char* w = e.what();
-	if (starts_with(w, "TypeError:")) return PYCP_ERR_TYPE;
-	if (starts_with(w, "NameError:")) return PYCP_ERR_NAME;
-	if (starts_with(w, "AttributeError:")) return PYCP_ERR_ATTRIBUTE;
-	if (starts_with(w, "ImportError:")) return PYCP_ERR_IMPORT;
-	if (starts_with(w, "SyntaxError:")) return PYCP_ERR_SYNTAX;
-	if (starts_with(w, "IOError:")) return PYCP_ERR_IO;
-	if (starts_with(w, "FileNotFoundError:")) return PYCP_ERR_FILE_NOT_FOUND;
-	if (starts_with(w, "IndexError:") || starts_with(w, "KeyError:")) return PYCP_ERR_INDEX;
-	if (starts_with(w, "ValueError:") || starts_with(w, "BytecodeError:")) return PYCP_ERR_VALUE;
-	if (starts_with(w, "MatchError:")) return PYCP_ERR_MATCH;
-	if (starts_with(w, "StopIteration:")) return PYCP_ERR_STOP_ITERATION;
+	if (dynamic_cast<const Pycp::StopIteration*>(&e) != nullptr) return PYCP_ERR_STOP_ITERATION;
+	if (dynamic_cast<const Pycp::MatchError*>(&e) != nullptr) return PYCP_ERR_MATCH;
+	if (dynamic_cast<const Pycp::FileNotFoundError*>(&e) != nullptr) return PYCP_ERR_FILE_NOT_FOUND;
+	if (dynamic_cast<const Pycp::IOError*>(&e) != nullptr) return PYCP_ERR_IO;
+	if (dynamic_cast<const Pycp::IndexError*>(&e) != nullptr) return PYCP_ERR_INDEX;
+	if (dynamic_cast<const Pycp::KeyError*>(&e) != nullptr) return PYCP_ERR_INDEX;
+	if (dynamic_cast<const Pycp::AttributeError*>(&e) != nullptr) return PYCP_ERR_ATTRIBUTE;
+	if (dynamic_cast<const Pycp::NameError*>(&e) != nullptr) return PYCP_ERR_NAME;
+	if (dynamic_cast<const Pycp::ImportError*>(&e) != nullptr) return PYCP_ERR_IMPORT;
+	if (dynamic_cast<const Pycp::TypeError*>(&e) != nullptr) return PYCP_ERR_TYPE;
+	if (dynamic_cast<const Pycp::ValueError*>(&e) != nullptr ||
+	    dynamic_cast<const Pycp::OverflowError*>(&e) != nullptr ||
+	    dynamic_cast<const Pycp::BytecodeError*>(&e) != nullptr) return PYCP_ERR_VALUE;
 	return PYCP_ERR_RUNTIME;
 }
 
@@ -309,9 +300,7 @@ Pycp_Result PycpCAPI_Call(PycpHandle callable, PycpHandle* argv, size_t argc) no
 	return guard([&]() {
 		::Pycp::Object* target = require_handle(callable);
 		check_argv(argv, argc);
-		if (::Pycp::Class* cls = dynamic_cast<::Pycp::Class*>(target)) {
-			return cls->instantiate(reinterpret_cast<::Pycp::Object**>(argv), argc);
-		}
+		/* Class / Instance / Function 的分派统一在 Pycp::Call 内完成。 */
 		return Pycp::Call(target, reinterpret_cast<Object**>(argv), argc);
 	});
 }
@@ -358,7 +347,13 @@ Pycp_Result PycpCAPI_Next(PycpHandle iterator) noexcept {
 /* ---- 模块 ---- */
 Pycp_Result PycpCAPI_ImportModule(const char* name) noexcept {
 	if (name == nullptr) return make_error(PYCP_ERR_VALUE, "ValueError", "null module name");
-	return guard([&]() { return static_cast<Object*>(Pycp::ImportModule(std::string(name))); });
+	return guard([&]() {
+		/* ImportModule 返回 Borrowed（缓存持有强引用）；Result.value 契约为
+		 * Owned，这里补一次引用，调用方以 PycpCAPI_Discard/Decref 释放。 */
+		Object* mod = Pycp::ImportModule(std::string(name));
+		if (mod != nullptr) Pycp::Incref(mod);
+		return mod;
+	});
 }
 void PycpCAPI_SetModuleSearchDir(const char* dir) noexcept {
 	if (dir == nullptr) return;
@@ -381,7 +376,12 @@ void PycpCAPI_Env_Free(PycpEnvHandle h) noexcept {
 }
 Pycp_Result PycpCAPI_Env_Lookup(PycpEnvHandle env, const char* name) noexcept {
 	if (name == nullptr) return make_error(PYCP_ERR_VALUE, "ValueError", "null variable name");
-	return guard([&]() { return Pycp::Env::Lookup(env_from(env), std::string(name)); });
+	return guard([&]() {
+		/* Env::Lookup 返回 Borrowed；同样补引用满足 Result.value = Owned。 */
+		Object* v = Pycp::Env::Lookup(env_from(env), std::string(name));
+		if (v != nullptr) Pycp::Incref(v);
+		return v;
+	});
 }
 void PycpCAPI_Env_Store(PycpEnvHandle env, const char* name, PycpHandle value) noexcept {
 	try {
@@ -391,7 +391,7 @@ void PycpCAPI_Env_Store(PycpEnvHandle env, const char* name, PycpHandle value) n
 		}
 		Pycp::Env::Store(env_from(env), std::string(name), from_handle(value));
 	} catch (...) {
-		/* void 入口与旧 PYCP_SetAttr 一致：不跨 C 边界抛异常。 */
+		/* void 入口无法返回错误：不跨 C 边界抛异常，调用方以 LastError 观察。 */
 	}
 }
 

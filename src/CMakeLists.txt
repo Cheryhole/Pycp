@@ -428,7 +428,7 @@ if(BUILD_TEST)
     )
 
     # 互操作层自测（Owned/Ref 句柄、工厂、句柄运算符、ModuleRef、kwargs）。
-    # 只链接 PycpRuntime，不依赖前端：合成模块经 RegisterAotModule 提供。
+    # 只链接 PycpRuntime，不依赖前端：合成模块经 InitStaticModule 直接初始化。
     add_executable(pycp-interop-test
         ${CMAKE_CURRENT_SOURCE_DIR}/abi/PycpInteropSelfTest.cpp
     )

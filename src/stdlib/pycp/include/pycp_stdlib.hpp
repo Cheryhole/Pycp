@@ -13,7 +13,7 @@
 //     库中的同名函数完全一致（设置被装饰对象的可见性后原样返回）。
 //
 // 动态库导出入口符号 PycpModule_pycp（extern "C"，按模块名导出），由运行时
-// VM::load_module 经 LoadNativeModule 的 dlsym("PycpModule_pycp") 调用。
+// VM::load_module 经 Pycp::ImportModule 动态加载后 dlsym("PycpModule_pycp") 调用。
 // =============================================================
 
 namespace Pycp {

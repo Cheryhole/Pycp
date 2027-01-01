@@ -2,44 +2,85 @@
 from pycp import range
 import pycp
 import sstream
-from util import cpp_string_literal, list_has, str_len, substr
+from util import cpp_string_literal, list_has, map_has, str_len, substr
 from symbols import _import_bind_name
 from emit_common import emitln, mod_cpp_id, mod_init_symbol
 
 // 生成 import 失败的 ImportError 抛出语句。用 sstream 拼接模块名（`+` 拼接
-// 对中间变量不求值，会原样输出变量名）。
-func emit_import_err(ctx: Map, cond: String, modname: String, indent: String) -> None {
+// 对中间变量不求值，会原样输出变量名）。diag_var 非空时把 ImportModule 收集
+// 的逐层候选诊断拼进错误消息（与解释器 ImportError 的排障信息一致）。
+func emit_import_err(ctx: Map, cond: String, modname: String, indent: String, diag_var: String = "") -> None {
 	let out = sstream.StringStream()
-	out << indent << "if (" << cond << " == nullptr) throw Pycp::ImportError(\"No module named '" << modname << "'.\");"
+	if (str_len(diag_var) == 0) {
+		out << indent << "if (" << cond << " == nullptr) throw Pycp::ImportError(\"No module named '" << modname << "'.\");"
+	} else {
+		out << indent << "if (" << cond << " == nullptr) throw Pycp::ImportError(std::string(\"No module named '" << modname << "'.\") + " << diag_var << ");"
+	}
 	emitln(ctx, out.str())
 }
 
 // 模块加载表达式：
 //   - 静态链接模块（AOT 计划为 static 的翻译模块 / 静态内置扩展）：
 //     直接引用其初始化符号并交给 InitStaticModule（复用进程级缓存、占位
-//     与失败回滚，无运行时模块发现）；
+//     与失败回滚，无运行时模块发现，也不产生候选诊断）；
 //   - 其余模块（shared AOT 动态库 / .pycp / .cpycp / 动态库）：ImportModule
-//     运行时动态导入。
-func import_module_expr(ctx: Map, modname: String) -> String {
+//     运行时动态导入；diag_var 非空时收集逐层候选诊断。
+func import_module_expr(ctx: Map, modname: String, diag_var: String = "") -> String {
 	if (list_has(ctx["static_modules"], modname)) {
 		return "Pycp::InitStaticModule(" + cpp_string_literal(modname) + ", &" + mod_init_symbol(modname) + ")"
 	}
-	return "Pycp::ImportModule(" + cpp_string_literal(modname) + ")"
+	if (str_len(diag_var) == 0) {
+		return "Pycp::ImportModule(" + cpp_string_literal(modname) + ")"
+	}
+	return "Pycp::ImportModule(" + cpp_string_literal(modname) + ", nullptr, &" + diag_var + ")"
+}
+
+// 每个动态导入点分配独立的诊断变量，避免同一函数作用域内的重复定义。
+func new_diag_var(ctx: Map) -> String {
+	let n = 0
+	if (map_has(ctx, "diag_n")) { n = ctx["diag_n"] }
+	ctx["diag_n"] = n + 1
+	return "__pycp_diag_" + pycp.String(n)
 }
 
 // 在源码 import 位置发射单个绑定：模块加载 + 静态指针 + 模块命名空间绑定。
 func emit_import_binding(ctx: Map, bind: String, modname: String, indent: String) -> None {
 	let root = _import_bind_name(modname)
+	// 动态导入才收集候选诊断；静态模块初始化失败直接抛错，无逐层探测。
+	let dynamic = list_has(ctx["static_modules"], modname) == False
+	let root_dynamic = list_has(ctx["static_modules"], root) == False
 	if (str_len(root) < str_len(modname) and root == bind) {
 		// `import a.b`（无别名）：先触发子模块解析/校验，再绑定根模块 `a`。
-		emitln(ctx, indent + "{ Pycp::Module* __pycp_sub = " + import_module_expr(ctx, modname) + ";")
-		emit_import_err(ctx, "__pycp_sub", modname, indent + "    ")
-		emitln(ctx, indent + "}")
-		emitln(ctx, indent + mod_cpp_id(bind) + " = " + import_module_expr(ctx, root) + ";")
-		emit_import_err(ctx, mod_cpp_id(bind), root, indent)
+		if (dynamic) {
+			let dv = new_diag_var(ctx)
+			emitln(ctx, indent + "std::string " + dv + ";")
+			emitln(ctx, indent + "{ Pycp::Module* __pycp_sub = " + import_module_expr(ctx, modname, dv) + ";")
+			emit_import_err(ctx, "__pycp_sub", modname, indent + "    ", dv)
+			emitln(ctx, indent + "}")
+		} else {
+			emitln(ctx, indent + "{ Pycp::Module* __pycp_sub = " + import_module_expr(ctx, modname) + ";")
+			emit_import_err(ctx, "__pycp_sub", modname, indent + "    ")
+			emitln(ctx, indent + "}")
+		}
+		if (root_dynamic) {
+			let rdv = new_diag_var(ctx)
+			emitln(ctx, indent + "std::string " + rdv + ";")
+			emitln(ctx, indent + mod_cpp_id(bind) + " = " + import_module_expr(ctx, root, rdv) + ";")
+			emit_import_err(ctx, mod_cpp_id(bind), root, indent, rdv)
+		} else {
+			emitln(ctx, indent + mod_cpp_id(bind) + " = " + import_module_expr(ctx, root) + ";")
+			emit_import_err(ctx, mod_cpp_id(bind), root, indent)
+		}
 	} else {
-		emitln(ctx, indent + mod_cpp_id(bind) + " = " + import_module_expr(ctx, modname) + ";")
-		emit_import_err(ctx, mod_cpp_id(bind), modname, indent)
+		if (dynamic) {
+			let dv2 = new_diag_var(ctx)
+			emitln(ctx, indent + "std::string " + dv2 + ";")
+			emitln(ctx, indent + mod_cpp_id(bind) + " = " + import_module_expr(ctx, modname, dv2) + ";")
+			emit_import_err(ctx, mod_cpp_id(bind), modname, indent, dv2)
+		} else {
+			emitln(ctx, indent + mod_cpp_id(bind) + " = " + import_module_expr(ctx, modname) + ";")
+			emit_import_err(ctx, mod_cpp_id(bind), modname, indent)
+		}
 	}
 	emitln(ctx, indent + "mod->set_variable(" + cpp_string_literal(bind) + ", " + mod_cpp_id(bind) + ");")
 }
@@ -58,10 +99,21 @@ func emit_from_import(ctx: Map, st: Object, indent: String) -> None {
 			}
 		}
 	}
-	emitln(ctx, indent + "{ Pycp::Module* __fm = " + import_module_expr(ctx, modname) + ";")
-	emit_import_err(ctx, "__fm", modname, indent + "    ")
+	if (list_has(ctx["static_modules"], modname) == False) {
+		let fdv = new_diag_var(ctx)
+		emitln(ctx, indent + "std::string " + fdv + ";")
+		emitln(ctx, indent + "{ Pycp::Module* __fm = " + import_module_expr(ctx, modname, fdv) + ";")
+		emit_import_err(ctx, "__fm", modname, indent + "    ", fdv)
 	for n in st.names {
 		emitln(ctx, indent + "    mod->set_variable(" + cpp_string_literal(pycp.String(n)) + ", Pycp::GetAttr(__fm, " + cpp_string_literal(pycp.String(n)) + "));")
 	}
 	emitln(ctx, indent + "}")
+	} else {
+		emitln(ctx, indent + "{ Pycp::Module* __fm = " + import_module_expr(ctx, modname) + ";")
+		emit_import_err(ctx, "__fm", modname, indent + "    ")
+		for n in st.names {
+			emitln(ctx, indent + "    mod->set_variable(" + cpp_string_literal(pycp.String(n)) + ", Pycp::GetAttr(__fm, " + cpp_string_literal(pycp.String(n)) + "));")
+		}
+		emitln(ctx, indent + "}")
+	}
 }
