@@ -102,6 +102,13 @@ if (!g_exe_dir_computed) {
 			p.clear();
 		}
 	}
+	// _NSGetExecutablePath 可能返回含符号链接或 ".." 的路径；规范化后
+	// 经 PATH 软链接调用 pycp 时仍能找到真实可执行文件旁的 stdlib/。
+	if (!p.empty()) {
+		std::error_code ec;
+		const std::filesystem::path canon = std::filesystem::weakly_canonical(p, ec);
+		if (!ec) p = canon.string();
+	}
 #else
 	// Linux：readlink /proc/self/exe。
 	char buf[4096];

@@ -82,11 +82,60 @@ to force cleanup).
 ## Platform responsibilities
 
 GitHub Actions runs Linux x86_64 and Windows x86_64 (UCRT64), including the
-full AOT equivalence matrix. macOS ARM64 is validated locally by the maintainer
-on Apple Silicon instead of a queued GitHub Runner; before a release candidate,
-record the commit SHA, toolchain versions, clean Release build, `tests/run.sh`,
-`tests/fixtures/object_centric/run.sh`, AOT equivalence results and standalone
-distribution run on that Mac.
+full AOT equivalence matrix. macOS ARM64 (macOS 15+) is validated locally by the
+maintainer on Apple Silicon instead of a queued GitHub Runner; before a release
+candidate, record the commit SHA, toolchain versions, clean Release build,
+`tests/run.sh`, `tests/fixtures/object_centric/run.sh`, AOT equivalence results
+and standalone distribution run on that Mac.
+
+### macOS ARM64 local acceptance
+
+```sh
+cd <repo>
+git rev-parse HEAD
+sw_vers -productVersion; uname -m
+export PATH="$(brew --prefix coreutils)/libexec/gnubin:$PATH"
+cmake --version; c++ --version; bison --version; flex --version
+
+# 1) Release build (same toolchain overrides as release.yml)
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DPYCP_INSTALL_ENV=OFF \
+  -DBISON_EXECUTABLE="$(brew --prefix bison)/bin/bison" \
+  -DFLEX_EXECUTABLE=/usr/bin/flex
+cmake --build build --parallel 3
+
+# 2) Test gates
+bash tests/run.sh
+bash tests/fixtures/object_centric/run.sh
+cmake --build build --target pycp-aot-equiv --parallel 3
+cmake --build build --target pycp-aot-equiv-release --parallel 3
+
+# 3) Standalone dist, signature and rpath checks
+codesign --verify --strict build/dist/pycp build/dist/libPycpRuntime.dylib \
+  build/dist/stdlib/*.dylib
+otool -l build/dist/pycp | grep -A2 LC_RPATH     # no build-tree absolute rpath
+TMP="$(mktemp -d)"; cp -R build/dist "$TMP/dist"
+ROOT="$PWD"
+(cd "$TMP/dist" && ./pycp "$ROOT/tests/cases/modules_stdlib.pycp" &&
+  ./pycp -m aot --help >/dev/null)
+
+# 4) Install flow (temporary prefix; PYCP_INSTALL_ENV=OFF avoids profile edits)
+INF="$(mktemp -d)"
+HOME="$INF/home" cmake --install build --prefix "$INF/prefix"
+for f in "$INF/prefix/bin/pycp" "$INF/prefix/lib/libPycpRuntime.dylib" \
+         "$INF/prefix"/bin/stdlib/*.dylib; do
+  codesign --verify --strict "$f"
+done
+"$INF/prefix/bin/pycp" "$ROOT/tests/cases/modules_stdlib.pycp"
+test -f "$INF/prefix/bin/stdlib/aot/package.mpycp"
+ls "$INF/prefix/lib"/libPycpExt_*.a
+PYCP_DIST="$INF/prefix" "$INF/prefix/bin/pycp" -m aot "$ROOT/tests/cases/aot_entry.pycp" "$INF/proj"
+cmake -S "$INF/proj" -B "$INF/proj/build" -DPYCP_DIST="$INF/prefix" -DCMAKE_BUILD_TYPE=Release
+cmake --build "$INF/proj/build" --parallel 3
+"$INF/proj/build/aot_entry"
+ln -s "$INF/prefix/bin/pycp" "$INF/pycp-link"
+(cd "$INF" && ./pycp-link "$ROOT/tests/cases/modules_stdlib.pycp")
+```
 
 Sanitizer verification is separate from the fast CI (`sanitizers.yml`, or
 locally with `-DPYCP_SANITIZE_ADDRESS=ON -DPYCP_SANITIZE_UNDEFINED=ON`).

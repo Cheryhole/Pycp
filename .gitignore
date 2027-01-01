@@ -8,6 +8,7 @@ Makefile
 .DS_Store
 simplebuild.sh
 simplebuild.bat
+simpletest.sh
 
 test.*
 *.gen.cpp

@@ -34,7 +34,7 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 option(PYCP_INSTALL_ENV "Update user PATH after install" ON)
 
 project(Pycp
-    VERSION 1.0.0
+    VERSION 1.0.1
     LANGUAGES C CXX
 )
 
@@ -191,6 +191,13 @@ get_property(PYCP_STDLIB_TARGETS GLOBAL PROPERTY PYCP_STDLIB_TARGETS)
 # 静态版 stdlib 扩展（AOT --static 模式用，收集到 dist/lib/）。
 get_property(PYCP_STDLIB_STATIC_TARGETS GLOBAL PROPERTY PYCP_STDLIB_STATIC_TARGETS)
 
+# 纯 pycp 实现的标准库包（模块文件夹：aot / argparse / typehints）。
+# 安装到 <prefix>/bin/stdlib/<包名>/，dist 收集到 dist/stdlib/<包名>/。
+set(PYCP_STDLIB_PACKAGE_DIRS
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/stdlib/aot"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/stdlib/argparse"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/stdlib/typehints")
+
 # =====================================================================
 # 可执行文件
 # ---------------------------------------------------------------------
@@ -308,6 +315,23 @@ if(PYCP_STDLIB_TARGETS)
     )
 endif()
 
+# 纯 pycp 标准库包（aot / argparse / typehints）：保持包目录层级安装到 bin/stdlib
+install(DIRECTORY ${PYCP_STDLIB_PACKAGE_DIRS}
+    DESTINATION bin/stdlib
+)
+
+# 静态版标准库扩展与 mpdecimal：供安装型 SDK 执行 AOT --compile-runtime=static
+if(BUILD_RUNTIME_STATIC AND PYCP_STDLIB_STATIC_TARGETS)
+    install(TARGETS ${PYCP_STDLIB_STATIC_TARGETS}
+        ARCHIVE DESTINATION lib
+    )
+endif()
+if(TARGET mpdec)
+    install(TARGETS mpdec
+        ARCHIVE DESTINATION lib
+    )
+endif()
+
 # AOT / 原生扩展编译所需的运行时头文件：保留组件子目录（object/ bytecode/
 # vm/ abi/），与源码分层及 dist/include 同构。
 foreach(_include_dir IN LISTS PYCP_RUNTIME_INCLUDE_DIRS)
@@ -334,6 +358,11 @@ install(FILES "${CMAKE_CURRENT_BINARY_DIR}/PycpConfig.cmake"
 install(CODE
     "set(PYCP_INSTALL_ENV \"${PYCP_INSTALL_ENV}\")\ninclude(\"${CMAKE_CURRENT_SOURCE_DIR}/cmake/PycpInstallEnv.cmake\")"
 )
+
+# macOS：install_name_tool 改写 rpath 后必须重签，否则 Apple Silicon 拒绝启动。
+if(APPLE)
+    install(SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/cmake/PycpInstallCodesign.cmake")
+endif()
 
 # =====================================================================
 # 最终产物收集（dist）
@@ -425,8 +454,13 @@ endforeach()
 # 纯 pycp 实现的标准库包（模块文件夹）-> dist/stdlib/<包名>/
 # 运行期由 GetStdlibDir() 按名查找，故必须保持包目录层级。
 # 多包以 '|' 分隔（见 cmake/PycpDist.cmake 的 pycp_dist_split）。
-set(PYCP_DIST_STDLIB_PACKAGE_DIRS
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/stdlib/aot|${CMAKE_CURRENT_SOURCE_DIR}/src/stdlib/argparse|${CMAKE_CURRENT_SOURCE_DIR}/src/stdlib/typehints")
+set(PYCP_DIST_STDLIB_PACKAGE_DIRS "")
+foreach(_pkg_dir IN LISTS PYCP_STDLIB_PACKAGE_DIRS)
+    if(NOT PYCP_DIST_STDLIB_PACKAGE_DIRS STREQUAL "")
+        string(APPEND PYCP_DIST_STDLIB_PACKAGE_DIRS "|")
+    endif()
+    string(APPEND PYCP_DIST_STDLIB_PACKAGE_DIRS "${_pkg_dir}")
+endforeach()
 
 # 收集动作由独立脚本执行（建目录 / 覆盖复制 / 路径规范化 / 缺失即报错），
 # 多值参数以 '|' 分隔，避免路径中的分号被 CMake 列表吞掉。
@@ -449,6 +483,8 @@ add_custom_target(pycp-dist ALL
         -DBUILD_INFO_TYPE=${CMAKE_BUILD_TYPE}
         -DBUILD_INFO_COMPILER=${CMAKE_CXX_COMPILER_ID}
         -DBUILD_INFO_VERSION=${PROJECT_VERSION}
+        -DTARGET_APPLE=${APPLE}
+        -DBUILD_BACKEND_DIR=${CMAKE_BINARY_DIR}/backend
         -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/PycpDist.cmake
     # 构建树同构：把纯 pycp 标准库包也放进 <build>/stdlib/，使 build/pycp
     # 与 dist/pycp 行为一致（运行期按 GetStdlibDir() = <exe 同级>/stdlib 查找

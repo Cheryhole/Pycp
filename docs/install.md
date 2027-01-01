@@ -1,7 +1,17 @@
 # Installation
 
 Pycp installs a complete SDK: the `pycp` executable, runtime libraries, native
-stdlib modules, headers, and the CMake package.
+stdlib modules, pure-Pycp stdlib packages, headers, and the CMake package.
+
+## Platform support
+
+- Linux x86_64
+- Windows x86_64 (UCRT64)
+- macOS 15 or newer on Apple Silicon (arm64)
+
+macOS builds do not pin `CMAKE_OSX_DEPLOYMENT_TARGET`; the minimum OS version in
+the Mach-O load commands follows the build host (macOS 15 in the release
+workflow). Universal binaries and x86_64 macOS are not supported.
 
 ## Build and install
 
@@ -21,6 +31,12 @@ Installed binaries use relative rpath so they work under any prefix: macOS uses
 `@loader_path` and Linux uses `$ORIGIN` (e.g. `<prefix>/bin/pycp` resolves
 `<prefix>/lib/libPycpRuntime.dylib`, and `<prefix>/bin/stdlib/*.so` resolves
 `<prefix>/lib` as well). Windows resolves the runtime DLL next to `pycp.exe`.
+
+On macOS the install step re-applies an ad-hoc code signature (`codesign --force
+--sign -`) to `pycp` and the installed `.dylib` files after CMake rewrites their
+rpath with `install_name_tool`, so Apple Silicon can launch the installed
+binaries. `build/dist` artifacts are signed at link time and have the build-tree
+rpath removed and re-signed during collection.
 
 ## Install prefix
 
@@ -65,10 +81,20 @@ cmake -S . -B build -DPYCP_INSTALL_ENV=OFF
 <prefix>/
   bin/pycp
   bin/stdlib/
-  lib/libPycpRuntime.*
+    <name>.dylib / <name>.so   native stdlib extensions
+    aot/                       pure-Pycp AOT package (pycp -m aot)
+    argparse/
+    typehints/
+  lib/libPycpRuntime.*         shared and static runtime
+  lib/libPycpExt_*.a           static native extensions (AOT --compile-runtime=static)
+  lib/libmpdec.a               static mpdecimal (AOT static)
   include/<component>/
   lib/cmake/Pycp/PycpConfig.cmake
 ```
+
+`pycp -m aot` locates the SDK root at `<prefix>` (from `<prefix>/bin/pycp`) and
+finds the pure-Pycp packages in `<prefix>/bin/stdlib`; AOT projects accept
+`-DPYCP_DIST=<prefix>` for installed SDKs.
 
 After installation, a C++ project can use:
 

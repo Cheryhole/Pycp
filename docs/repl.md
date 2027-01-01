@@ -3,7 +3,7 @@
 Running `pycp` without an input file starts the interactive interpreter:
 
 ```text
-Pycp 1.0.0 interactive mode. Press Ctrl-D to leave.
+Pycp 1.0.1 interactive mode. Press Ctrl-D to leave.
 >>> 1 + 2
 3
 ```

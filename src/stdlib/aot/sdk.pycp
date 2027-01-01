@@ -5,7 +5,7 @@ from pycp import range
 import os
 from util import str_len, substr, find, str_less
 
-let PYCP_VERSION: String = "1.0.0"
+let PYCP_VERSION: String = "1.0.1"
 
 func _static_ext_module_name(fname: String) -> String {
 	let pos = find(fname, "PycpExt_")
@@ -52,7 +52,15 @@ func validate_sdk_root(root: String) -> Map {
 	res["root"] = root
 	res["include_dir"] = os.join(root, "include")
 	res["lib_dir"] = os.join(root, "lib")
-	res["stdlib_dir"] = os.join(root, "stdlib")
+	// dist 布局为 <root>/stdlib；安装布局为 <prefix>/bin/stdlib。
+	let stdlib_dir = ""
+	for sd in [os.join(root, "stdlib"), os.join(root, "bin", "stdlib")] {
+		if (os.is_dir(sd)) {
+			stdlib_dir = sd
+			break
+		}
+	}
+	res["stdlib_dir"] = stdlib_dir
 	res["static_runtime"] = ""
 	res["static_mpdec"] = ""
 	res["root_dll"] = ""
@@ -73,8 +81,8 @@ func validate_sdk_root(root: String) -> Map {
 		res["tried"].append("missing lib/: " + root)
 		return res
 	}
-	if (os.is_dir(res["stdlib_dir"]) == False) {
-		res["tried"].append("missing stdlib/: " + root)
+	if (stdlib_dir == "") {
+		res["tried"].append("missing stdlib/ or bin/stdlib/: " + root)
 		return res
 	}
 
@@ -125,6 +133,8 @@ func locate() -> Map {
 	if (parent == ".") {
 		// 已是根目录
 	} else {
+		// 安装布局：<prefix>/bin/pycp 的 SDK 根为 <prefix>（含 lib/、include/、bin/stdlib/）。
+		cands.append(parent)
 		cands.append(os.join(parent, "dist"))
 	}
 	let env = os.getenv("PYCP_DIST")

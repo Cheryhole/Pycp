@@ -260,6 +260,44 @@ foreach(_d IN LISTS _include_dirs)
 endforeach()
 
 # =====================================================================
+# 4b. macOS：清理构建机绝对 rpath 并 ad-hoc 重签
+# ---------------------------------------------------------------------
+# CMake 会自动把构建树链接目录追加进 Mach-O 的 LC_RPATH（如
+# <build>/backend），纯复制到 dist 后仍残留。删除该绝对路径后签名失效，
+# 只对实际被 install_name_tool 改写的文件重新 ad-hoc 签名。
+# =====================================================================
+if(TARGET_APPLE AND BUILD_BACKEND_DIR)
+	foreach(_pattern
+			"${DIST_DIR}/pycp"
+			"${DIST_DIR}/*.dylib"
+			"${LIB_DIR}/*.dylib"
+			"${PYCP_DIST_STDLIB_DIR}/*.dylib")
+		file(GLOB _macho_files "${_pattern}")
+		foreach(_bin IN LISTS _macho_files)
+			if(IS_SYMLINK "${_bin}")
+				continue()
+			endif()
+			execute_process(
+				COMMAND /usr/bin/install_name_tool -delete_rpath "${BUILD_BACKEND_DIR}" "${_bin}"
+				RESULT_VARIABLE _del_rc
+				OUTPUT_QUIET
+				ERROR_QUIET
+			)
+			if(_del_rc EQUAL 0)
+				execute_process(
+					COMMAND /usr/bin/codesign --force --sign - "${_bin}"
+					RESULT_VARIABLE _sign_rc
+					ERROR_VARIABLE _sign_err
+				)
+				if(NOT _sign_rc EQUAL 0)
+					message(FATAL_ERROR "pycp-dist: codesign failed for ${_bin}: ${_sign_err}")
+				endif()
+			endif()
+		endforeach()
+	endforeach()
+endif()
+
+# =====================================================================
 # 5. 产物溯源信息
 # =====================================================================
 if(WRITE_BUILD_INFO)
