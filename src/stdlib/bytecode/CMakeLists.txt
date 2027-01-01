@@ -20,6 +20,8 @@ set(BYTECODE_HEADERS
 )
 
 add_library(PycpBuiltin_bytecode_obj OBJECT ${BYTECODE_SOURCES} ${BYTECODE_HEADERS})
+# 动态模块目标：入口 PycpModule_bytecode 经 PYCP_MODULE_EXPORT 导出（静态目标不定义）。
+target_compile_definitions(PycpBuiltin_bytecode_obj PRIVATE PYCP_BUILDING_MODULE)
 target_include_directories(PycpBuiltin_bytecode_obj PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/include

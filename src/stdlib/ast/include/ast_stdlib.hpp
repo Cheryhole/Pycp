@@ -21,6 +21,8 @@
 // 动态库导出入口符号 PycpModule_ast（extern "C"，按模块名导出）。
 // =============================================================
 
+#include "object/PycpConfig.hpp"   // PYCP_MODULE_EXPORT
+
 namespace Pycp {
 
 class Module; // 前置声明（完整定义见 runtime 的 object/PycpModule.hpp）
@@ -28,8 +30,8 @@ class Module; // 前置声明（完整定义见 runtime 的 object/PycpModule.hp
 // 本库的模块名（import ast 时匹配）。
 constexpr const char* MODULE_NAME = "ast";
 
-// 动态库入口（extern "C" 定义于 PycpAstModule.cpp）。
-extern "C" Module* PycpModule_ast();
+// 模块入口（定义于 PycpAstModule.cpp，与 PYCP_EXPORT_MODULE 共用链接约定）。
+PYCP_MODULE_EXPORT Module* PycpModule_ast();
 
 } // namespace Pycp
 

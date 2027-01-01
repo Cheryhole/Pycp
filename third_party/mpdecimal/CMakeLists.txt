@@ -29,6 +29,10 @@ target_include_directories(mpdec
     PUBLIC  ${CMAKE_CURRENT_SOURCE_DIR}/include
     PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/libmpdec)
 
+# mpdec 始终以静态库构建：PUBLIC 告知消费方（含 MSVC /MD 构建）不要按
+# mpdecimal.h 的 _DLL 分支生成 __declspec(dllimport) 引用。
+target_compile_definitions(mpdec PUBLIC PYCP_MPDEC_STATIC)
+
 if(MSVC)
     target_compile_definitions(mpdec PRIVATE CONFIG_64 ANSI _CRT_SECURE_NO_WARNINGS)
     target_compile_options(mpdec PRIVATE /W3 /wd4200 /wd4204 /wd4221)

@@ -13,6 +13,8 @@
 // VM::load_module 经 Pycp::ImportModule 动态加载后 dlsym("PycpModule_sstream") 调用。
 // =============================================================
 
+#include "object/PycpConfig.hpp"   // PYCP_MODULE_EXPORT
+
 namespace Pycp {
 
 class Module; // 前置声明（完整定义见 runtime 的 backend/include/PycpModule.hpp）
@@ -20,8 +22,8 @@ class Module; // 前置声明（完整定义见 runtime 的 backend/include/Pycp
 // 本库的模块名（import sstream 时匹配）。
 constexpr const char* MODULE_NAME = "sstream";
 
-// 动态库入口（extern "C" 定义于 PycpModule.cpp）。
-extern "C" Module* PycpModule_sstream();
+// 模块入口（定义于 PycpModule.cpp，与 PYCP_EXPORT_MODULE 共用链接约定）。
+PYCP_MODULE_EXPORT Module* PycpModule_sstream();
 
 } // namespace Pycp
 

@@ -11,8 +11,8 @@ namespace Pycp{
 // 与 Python 一致，bool 是 int 的子类，复用 Integer 的全部算术与比较虚方法。
 class PYCP_API Boolean : public Integer {
 	private:
-		static Boolean* g_true;   // 常驻 True 实例（值 1）
-		static Boolean* g_false;  // 常驻 False 实例（值 0）
+		PYCP_API_DATA static Boolean* g_true;   // 常驻 True 实例（值 1）
+		PYCP_API_DATA static Boolean* g_false;  // 常驻 False 实例（值 0）
 
 	public:
 		static Boolean* True();    // 返回常驻 True 实例

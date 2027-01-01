@@ -34,8 +34,8 @@ namespace Pycp {
 // 引用计数操作（唯一合法的引用维护入口）
 //   Incref : refcount_++（传入 nullptr 安全忽略）
 //   Decref : refcount_--；归零时递归 Decref 子引用并 delete
+// Decref 的唯一声明见 PycpObject.hpp（本头已包含，供 OwnedObject 内联析构使用）。
 PYCP_API void Incref(Object* obj);
-PYCP_API void Decref(Object* obj);
 
 namespace GC {
 

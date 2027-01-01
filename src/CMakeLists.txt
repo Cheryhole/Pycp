@@ -322,10 +322,13 @@ if(BUILD_RUNTIME_SHARED)
         target_compile_options(PycpRuntime_obj_shared PRIVATE /EHsc /utf-8)
     endif()
 
-    # MinGW 下导出 DLL 的全部符号（__declspec 未逐符号标注的也一并导出），
-    # 保证主程序与内置扩展 DLL 跨 DLL 解析所有运行时 C++ 符号。
+    # 导出 DLL 的全部符号（未逐符号标注的也一并导出），保证主程序与内置扩展
+    # DLL 跨 DLL 解析所有运行时 C++ 符号；与 PYCP_API 在 Windows 保持中性配套，
+    # 避免逐类 dllexport 带来的 C4251/C4275 及遗漏导出。
     if(MINGW)
         target_link_options(PycpRuntime_shared PRIVATE -Wl,--export-all-symbols)
+    elseif(MSVC)
+        set_target_properties(PycpRuntime_shared PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
     endif()
 
     # 动态库必须显式链接 libdl（glibc < 2.34 上 dlopen 尚未并入 libc）。
@@ -388,7 +391,15 @@ target_compile_definitions(PycpFrontend_obj PUBLIC PYCP_STATIC)
 set_target_properties(PycpFrontend_obj PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 if(MSVC)
-    target_compile_options(PycpFrontend_obj PRIVATE /W4 /EHsc /utf-8)
+    # Flex 生成的扫描器默认 #include <unistd.h>（POSIX 头，MSVC 无此文件），
+    # 且用 isatty/fileno 判断交互输入；YY_NO_UNISTD_H 跳过该包含，
+    # 其余映射到 MSVC CRT 的 <io.h> / _isatty / _fileno，并关闭 CRT 的
+    # POSIX 名弃用提示（_CRT_NONSTDC_NO_DEPRECATE）。
+    # Bison 3.8 生成的 yysymbol_name 带空 YY_ATTRIBUTE_UNUSED（MSVC 不识别
+    # GCC 属性），仅对生成代码抑制 C4505。以上均不覆盖项目源码的警告。
+    target_compile_definitions(PycpFrontend_obj PRIVATE
+        YY_NO_UNISTD_H _CRT_NONSTDC_NO_DEPRECATE isatty=_isatty fileno=_fileno)
+    target_compile_options(PycpFrontend_obj PRIVATE /FIio.h /wd4505 /W4 /EHsc /utf-8)
 else()
     # 生成解析器的 Pycperror 带未使用形参，与 pycp 目标保持同一抑制。
     target_compile_options(PycpFrontend_obj PRIVATE -Wall -Wextra -Wno-unused-parameter)

@@ -241,7 +241,9 @@ inline Object* fast_int_binary(Object* lhs, Object* rhs, IntOp op) {
 	if (!IsExact<Integer>(lhs) || !IsExact<Integer>(rhs)) return nullptr;
 	const int64_t a = static_cast<Integer*>(lhs)->get_value();
 	const int64_t b = static_cast<Integer*>(rhs)->get_value();
+#if defined(__GNUC__) || defined(__clang__)
 	int64_t r = 0;
+#endif
 	switch (op) {
 		case IntOp::ADD:
 #if defined(__GNUC__) || defined(__clang__)

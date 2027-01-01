@@ -25,6 +25,8 @@ set(PYCP_LIB_HEADERS
 
 # OBJECT 库（编译期统一，供动态库聚合）
 add_library(PycpBuiltin_pycp_obj OBJECT ${PYCP_LIB_SOURCES} ${PYCP_LIB_HEADERS})
+# 动态模块目标：入口 PycpModule_pycp 经 PYCP_MODULE_EXPORT 导出（静态目标不定义）。
+target_compile_definitions(PycpBuiltin_pycp_obj PRIVATE PYCP_BUILDING_MODULE)
 target_include_directories(PycpBuiltin_pycp_obj PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/include

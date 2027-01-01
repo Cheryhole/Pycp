@@ -141,7 +141,7 @@ class PYCP_API Function : public Object{
 };
 
 struct BuiltinFunction{
-	static Function* print;
+	PYCP_API_DATA static Function* print;
 };
 
 // 类型萃取特化：Function（可调用）。

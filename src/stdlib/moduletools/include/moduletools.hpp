@@ -34,6 +34,8 @@
 // 动态库导出入口符号 PycpModule_moduletools（extern "C"，按模块名导出）。
 // =============================================================
 
+#include "object/PycpConfig.hpp"   // PYCP_MODULE_EXPORT
+
 namespace Pycp {
 
 class Module; // 前置声明（完整定义见 backend/include/PycpModule.hpp）
@@ -41,8 +43,8 @@ class Module; // 前置声明（完整定义见 backend/include/PycpModule.hpp�
 // 本库的模块名（import moduletools 时匹配）。
 constexpr const char* MODULE_NAME = "moduletools";
 
-// 动态库入口（extern "C" 定义于 moduletools.cpp）。
-extern "C" Module* PycpModule_moduletools();
+// 模块入口（定义于 moduletools.cpp，与 PYCP_EXPORT_MODULE 共用链接约定）。
+PYCP_MODULE_EXPORT Module* PycpModule_moduletools();
 
 } // namespace Pycp
 

@@ -29,8 +29,8 @@ class Module; // 前置声明（完整定义见 runtime 的 backend/include/Pycp
 // 本库的模块名（import io 时匹配）。
 constexpr const char* MODULE_NAME = "io";
 
-// 动态库入口（extern "C" 定义于 io.cpp）。
-extern "C" Module* PycpModule_io();
+// 模块入口（定义于 io.cpp，与 PYCP_EXPORT_MODULE 共用链接约定）。
+PYCP_MODULE_EXPORT Module* PycpModule_io();
 
 } // namespace Pycp
 

@@ -153,34 +153,57 @@ constexpr const char* ANONYMOUS_CLASS    = "@anonymous"; // 匿名类内部名
 // 前缀是否添加由上述位置规则决定。
 // =============================================================
 
-// C++ 风格导出（命名空间内部，无 PYCP 前缀）
-//   Windows 下三分支：
-//     PYCP_STATIC     : 静态库（无导入/导出属性，符号自包含）
-//     PYCP_BUILD_DLL  : 构建动态库（dllexport）
-//     其他            : 消费动态库（dllimport）
+// C++ 风格符号可见性（命名空间内部，无 PYCP 前缀）
+//   Windows：PycpRuntime_shared 由 CMake WINDOWS_EXPORT_ALL_SYMBOLS 统一导出
+//   全部函数与类符号（与 MinGW 的 -Wl,--export-all-symbols 对齐）。PYCP_API
+//   保持中性，不逐类施加 dllexport/dllimport：
+//     - 不改变任何类的布局或 ABI；
+//     - STL 成员（std::string / vector / unordered_map 等）与 std::runtime_error
+//       基类不再被声明为 dll 接口类型，从根源消除 C4251 / C4275；
+//     - 避免遗漏未标注 PYCP_API 的跨 DLL 函数符号（LNK2019）。
+//   全局数据变量例外：CMake 的自动导出不能提供跨 DLL 数据引用，需显式标注。
 #ifdef _WIN32
-	#ifdef PYCP_STATIC
-		#define PYCP_API
-	#elif defined(PYCP_BUILD_DLL)
-		#define PYCP_API __declspec(dllexport)
-	#else
-		#define PYCP_API __declspec(dllimport)
-	#endif
+	#define PYCP_API
 #else
 	#define PYCP_API __attribute__((visibility("default")))
 #endif
 
-// C 语言风格导出（extern "C" 全局，保留 PYCP 前缀）
+// 跨 DLL 全局数据符号（仅 Windows 需要显式 dllexport / dllimport）
 #ifdef _WIN32
 	#ifdef PYCP_STATIC
-		#define PYCP_C_API extern "C"
+		#define PYCP_API_DATA
 	#elif defined(PYCP_BUILD_DLL)
-		#define PYCP_C_API extern "C" __declspec(dllexport)
+		#define PYCP_API_DATA __declspec(dllexport)
 	#else
-		#define PYCP_C_API extern "C" __declspec(dllimport)
+		#define PYCP_API_DATA __declspec(dllimport)
 	#endif
 #else
+	#define PYCP_API_DATA __attribute__((visibility("default")))
+#endif
+
+// C 语言风格导出（extern "C" 全局，保留 PYCP 前缀）
+#ifdef _WIN32
+	#define PYCP_C_API extern "C"
+#else
 	#define PYCP_C_API extern "C" __attribute__((visibility("default")))
+#endif
+
+// =============================================================
+// 模块初始化入口链接约定（静态模块 / 动态模块统一）
+//
+//   PycpModule_<name> 采用 extern "C" 保证符号名不改名（dlsym 与 AOT
+//   直接符号引用共用此约定）。仅当编译动态模块目标（PYCP_BUILDING_MODULE）
+//   时附加 dllexport；静态模块目标保持普通 extern "C" 符号。
+//   声明与定义必须使用同一宏，避免链接属性不一致（MSVC C2375）。
+// =============================================================
+#ifdef _WIN32
+	#ifdef PYCP_BUILDING_MODULE
+		#define PYCP_MODULE_EXPORT extern "C" __declspec(dllexport)
+	#else
+		#define PYCP_MODULE_EXPORT extern "C"
+	#endif
+#else
+	#define PYCP_MODULE_EXPORT extern "C"
 #endif
 
 } // namespace Pycp

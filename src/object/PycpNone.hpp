@@ -12,7 +12,7 @@ class PYCP_API None : public Object{
 		String* none_str_;
 
 	public:
-		static None* instance;
+		PYCP_API_DATA static None* instance;
 
 		static void Initialize();
 		static void Finalize();

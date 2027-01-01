@@ -23,6 +23,8 @@ set(OS_HEADERS
 )
 
 add_library(PycpBuiltin_os_obj OBJECT ${OS_SOURCES} ${OS_HEADERS})
+# 动态模块目标：入口 PycpModule_os 经 PYCP_MODULE_EXPORT 导出（静态目标不定义）。
+target_compile_definitions(PycpBuiltin_os_obj PRIVATE PYCP_BUILDING_MODULE)
 target_include_directories(PycpBuiltin_os_obj PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/include

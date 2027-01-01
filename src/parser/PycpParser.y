@@ -2327,7 +2327,7 @@ primary_expression: LT_INTEGER {
 
 int Pycp_parse_error_count = 0;
 
-void Pycperror(Node*& _, const char *s) {
+void Pycperror(Node*&, const char *s) {
 	// 词法错误已由 lexer 输出并停止扫描，此时 parser 因提前 EOF 触发的
 	// 语法错误是次生的，直接忽略，避免重复输出。
 	if (g_lexer_error) {

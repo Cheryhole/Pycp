@@ -60,7 +60,7 @@ extern "C" {
 #if defined (BUILD_LIBMPDEC)
   #undef IMPORTEXPORT
   #define IMPORTEXPORT __declspec(dllexport)
-#elif defined(_DLL)
+#elif defined(_MSC_VER) && defined(_DLL) && !defined(PYCP_MPDEC_STATIC)
   #undef IMPORTEXPORT
   #define IMPORTEXPORT __declspec(dllimport)
 #endif

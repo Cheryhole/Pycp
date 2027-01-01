@@ -193,7 +193,7 @@ public:
 
 // 全局「当前正在执行的模块」：VM / AOT 在执行某模块顶层前设置、后恢复。
 // 用于实现 pycp.__name__（即当前文件名称）。
-PYCP_API extern Module* current_module_;
+PYCP_API_DATA extern Module* current_module_;
 
 // 获取当前模块名（pycp.__name__ 的来源）：取 current_module_->resolve_name_value()，
 // current_module_ 为空时回退 "__main__"。返回 Owned。

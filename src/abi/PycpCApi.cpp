@@ -41,8 +41,9 @@ inline Object* from_handle(PycpHandle h) {
 void copy_str(char* dst, size_t cap, const char* src) {
 	if (cap == 0) return;
 	if (src == nullptr) { dst[0] = '\0'; return; }
-	std::strncpy(dst, src, cap - 1);
-	dst[cap - 1] = '\0';
+	size_t i = 0;
+	for (; i + 1 < cap && src[i] != '\0'; ++i) dst[i] = src[i];
+	dst[i] = '\0';
 }
 
 /* 异常类 -> 错误码：按 C++ 异常类型 dynamic_cast 分派（不依赖消息前缀）。

@@ -77,8 +77,9 @@ extern "C" {
 #if defined (BUILD_LIBMPDEC)
   #undef IMPORTEXPORT
   #define IMPORTEXPORT __declspec(dllexport)
-#elif defined(_MSC_VER) && defined(_DLL)
-  /* Pycp vendor 补丁：限定 _DLL 分支仅在 MSVC 下生效。
+#elif defined(_MSC_VER) && defined(_DLL) && !defined(PYCP_MPDEC_STATIC)
+  /* Pycp vendor 补丁：限定 _DLL 分支仅在 MSVC 下生效，且消费者通过
+     PYCP_MPDEC_STATIC 声明本仓库静态链接 mpdec 时不使用 dllimport。
      MinGW/GCC 以动态 CRT（/MD 等价）编译时同样定义 _DLL，若此处
      dllimport 会导致消费方产生 __imp_ 符号的链接错误。本仓库静态
      编译 mpdec，非 MSVC 编译器无需任何导入导出标注。 */

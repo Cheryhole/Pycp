@@ -13,7 +13,7 @@ private:
 	String* text_;
 
 public:
-	static Ellipsis* instance;
+	PYCP_API_DATA static Ellipsis* instance;
 
 	static void Initialize();
 	static void Finalize();

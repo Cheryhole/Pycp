@@ -85,30 +85,12 @@ namespace Pycp {
 // 模块入口导出宏
 // =============================================================
 
-// 导出模块入口函数签名（extern "C"，避免 name mangling）。
+// 导出模块入口函数签名：与公开头中的 PycpModule_<name> 声明共用
+// PYCP_MODULE_EXPORT（定义于 PycpConfig.hpp），保证声明与定义链接属性一致。
 // 符号名 = "PycpModule_" + name（name 拼入符号名），与运行时按导入名
-// dlsym 查找的约定一致。Windows 下需显式 __declspec(dllexport)。
-#ifdef _WIN32
-  #define PYCP_EXPORT_MODULE(name) \
-	extern "C" __declspec(dllexport) Pycp::Module* PycpModule_##name()
-#else
-  #define PYCP_EXPORT_MODULE(name) \
-	extern "C" Pycp::Module* PycpModule_##name()
-#endif
-
-// AOT 转译模块（.gen.cpp）统一使用的导出宏：把模块初始化函数
-// PycpModule_<name> 声明/定义为可被「编译为 DLL 时导出 / 编译进主程序或
-// 静态库时按普通符号链接」的形态。详见 PycpExt 历史注释语义：
-//   Windows + PYCP_BUILDING_MODULE -> dllexport；否则裸 extern "C"。
-#ifdef _WIN32
-  #ifdef PYCP_BUILDING_MODULE
-    #define PYCP_MODULE_EXPORT extern "C" __declspec(dllexport)
-  #else
-    #define PYCP_MODULE_EXPORT extern "C"
-  #endif
-#else
-  #define PYCP_MODULE_EXPORT extern "C"
-#endif
+// dlsym 查找及 AOT 静态直接引用的约定一致。
+#define PYCP_EXPORT_MODULE(name) \
+	PYCP_MODULE_EXPORT Pycp::Module* PycpModule_##name()
 
 // =============================================================
 // 参数规范框架

@@ -338,8 +338,8 @@ Object* _builtin_map_ctor(Object*, FixedList* args, Map* kwargs) {
 	if (Map* m = dynamic_cast<Map*>(src)) {
 		return m->copy_shallow();
 	}
-	if (Object* r = _map_from_keys_protocol(src)) return r;
-	if (Object* r = _map_from_pairs(src)) return r;
+	if (Object* mapped = _map_from_keys_protocol(src)) return mapped;
+	if (Object* mapped = _map_from_pairs(src)) return mapped;
 	throw TypeError("cannot convert '" + src->type_name() + "' to Map.");
 }
 

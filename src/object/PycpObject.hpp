@@ -378,8 +378,10 @@ class Integer;
 class String;
 class Class;
 
-// 引用计数操作（C-ABI 别名 PYCP_Incref/PYCP_Decref），声明于 PycpGC.hpp。
-void Decref(Object* obj);
+// Decref 的唯一声明：本头是 PycpGC.hpp 的前置依赖（不能反向 include），
+// 而 OwnedObject 的内联析构需要调用 Decref，故在此以与定义一致的 PYCP_API
+// 声明；Incref 及其余 GC 接口声明于 PycpGC.hpp，实现均在 PycpGC.cpp。
+PYCP_API void Decref(Object* obj);
 
 // 通用 Owned 对象 RAII：构造时接管一个 Owned 引用，析构自动 Decref。
 // 用于异常路径上的临时对象（属性钩子参数、视图读取结果等）。

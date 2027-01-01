@@ -2,6 +2,7 @@
 .codebuddy/
 .ignored/
 build/
+vsbuild/
 bin/
 
 Makefile

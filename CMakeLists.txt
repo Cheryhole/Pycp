@@ -63,6 +63,12 @@ if(NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE Debug)
 endif()
 
+if(MSVC)
+    # 源码含 UTF-8 中文注释；MSVC 默认按本地代码页（如 936）解析会产生 C4819，
+    # 并可能破坏注释后的语法令牌（如 PycpAstNode.hpp 的 enum class）。
+    add_compile_options(/utf-8)
+endif()
+
 # =====================================================================
 # 可选 Sanitizer 构建（独立于主 CI 的验证配置）
 #   -DPYCP_SANITIZE_ADDRESS=ON -DPYCP_SANITIZE_UNDEFINED=ON
@@ -222,6 +228,11 @@ if(WIN32)
 endif()
 
 pycp_target_warnings(pycp)
+if(MSVC)
+    # 第三方 cpp-linenoise 头文件在 MSVC 下触发 CRT 安全弃用警告（getenv/sscanf），
+    # 仅对消费该头的主程序目标关闭，不修改第三方源码。
+    target_compile_definitions(pycp PRIVATE _CRT_SECURE_NO_WARNINGS)
+endif()
 
 # =====================================================================
 # 链接 Flex 库（仅 Linux）与运行时 / 前端库

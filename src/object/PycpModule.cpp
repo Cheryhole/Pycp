@@ -122,7 +122,7 @@ Class* Module::set_type(const char* name, PycpCFunction ctor,
 }
 
 // 全局「当前正在执行的模块」：VM / AOT 在执行某模块顶层前设置、后恢复。
-Module* current_module_ = nullptr;
+PYCP_API_DATA Module* current_module_ = nullptr;
 
 // pycp.__name__ 的来源：当前文件的名称。返回 Owned。
 Object* GetCurrentModuleName() {

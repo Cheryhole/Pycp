@@ -21,6 +21,8 @@
 // VM::load_module 经 Pycp::ImportModule 动态加载后 dlsym("PycpModule_classtools") 调用。
 // =============================================================
 
+#include "object/PycpConfig.hpp"   // PYCP_MODULE_EXPORT
+
 namespace Pycp {
 
 class Module; // 前置声明（完整定义见 backend/include/PycpModule.hpp）
@@ -28,8 +30,8 @@ class Module; // 前置声明（完整定义见 backend/include/PycpModule.hpp�
 // 本库的模块名（import classtools 时匹配）。
 constexpr const char* MODULE_NAME = "classtools";
 
-// 动态库入口（extern "C" 定义于 classtools.cpp）。
-extern "C" Module* PycpModule_classtools();
+// 模块入口（定义于 classtools.cpp，与 PYCP_EXPORT_MODULE 共用链接约定）。
+PYCP_MODULE_EXPORT Module* PycpModule_classtools();
 
 } // namespace Pycp
 
