@@ -29,7 +29,7 @@ from emit_expr import emit_expr, emit_match, set_expr_deps
 from emit_stmt import emit_block, emit_stmt
 from emit_function import emit_function, emit_func_expr, flush_pending, needs_kw, set_function_deps
 from emit_class import emit_class
-from emit_import import emit_import_binding, emit_from_import, emit_import_err
+from emit_import import emit_import_binding, emit_from_import, emit_import_err, import_module_expr
 
 // 注入跨层回调，避免发射模块之间循环导入。
 func _emit_func_expr_delegate(ctx: Map, fn: Object, indent: String, locals_: Map) -> String {
@@ -162,8 +162,9 @@ func emit_top_stmt(ctx: Map, st: Object, indent: String) -> None {
 // 完整模块发射
 // ---------------------------------------------------------------------
 
-func emit_module(ctx: Map, module_name: String, program: Object, is_entry: Boolean, is_program: Boolean, known_modules: Object, is_package: Boolean, reexports: Map = #{}) -> None {
+func emit_module(ctx: Map, module_name: String, program: Object, is_entry: Boolean, is_program: Boolean, known_modules: Object, is_package: Boolean, reexports: Map = #{}, static_modules: Object = []) -> None {
 	ctx["known_modules"] = known_modules
+	ctx["static_modules"] = static_modules
 	// 两阶段：先把全部代码生成到临时流（此过程会填充常量池），
 	// 再把「头部 + 完整常量池 + 临时流」拼成最终文件。
 	let real_out = ctx["out"]
@@ -176,6 +177,14 @@ func emit_module(ctx: Map, module_name: String, program: Object, is_entry: Boole
 	emitln(ctx, "static Pycp::Module* g_self_mod = nullptr;")
 	emitln(ctx, "static bool g_self_done = false;")
 	emitln(ctx, "")
+	// 静态链接模块（AOT 静态翻译模块 / 静态内置扩展）的初始化符号前向声明：
+	// 生成代码直接引用 PycpModule_<sanitized> 并交给 InitStaticModule。
+	if (ctx["static_modules"].length() > 0) {
+		for sm in ctx["static_modules"] {
+			emitln(ctx, "extern \"C\" Pycp::Module* " + mod_init_symbol(pycp.String(sm)) + "();")
+		}
+		emitln(ctx, "")
+	}
 	for name in sorted_map_keys(ctx["imports"]) {
 		emitln(ctx, "static Pycp::Module* " + mod_cpp_id(pycp.String(name)) + " = nullptr;")
 	}
@@ -213,7 +222,7 @@ func emit_module(ctx: Map, module_name: String, program: Object, is_entry: Boole
 	let module_guard = next_temp(ctx)
 	emitln(ctx, "        Pycp::scopes::ScopeGuard " + module_guard + "(self, g_module);")
 	emitln(ctx, "        struct __PycpModuleInitGuard { Pycp::Module*& mod_; bool ok_ = false; explicit __PycpModuleInitGuard(Pycp::Module*& m) : mod_(m) {} ~__PycpModuleInitGuard() { if (!ok_) Pycp::AbortImportPlaceholder(" + cpp_string_literal(module_name) + ", mod_); } } __pycp_init_guard(mod);")
-	emitln(ctx, "        g_pycp = Pycp::ImportModule(\"pycp\");")
+	emitln(ctx, "        g_pycp = " + import_module_expr(ctx, "pycp") + ";")
 	emitln(ctx, "        if (g_pycp == nullptr) throw Pycp::ImportError(\"No module named 'pycp'.\");")
 	// 编译器隐式依赖（如 fstring 的 sstream）：无源码 import 位置，集中发射。
 	for name in sorted_map_keys(ctx["imports"]) {
@@ -227,7 +236,7 @@ func emit_module(ctx: Map, module_name: String, program: Object, is_entry: Boole
 		for name in sorted_map_keys(reexports) {
 			let leaf = pycp.String(reexports[pycp.String(name)])
 			let subname = module_name + "." + leaf
-			emitln(ctx, "        { Pycp::Module* __sub = Pycp::ImportModule(" + cpp_string_literal(subname) + ");")
+			emitln(ctx, "        { Pycp::Module* __sub = " + import_module_expr(ctx, subname) + ";")
 			emit_import_err(ctx, "__sub", subname, "          ")
 			emitln(ctx, "          mod->set_variable(" + cpp_string_literal(pycp.String(name)) + ", Pycp::GetAttr(__sub, " + cpp_string_literal(pycp.String(name)) + ")); }")
 		}
@@ -310,7 +319,7 @@ func emit_main(ctx: Map, module_name: String, is_program: Boolean) -> None {
 	// 脚本目录，使 ImportModule 第 3 层能命中同名动态库（否则 ImportModule
 	// 返回 null → 入口 set_variable(null) 抛 TypeError）。
 	emitln(ctx, "        Pycp::SetModuleSearchDir(Pycp::GetExeDir());")
-	emitln(ctx, "        Pycp::RegisterAotModule(" + cpp_string_literal(pycp.String(module_name)) + ", &" + mod_init_symbol(module_name) + ", &" + mod_init_symbol(module_name) + "_Reset);")
+	emitln(ctx, "        Pycp::RegisterAotModuleReset(" + cpp_string_literal(pycp.String(module_name)) + ", &" + mod_init_symbol(module_name) + "_Reset);")
 	emitln(ctx, "        Pycp::Module* entry_mod = " + mod_init_symbol(module_name) + "();")
 	if (is_program == True) {
 		emitln(ctx, "        Pycp::Object* entry_fn = Pycp::GetAttr(entry_mod, \"main\");")
@@ -404,7 +413,7 @@ func prescan_program(ctx: Map, program: Object) -> None {
 	}
 }
 
-func emit_one_module(name: String, source_path: String, program: Object, is_entry: Boolean, is_program: Boolean, known_modules: Object, is_package: Boolean, reexports: Map = #{}, mode: String = "release") -> String {
+func emit_one_module(name: String, source_path: String, program: Object, is_entry: Boolean, is_program: Boolean, known_modules: Object, is_package: Boolean, reexports: Map = #{}, static_modules: Object = [], mode: String = "release") -> String {
 	validate_program(program, source_path)
 	let globals_ = collect_globals(program)
 	let ctx = new_ctx(pycp.String(name), pycp.String(source_path), globals_, mode)
@@ -451,6 +460,6 @@ func emit_one_module(name: String, source_path: String, program: Object, is_entr
 	if (ctx["fn_counter"] < ctx["func_names"].length()) {
 		ctx["fn_counter"] = ctx["func_names"].length()
 	}
-	emit_module(ctx, pycp.String(name), program, is_entry, is_program, known_modules, is_package, reexports)
+	emit_module(ctx, pycp.String(name), program, is_entry, is_program, known_modules, is_package, reexports, static_modules)
 	return ctx["out"].str()
 }

@@ -273,7 +273,7 @@ Module* call_module_init(NativeModuleInitFn init, const std::string& symbol,
 // 从确定的动态库路径加载模块（dlopen + 解析入口 + 调用 + 记录句柄）。
 // 调用方须先确认 path 存在。失败时已关闭句柄，不残留。
 Module* load_native_from_path(const std::string& path, const std::string& name) {
-	// 与 AOT 生成端同源 sanitize（说明见 LoadLinkedModule）。
+	// 与 AOT 生成端同源 sanitize（说明见 PycpConfig.hpp SanitizeModuleName）。
 	const std::string entry_symbol =
 		std::string(Pycp::AOT_MODULE_INIT_PREFIX) + Pycp::SanitizeModuleName(name);
 
@@ -331,31 +331,6 @@ Module* load_native_from_path(const std::string& path, const std::string& name) 
 	}
 
 	return mod;
-}
-
-Module* LoadLinkedModule(const std::string& name) {
-	// 与 AOT 生成端（module_init_symbol）同源 sanitize：
-	// 包内子模块名含 '.'（pkg.obj_a），而 C 标识符不允许点号。
-	const std::string entry_symbol =
-		std::string(Pycp::AOT_MODULE_INIT_PREFIX) + Pycp::SanitizeModuleName(name);
-
-	NativeModuleInitFn init = nullptr;
-#if defined(_WIN32)
-	// 主程序模块自身导出的符号（GetModuleHandle(NULL) 取 exe 句柄）。
-	init = reinterpret_cast<NativeModuleInitFn>(
-		reinterpret_cast<void*>(
-			GetProcAddress(GetModuleHandleA(nullptr), entry_symbol.c_str())));
-#else
-	// RTLD_DEFAULT：在整个进程的全局符号表中查找。
-	// 注：以 RTLD_LOCAL 加载的 stdlib 扩展（io.so 等）不进全局符号表，
-	// 不会在此误命中；仅「明确链接进主程序」的模块才会被找到。
-	init = reinterpret_cast<NativeModuleInitFn>(dlsym(RTLD_DEFAULT, entry_symbol.c_str()));
-#endif
-	if (init == nullptr) return nullptr;
-
-	// 符号存在即表明明确的链接意图。入口返回 nullptr 时直接抛错、不静默
-	// 下探，否则「静态库成员被链接器丢弃」会退化为难以排查的 ImportError。
-	return call_module_init(init, entry_symbol, "linked symbol");
 }
 
 // 模块名 -> 目录相对路径：点号全名（包内子模块 pkg.obj_a）映射为目录层级

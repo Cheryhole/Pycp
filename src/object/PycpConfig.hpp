@@ -18,6 +18,9 @@ constexpr const char* PYCP_VERSION = "1.0.1";
 
 // AOT / C++ 嵌入层 ABI 版本。新增或改变跨边界对象生命周期、导出函数签名、
 // 生成代码依赖的辅助入口时递增；纯实现修复不递增。
+// 注：当前静态模块导入契约调整（生成代码直接引用 PycpModule_<name> 并经
+// InitStaticModule 初始化、新增 RegisterAotModuleReset、移除
+// RegisterAotModule / 静态注册表动态发现）尚未计入此版本号，是否递增待定。
 constexpr uint32_t PYCP_ABI_VERSION = 2;
 
 // =============================================================
@@ -82,9 +85,9 @@ constexpr uint16_t BYTECODE_VERSION_MINOR = 5;
 // =============================================================
 // AOT 生成符号前缀（跨模块链接约定）
 // =============================================================
-// 模块初始化函数前缀（AOT 生成的 .pycp 子模块入口符号为 PycpModule_<name>，
-// 无哈希、按模块名唯一）。Pycp::ImportModule 经 dlsym(RTLD_DEFAULT,
-// "PycpModule_<name>") 链接，使解释器与 AOT 共用统一导入入口。
+// 模块初始化函数前缀：静态模块入口符号为 PycpModule_<sanitized-name>，
+// 无哈希、按模块名唯一。AOT 生成代码对静态模块直接引用该符号并经
+// InitStaticModule() 初始化；动态库仍由 ImportModule 加载后 dlsym 该符号。
 constexpr const char* AOT_MODULE_INIT_PREFIX = "PycpModule_"; // 模块初始化函数前缀
 constexpr const char* AOT_FN_PREFIX          = "pycp_fn_";      // 代码对象翻译函数前缀
 constexpr const char* AOT_ENTRY_FN_NAME      = "pycp_main";     // 入口函数名

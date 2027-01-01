@@ -12,8 +12,10 @@
 // 返回一个已构建好的 Module（Owned，refcount_=1），其命名空间
 // 内可放置 Function（复用 PycpCFunction 签名）等对象。
 //
-// 加载链：VM::load_module 经 Pycp::ImportModule 统一编排，在 registry_
-// （.pycp 依赖）之前完成「进程内符号 / stdlib / cwd / 脚本目录」的查找。
+// 加载链：VM::load_module 经 Pycp::ImportModule 统一编排动态导入
+// （cwd / 脚本目录 / stdlib 中的源码、字节码与动态库），在 registry_
+// （VM 编译期收集的 .pycp 依赖）之前完成；静态链接模块由 AOT 生成代码
+// 直接调用初始化函数（InitStaticModule），不参与动态查找。
 // =============================================================
 
 #include "object/PycpObject.hpp"
@@ -46,8 +48,8 @@ PYCP_API const std::string& GetStdlibDir();
 // =============================================================
 // 模块查找原语
 //
-// ImportModule 按「进程内符号 -> exe 目录/stdlib -> cwd -> 脚本目录」
-// 的顺序编排下列原语，每个原语只负责单一来源的探测。
+// ImportModule 按「缓存 -> cwd -> 脚本目录 -> 可执行文件目录/stdlib」的
+// 顺序编排下列原语，每个原语只负责单一来源的动态模块探测。
 // =============================================================
 
 // .pycp 源码模块编译器钩子：源码路径 -> 字节码 Module。
@@ -148,14 +150,6 @@ void SetArgv(const std::vector<std::string>& args);
 
 // 返回注入的参数列表（只读引用；未注入时为空 vector）。
 const std::vector<std::string>& GetArgv();
-
-// 第 1 层（前）：在当前进程已加载的全局符号表中查找 PycpModule_<name>。
-//   Linux/macOS : dlsym(RTLD_DEFAULT, ...)
-//   Windows     : GetModuleHandle(NULL) + GetProcAddress（仅主程序模块）
-// 未找到返回 nullptr（属正常，交由后续层级继续）。
-// 找到但入口返回 nullptr 时抛 ImportError——符号存在即表明明确的链接
-// 意图，静默下探会掩盖「静态库成员被链接器丢弃」这类问题。
-Module* LoadLinkedModule(const std::string& name);
 
 // 单目录探测原语：仅在 dir 指定的单一目录下查找模块，不跨目录回退。
 //   dir 为空时表示当前工作目录。

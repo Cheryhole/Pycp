@@ -11,8 +11,8 @@ Pycp 1.0.1 interactive mode. Press Ctrl-D to leave.
 ## Behavior
 
 - Each submitted statement is compiled and executed immediately.
-- Modules are looked up in-process/AOT registry, current directory, script
-  directory, then `<exe>/stdlib`.
+- Dynamic modules are looked up in the module cache, current directory, script
+  directory, then `<exe>/stdlib`; AOT static modules are initialized directly.
 - `import` binds a module in the current REPL scope; program packages cannot be
   imported, and library packages cannot be run with `-m`.
 - Diagnostics use the standard Python-like source/line/caret form when source is

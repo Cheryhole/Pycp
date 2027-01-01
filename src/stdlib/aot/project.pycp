@@ -203,14 +203,10 @@ func emit_cmake(spec: Map) -> String {
 	}
 	txt << ")\n\n"
 
-	for mt in mod_static {
-		let cl = closure[pycp.String(mt["name"])]
-		if (cl.length() > 0) {
-			txt << "target_link_libraries(" << module_target(pycp.String(mt["name"])) << " PUBLIC\n"
-			for n in cl { txt << "    " << module_target(pycp.String(n)) << "\n" }
-			txt << ")\n"
-		}
-	}
+	// 静态翻译模块之间不建立 target_link_libraries 依赖：静态模块的完整
+	// 闭包已由最终 exe / 各 shared 模块显式链接；若按模块添加 PUBLIC 依赖，
+	// 两个静态模块互相 import（A<->B）会形成 CMake target 循环依赖而在生成
+	// 阶段报 "links to itself"。符号仍由最终链接目标的闭包归档顺序解析。
 	// macOS dyld 不展开 Linux 的 $ORIGIN，需按平台选择 @loader_path / $ORIGIN。
 	txt << "if(APPLE)\n"
 	txt << "    set(PYCP_RPATH_ORIGIN \"@loader_path\")\n"

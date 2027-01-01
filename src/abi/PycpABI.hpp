@@ -171,31 +171,31 @@ PYCP_API Map* NewKwargs();
 PYCP_API void KwargsSet(Map* kwargs, Object* name, Object* value);
 
 // =============================================================
-// 模块导入（类似 CPython 的 PyImport_ImportModule）
+// 模块导入（动态模块导入，类似 CPython 的 PyImport_ImportModule）
 // =============================================================
 //
-// 按模块名加载并返回 Pycp::Module*（Borrowed，不增引用；调用方负责
-// 视需要 Incref）。查找顺序（命中即终止，不再下探）：
+// 按模块名从运行时动态来源加载并返回 Pycp::Module*（Borrowed，不增引用；
+// 调用方负责视需要 Incref）。只处理：
+//   .pycp 源码、.cpycp 字节码、模块文件夹（package.mpycp）、动态库。
+// 静态链接模块（AOT 静态翻译模块 / 静态内置扩展）【不】通过本函数查找或
+// 初始化，由生成代码直接调用 PycpModule_<name>（见 InitStaticModule）。
 //
-//   0) 进程级缓存（跨 VM 实例、跨 AOT 调用共享）
-//   1) 进程内符号：dlsym(RTLD_DEFAULT, "PycpModule_<name>")；
-//      未找到再查 AOT 静态注册表（RegisterAotModule 登记）
-//   2) 当前工作目录（cwd）
-//   3) 脚本所在目录（SetModuleSearchDir 设置；为 "." 时与 cwd 重合而跳过）
-//   4) 可执行文件所在目录的 stdlib/
+// 查找顺序（命中即终止，不再下探）：
 //
-// 文件系统层（2/3/4）采用「本地优先」：离用户最近的候选先探测，故本地
-// 同名模块（含源码）优先于 stdlib/ 下的内置扩展。每个目录内部均按
-// 「.pycp 源码 → 同名动态库 <name>.so」探测：源码优先使"改源码即生效"，
-// 也允许在 stdlib/ 下放置与内置扩展同名的 .pycp 来覆盖它（与 Python
-// 的「扩展模块优先」相反，是 Pycp 的刻意选择）。
+//   0) 进程级缓存（跨 VM 实例、跨 AOT 调用共享；含初始化中的占位模块）
+//   1) 当前工作目录（cwd）
+//   2) 脚本所在目录（SetModuleSearchDir 设置；为 "." 时与 cwd 重合而跳过）
+//   3) 可执行文件所在目录的 stdlib/
+//   4) 子模块回退：`a.b` 先导入父模块 `a`，再取其同名模块成员
+//
+// 文件系统层采用「本地优先」：离用户最近的候选先探测，故本地同名模块
+// （含源码）优先于 stdlib/ 下的内置扩展。每个目录内部依次探测
+// 「包目录 → .pycp 源码 → .cpycp 字节码 → 同名动态库」：源码优先使
+// "改源码即生效"，也允许在 stdlib/ 下放置与内置扩展同名的 .pycp 来覆盖它。
 //
 // .pycp 源码需宿主经 SetSourceModuleCompiler 注册编译器钩子，未注册时
 // 该候选形式自动禁用（AOT 生成的独立程序仅识别动态库），这正是「转译
 // 产物不能调用未转译源码」的实现基础。
-//
-// 第 1 层命中符号但初始化返回 nullptr 时抛 ImportError：符号存在即表明
-// 明确的链接意图，静默下探会掩盖「静态库成员被链接器丢弃」这类问题。
 //
 // 已知限制：进程级缓存不按 mtime/内容哈希失效，故同一进程内修改 .pycp
 // 源码不会重新加载（重启进程后生效）。
@@ -209,8 +209,7 @@ PYCP_API void KwargsSet(Map* kwargs, Object* name, Object* value);
 //                                       仍无则抛出 ImportError
 //
 // out_source / diagnostics / out_source_is_package 默认 nullptr，保证 AOT
-// 已生成的 ImportModule(dep) 调用点零改动（存量 .gen.cpp 无需重新生成即可
-// 编译）。
+// 已生成的 ImportModule(dep) 动态导入调用点零改动。
 // out_source_is_package：命中形式是否为模块文件夹清单（VM 据此标记包模块）。
 // diagnostics 非空时，逐层记录未命中的候选目录，供调用方拼进 ImportError。
 //
@@ -222,33 +221,45 @@ PYCP_API Module* ImportModule(const std::string& name,
                               std::string* diagnostics = nullptr,
                               bool* out_source_is_package = nullptr);
 
-// 设置脚本所在目录（第 3 层的第二个候选目录），进程级。
+// 设置脚本所在目录（第 2 层的第二个候选目录），进程级。
 // 解释器在 VM 构造时按入口文件路径设置；AOT 生成的独立程序无需设置。
 PYCP_API void SetModuleSearchDir(const std::string& dir);
 
-// AOT 编译的 .pycp 子模块在生成的 .cpp 静态初始化阶段，把自己的初始化函数
-// 指针登记进进程级注册表。ImportModule 据此「直接调用」对应 PycpModule_<name>
-// （对标「直接调用 PycpModule_Initialize」），不依赖 dlsym/符号导出。
-//   name : 模块名（与 ImportModule 的 name 一致，无哈希）
-//   init : 形如 Pycp::Module* (*)() 的初始化函数（返回模块对象，懒执行顶层）
+// AOT 静态模块初始化 ABI（统一签名）：
+//   extern "C" Pycp::Module* PycpModule_<sanitized_name>();
+// AOT 生成代码对静态链接模块在编译期直接引用该函数符号，并调用
+// InitStaticModule() 完成初始化；不经过 ImportModule / 注册表 / dlsym /
+// 文件系统查找。
 using AotModuleInitFn = Module* (*)();
-// 可选重置回调：Runtime Finalize 时复位生成模块内的静态状态，
-// 使 Finalize → Initialize 后可重新执行模块顶层。
+// 重置回调：Runtime Finalize 时复位生成模块内的静态状态，使
+// Finalize → Initialize 后可重新执行模块顶层。
 using AotModuleResetFn = void (*)();
-PYCP_API void RegisterAotModule(const std::string& name, AotModuleInitFn init);
-PYCP_API void RegisterAotModule(const std::string& name, AotModuleInitFn init,
-                                AotModuleResetFn reset);
+
+// 直接初始化一个已静态链接的模块（无任何发现/搜索逻辑）：
+//   - 先查进程级缓存：已初始化或正在初始化的占位模块直接返回（保持重复
+//     导入与循环导入语义）；
+//   - 未命中时先发布占位模块（Initializing），再调用 init()；
+//   - 成功后以返回模块确认缓存（Initialized）；失败时按名移除缓存项并
+//     释放引用（回滚到 Uninitialized，允许重试），不保留半初始化模块。
+// 参数 init 必须是编译期确定的 PycpModule_<name> 函数地址。
+PYCP_API Module* InitStaticModule(const std::string& name, AotModuleInitFn init);
+
+// 注册 AOT 生成模块的 Reset 回调（仅生命周期管理，不承担模块查找/导入）。
+// 生成的 __pycp_modules_reg.gen.cpp / __pycp_main.gen.cpp 在静态初始化
+// 阶段登记；ImportCache_Finalize 时逐个调用。
+PYCP_API void RegisterAotModuleReset(const std::string& name,
+                                     AotModuleResetFn reset);
 
 // 进程级模块缓存的占位发布与生命周期管理（进程级模块名唯一）：
-//   - GetOrCreateImportPlaceholder：在执行依赖导入前发布正在初始化的模块对象，
-//     供 AOT 循环导入命中，避免无限递归；返回 Borrowed 缓存指针。
+//   - GetOrCreateImportPlaceholder：在执行依赖导入前发布正在初始化的模块对象
+//     （缓存状态 Initializing），供循环导入命中，避免无限递归；返回 Borrowed。
 //     缓存项由 GC::RootHandle 独占一份强引用（Incref + AddRoot），
 //     创建时的初始 Owned 引用由函数内部释放。
-//   - FinalizeImportPlaceholder：初始化成功后确认缓存绑定（幂等，Borrowed）。
-//   - AbortImportPlaceholder：初始化失败时移除缓存项，由 RootHandle 自动
-//     解除 Root 并释放引用。
-//   - ImportCache_Finalize：Runtime 关闭时清理全部缓存模块，必须在
-//     GC::Collect 之前、NativeExt_Finalize 之前调用。
+//   - FinalizeImportPlaceholder：初始化成功后确认缓存绑定（Initialized，幂等）。
+//   - AbortImportPlaceholder：初始化失败时移除缓存项（回到 Uninitialized），
+//     由 RootHandle 自动解除 Root 并释放引用。
+//   - ImportCache_Finalize：Runtime 关闭时清理全部缓存模块并调用 AOT Reset
+//     回调，必须在 GC::Collect 之前、NativeExt_Finalize 之前调用。
 PYCP_API Module* GetOrCreateImportPlaceholder(const std::string& name);
 PYCP_API void FinalizeImportPlaceholder(const std::string& name, Module* mod);
 PYCP_API void AbortImportPlaceholder(const std::string& name, Module* mod);

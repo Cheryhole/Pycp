@@ -428,7 +428,13 @@ private:
 template <Module* (*InitFn)()>
 class StaticExtRef {
 public:
-	Module* resolve() { return InitFn(); }   // 懒执行模块顶层；返回 Borrowed
+	// name 非空时经 InitStaticModule 复用进程级缓存/占位/失败回滚；
+	// 为空保留旧的直接调用行为。
+	explicit StaticExtRef(const char* name = nullptr) : name_(name) {}
+	Module* resolve() {   // 懒执行模块顶层；返回 Borrowed
+		if (name_ != nullptr) return InitStaticModule(name_, InitFn);
+		return InitFn();
+	}
 	Ref<Object> attr(const char* name) {
 		return Ref<Object>(Module::GetAttr(resolve(), name));
 	}
@@ -445,7 +451,7 @@ public:
 		return Owned<Object>(CallKw(fn.get(), argv.data(), argc, kwargs));
 	}
 private:
-	Module* mod_ = nullptr;
+	const char* name_ = nullptr;
 };
 
 // =============================================================
@@ -467,7 +473,7 @@ private:
 //   需保证 extern "C" Pycp::Module* PycpModule_<mod>(); 已声明且该扩展被静态链入。
 #define PYCP_IMPORT_STATIC(mod)                                     \
 	extern "C" Pycp::Module* PycpModule_##mod();                    \
-	static ::Pycp::StaticExtRef<&PycpModule_##mod> mod##_static
+	static ::Pycp::StaticExtRef<&PycpModule_##mod> mod##_static(#mod)
 
 } // namespace Pycp
 

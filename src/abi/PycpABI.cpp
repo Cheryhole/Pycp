@@ -741,17 +741,19 @@ void Env::ReleaseFrame(BC::Environment* env) {
 // =============================================================
 // 模块导入（类似 CPython 的 PyImport_ImportModule）
 // =============================================================
-// AOT 编译的 .pycp 子模块注册表
-//   frontend AOT 在生成的 .cpp 中，于文件作用域（静态初始化阶段，main
-//   之前）把各模块初始化函数指针登记进此表；ImportModule 据此「直接调用」
-//   对应 PycpModule_<name>（对标用户要求的「直接调用 PycpModule_Initialize」），
-//   不依赖 dlsym 与符号导出（避免主可执行文件动态符号表不可见的问题）。
+// 职责边界：
+//   * ImportModule() 只负责运行时动态导入（.pycp / .cpycp / 动态库）与
+//     进程级模块对象缓存；不查找、不调用静态链接模块。
+//   * AOT 静态模块由生成代码在编译期显式引用 PycpModule_<name>，通过
+//     InitStaticModule() 直接调用初始化函数；该入口只管理缓存 / 占位 /
+//     初始化状态与失败回滚，不做任何模块发现或文件系统探测。
+//   * 模块初始化状态由缓存项表达：
+//       缓存缺失                      -> Uninitialized（失败回滚后同样回到此状态，可重试）
+//       缓存项为占位模块              -> Initializing
+//       缓存项为初始化完成模块        -> Initialized
+//     失败时移除缓存项并释放 RootHandle 强引用，不保留半初始化模块。
 // =============================================================
 namespace {
-struct AotModuleEntry {
-	AotModuleInitFn init = nullptr;
-	AotModuleResetFn reset = nullptr;
-};
 
 // 模块缓存：每个条目由 GC::RootHandle 独占一份强引用（Incref + AddRoot），
 // 擦除或 ImportCache_Finalize 时自动 RemoveRoot + Decref，避免手工配对失衡。
@@ -789,7 +791,9 @@ struct RuntimeContext {
 	// 进程级单例故意不参与静态析构：若宿主在异常路径跳过 Pycp::Finalize()，
 	// 静态析构顺序可能早于 GC 表销毁；显式清理统一由 ImportCache_Finalize 完成。
 	ImportCache imports;
-	std::map<std::string, AotModuleEntry> aot_modules;
+	// AOT 静态模块的 Reset 回调（仅生命周期管理：Finalize 时复位生成模块的
+	// g_self_done 等静态状态；不参与模块查找/导入发现）。
+	std::map<std::string, AotModuleResetFn> aot_resets;
 	std::string module_search_dir;
 	std::mutex search_dir_mutex;
 };
@@ -825,13 +829,40 @@ Module* call_aot_init(AotModuleInitFn init, const std::string& name) {
 }
 } // anonymous namespace
 
-void RegisterAotModule(const std::string& name, AotModuleInitFn init) {
-	RegisterAotModule(name, init, nullptr);
+void RegisterAotModuleReset(const std::string& name, AotModuleResetFn reset) {
+	if (reset == nullptr) {
+		runtime_ctx().aot_resets.erase(name);
+		return;
+	}
+	runtime_ctx().aot_resets[name] = reset;
 }
 
-void RegisterAotModule(const std::string& name, AotModuleInitFn init,
-                       AotModuleResetFn reset) {
-	runtime_ctx().aot_modules[name] = AotModuleEntry{init, reset};
+// 静态链接模块的唯一初始化入口（AOT 生成代码直接传入编译期确定的初始化
+// 函数地址，不经过模块发现/搜索）。复用进程级缓存与占位发布机制：
+//   - 已在缓存（含正在初始化的占位对象）直接返回，保证重复导入与循环导入
+//     与 VM 语义一致；
+//   - 初始化失败时按名移除缓存项（内部 guard 已移除时幂等），允许后续重试；
+//   - 不查询 AOT 注册表、不做 dlsym、不探测文件系统。
+Module* InitStaticModule(const std::string& name, AotModuleInitFn init) {
+	if (init == nullptr) {
+		throw ImportError("static module '" + name +
+		                  "' has no initialization function.");
+	}
+	ImportCache& imports = runtime_ctx().imports;
+	if (Module* cached = imports.get(name)) return cached;
+	Module* placeholder = GetOrCreateImportPlaceholder(name);
+	(void)placeholder;
+	try {
+		Module* mod = call_aot_init(init, name);
+		FinalizeImportPlaceholder(name, mod);
+		Module* cached = imports.get(name);
+		return cached != nullptr ? cached : mod;
+	} catch (...) {
+		// 按名擦除（nullptr 匹配任意模块）：生成模块内部 guard 可能已先移除
+		// 占位项并释放对象，不能再用可能悬空的 placeholder 指针比较。
+		imports.erase(name, nullptr);
+		throw;
+	}
 }
 
 void SetModuleSearchDir(const std::string& dir) {
@@ -870,8 +901,8 @@ void ImportCache_Finalize() {
 	// 复位 AOT 生成模块的静态状态（done / mod / 常量池），使其可在
 	// Finalize → Initialize 后重新执行顶层；必须早于 GC::Collect 与
 	// NativeExt_Finalize（由 PycpManager::Finalize 的调用顺序保证）。
-	for (const auto& kv : ctx.aot_modules) {
-		if (kv.second.reset != nullptr) kv.second.reset();
+	for (const auto& kv : ctx.aot_resets) {
+		if (kv.second != nullptr) kv.second();
 	}
 }
 
@@ -961,15 +992,17 @@ bool ExceptionMatchesTypePath(const Exception& e, const std::string& path) {
 }
 
 // =============================================================
-//  ①进程内符号 / 静态注册表 → ②cwd → ③脚本目录 → ④exe 目录/stdlib。
+//  缓存 → ①cwd → ②脚本目录 → ③exe 目录/stdlib → ④子模块回退。
 //
-// 顺序要点（「本地优先」）：文件系统层面离用户最近的候选先探测——
-// cwd 与脚本目录排在 exe 目录的 stdlib/ 之前，故本地同名模块（含源码）
-// 可覆盖内置扩展；每个目录内部按「.pycp 源码 → 同名动态库」尝试。
+// 顺序要点（「本地优先」）：仅动态导入，不查找静态模块——缓存之后依次
+// 探测 cwd、脚本目录、exe 目录/stdlib/；离用户最近的候选先探测，故本地
+// 同名模块（含源码）可覆盖内置扩展；每个目录内部按「包 → .pycp → .cpycp
+// → 同名动态库」尝试。
 //
 // 全部未命中返回 nullptr（out_source 亦为空），调用方回退到自身机制
-// （如 VM::load_module 的 registry 路径）并抛出 ImportError。
+// （如 VM::load_module 的源码 registry 路径）并抛出 ImportError。
 // diagnostics 非空时，逐层记录未命中的候选，供 ImportError 展示。
+// 静态链接模块不参与此查找（见 InitStaticModule）。
 // =============================================================
 Module* ImportModule(const std::string& name, BC::Module** out_source,
                      std::string* diagnostics, bool* out_source_is_package) {
@@ -1020,43 +1053,16 @@ Module* ImportModule(const std::string& name, BC::Module** out_source,
 		return Probe::kMiss;
 	};
 
-	// ---- ① 进程内符号 / 静态注册表（不探测文件系统）----
-	// 两级同层兜底，缺一不可：
-	//   dlsym(RTLD_DEFAULT) 覆盖经 -rdynamic 动态链接进主程序的模块；
-	//   静态注册表        覆盖主程序符号不可见（AOT 生成的 exe 默认无
-	//                     -rdynamic）与静态库链接的场景。
-	Module* m = LoadLinkedModule(name);
-	if (m == nullptr) {
-		const auto& aot_mods = runtime_ctx().aot_modules;
-		auto ait = aot_mods.find(name);
-		if (ait != aot_mods.end()) {
-			// 先发布占位模块，再执行初始化：A→B→A 循环导入时第二次
-			// ImportModule(name) 命中占位对象，避免无限递归。
-			Module* placeholder = GetOrCreateImportPlaceholder(name);
-			try {
-				m = call_aot_init(ait->second.init, name);
-			} catch (...) {
-				AbortImportPlaceholder(name, placeholder);
-				throw;
-			}
-			FinalizeImportPlaceholder(name, m);
-			return m; // AOT init 已通过占位路径登记缓存，返回 Borrowed
-		}
-	}
-	if (m != nullptr) return cached(m);
-	if (diagnostics != nullptr) {
-		*diagnostics += "\n  - in-process symbol / static registry: " +
-		                std::string(AOT_MODULE_INIT_PREFIX) + name +
-		                " not found (not statically linked into this binary)";
-	}
+	// 动态导入仅探测文件系统（包 / .pycp / .cpycp / 动态库）；静态链接模块
+	// 由 AOT 生成代码直接调用其初始化函数，不在此查找。
 
-	// ---- ② 当前工作目录 ----
+	// ---- ① 当前工作目录 ----
 	Module* hit = nullptr;
 	if (probe_dir(std::string(), "current working directory", &hit) != Probe::kMiss) {
 		return hit; // kSource 时为 nullptr（源码交由 VM 执行）
 	}
 
-	// ---- ③ 脚本所在目录（为 "." 时与 cwd 重合，已在上一步覆盖）----
+	// ---- ② 脚本所在目录（为 "." 时与 cwd 重合，已在上一步覆盖）----
 	const std::string script_dir = module_search_dir();
 	if (!script_dir.empty() && script_dir != ".") {
 		if (probe_dir(script_dir, "script directory", &hit) != Probe::kMiss) {
@@ -1064,7 +1070,7 @@ Module* ImportModule(const std::string& name, BC::Module** out_source,
 		}
 	}
 
-	// ---- ④ 可执行文件所在目录的 stdlib/ ----
+	// ---- ③ 可执行文件所在目录的 stdlib/ ----
 	const std::string& stdlib_dir = GetStdlibDir();
 	if (!stdlib_dir.empty()) {
 		if (probe_dir(stdlib_dir, "exe directory stdlib/", &hit) != Probe::kMiss) {
@@ -1072,10 +1078,10 @@ Module* ImportModule(const std::string& name, BC::Module** out_source,
 		}
 	}
 
-	// ---- ⑤ 子模块回退：`a.b` → 先导入父模块 `a`，再取其同名成员 ----
+	// ---- ④ 子模块回退：`a.b` → 先导入父模块 `a`，再取其同名成员 ----
 	// 原生扩展可把子模块作为成员挂进自身命名空间（如 pycp.exceptions），
-	// 这类名字在文件系统与进程符号表里都不存在。此处刻意放在全部既有探测
-	// 之后，保证源码包（pkg.sub）、动态库、AOT 静态注册表的优先级不变。
+	// 这类名字在文件系统中不作为独立文件存在。此处刻意放在全部既有探测
+	// 之后，保证源码包（pkg.sub）与动态库的优先级不变。
 	// 约束：成员必须确实是模块对象，否则按「未找到」交回调用方报 ImportError。
 	{
 		const std::size_t dot = name.find_last_of('.');

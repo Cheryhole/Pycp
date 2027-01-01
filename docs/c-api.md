@@ -41,9 +41,11 @@ status plus fixed-size error fields; they never cross `extern "C"`.
 - Operators: `Add`, `Sub`, `Mul`, `Div`, `Pow`, `LShift`, `RShift`, `BitOr`,
   `BitXor`, `BitAnd`, `Compare`, `Contains`, `Not`.
 - Calls and attributes: `Call`, `CallKw`, `GetAttr`, `SetAttr`.
-- Modules: `ImportModule`, `SetModuleSearchDir`, `RegisterAotModule`,
-  `GetOrCreateImportPlaceholder`, `FinalizeImportPlaceholder`,
-  `AbortImportPlaceholder`, `ImportCache_Finalize`.
+- Modules: `ImportModule` (dynamic import only), `SetModuleSearchDir`,
+  `InitStaticModule` (direct static-module initialization with cache/placeholder
+  semantics), `RegisterAotModuleReset`, `GetOrCreateImportPlaceholder`,
+  `FinalizeImportPlaceholder`, `AbortImportPlaceholder`,
+  `ImportCache_Finalize`.
 - GC / environment: `PycpCAPI_GC_*` and `PycpCAPI_Env_*`.
 
 `ModuleRef::clear_local_cache()` clears only that proxy's local pointer; it does
@@ -66,6 +68,13 @@ removed; do not use them in new extensions.
 for generated code and C++ embeddings. Increment it when exported function
 signatures, object-lifetime contracts, or helper entry points used by generated
 code change. Pure runtime bug fixes do not change it.
+
+Pending ABI decision: the AOT static-module import contract changed (generated
+code references `PycpModule_<name>` directly and initializes it through
+`InitStaticModule`; `RegisterAotModule` was replaced by `RegisterAotModuleReset`
+(lifecycle reset only), and `ImportModule` no longer discovers statically linked
+modules), but the version number has not been bumped yet. Regenerate static AOT
+projects built against older runtimes.
 
 Installed packages provide `find_package(Pycp)` and the imported target
 `Pycp::Runtime`.

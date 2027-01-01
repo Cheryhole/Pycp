@@ -17,10 +17,9 @@ import pycp.exceptions as exc  // alias binds the full (sub)module
 - After import, the module's exported names are accessed via the module object
   (e.g. `io.print`, `json.load`, `pycp.exceptions.ValueError`).
 - Resolution order for a dotted name: first try the full name everywhere a plain
-  module name is tried (in-process symbol / AOT registry / cwd / script dir /
-  stdlib); only if all of them miss, import the parent (`a` of `a.b`) and look up
-  member `b`, which must itself be a module. This is how native submodules such as
-  `pycp.exceptions` are reachable.
+  module name is tried (cwd / script dir / stdlib); only if all of them miss,
+  import the parent (`a` of `a.b`) and look up member `b`, which must itself be a
+  module. This is how native submodules such as `pycp.exceptions` are reachable.
 
 ## Process-level module cache
 
@@ -89,15 +88,36 @@ submodule source files (`.pycp`). The manifest is itself a normal Pycp source fi
 - Pure-Pycp standard library packages currently include `aot` (program) and
   `argparse` (library).
 
-## Lookup order
+## Lookup order (dynamic import)
 
-When a name is imported, the runtime searches (first match wins):
+`ImportModule()` only handles runtime dynamic imports: `.pycp` source, `.cpycp`
+bytecode, module folders, and native shared libraries. It never searches for or
+initializes statically linked modules. When a name is imported, the runtime
+searches (first match wins):
 
-1. Process-wide module cache.
-2. Process symbols (`PycpModule_<name>` via `dlsym`) plus the AOT static registry.
-3. Current working directory (`.pycp` source preferred over same-named `.so`).
-4. The script's directory (skipped if it is `"."`).
-5. The executable's `stdlib/` directory (source preferred).
+1. Process-wide module cache (including modules published as placeholders while
+   they are initializing).
+2. Current working directory (`.pycp` source preferred over same-named `.so`).
+3. The script's directory (skipped if it is `"."`).
+4. The executable's `stdlib/` directory (source preferred).
+5. Submodule fallback: import parent module `a` of `a.b`, then look up module
+   member `b`.
+
+## AOT static modules
+
+AOT modules whose link kind is `static` (translated static modules and static
+builtin extensions when linked with a static runtime) are resolved at compile
+and link time. Generated code directly references `PycpModule_<name>` and calls
+`InitStaticModule("name", &PycpModule_<name>)`, which shares the process-level
+module cache, placeholder/cyclic-import handling, and failure rollback with the
+dynamic path but performs no name lookup, `dlsym`, or filesystem probing.
+Dynamic-library modules (shared translated modules, stdlib `.so`/`.dll`/`.dylib`)
+continue to use `ImportModule()`.
+
+A missing static symbol is a link error; there is no fallback from a failed
+static module link to runtime dynamic search. Module initialization state is
+represented by the cache entry: missing = uninitialized (after failure rollback,
+retry is allowed), placeholder = initializing, finalized = initialized.
 
 ## Quirks
 

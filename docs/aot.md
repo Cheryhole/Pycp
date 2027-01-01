@@ -27,13 +27,41 @@ AOT module initialization is two-phase and transactional:
    circular imports (`A -> B -> A`) resolve to the partially initialized module
    instead of recursing indefinitely.
 2. Import statements are emitted at their original source positions; prescan
-   only collects static dependency metadata for linking and registration.
+   only collects static dependency metadata for linking and reset registration.
 3. An initialization guard calls `AbortImportPlaceholder()` on any exception,
    removing the cache entry (and its `GC::RootHandle` root/reference) before
    rethrowing.
 4. Static module-call fast paths are only used when the bound name is neither
    locally shadowed nor rebound at module level; otherwise calls resolve
    dynamically through the current scope.
+
+### Static vs dynamic module imports
+
+- **Static translated modules and static builtin extensions:** the generated
+  code declares `extern "C" Pycp::Module* PycpModule_<sanitized_name>();` and
+  loads the module with
+  `Pycp::InitStaticModule("name", &PycpModule_<name>)`. This directly invokes
+  the statically linked initializer (no `ImportModule`, no registry lookup, no
+  `dlsym`, no filesystem search) while still using the process-level cache,
+  placeholder publishing, cyclic-import resolution, and failure rollback.
+- **Shared translated modules and shared stdlib extensions:** the generated
+  code continues to call `Pycp::ImportModule("name")`, which resolves and loads
+  the dynamic library from the executable directory / `stdlib/` (or `.pycp` /
+  `.cpycp` when running the interpreter).
+- `__pycp_modules_reg.gen.cpp` is emitted only when there are non-entry static
+  translated modules. It registers their `*_Reset` callbacks via
+  `RegisterAotModuleReset()` for `ImportCache_Finalize()`; it is no longer a
+  runtime lookup registry. Direct generated references to `PycpModule_<name>`
+  pull the static archives into the link, and static translated modules are not
+  linked to one another as CMake targets, so static circular imports can be
+  linked without target cycles.
+- Missing static symbols fail at link time; there is no fallback to runtime
+  dynamic module search.
+
+The static module initialization ABI is
+`extern "C" Module* PycpModule_<name>()`. Whether to bump `PYCP_ABI_VERSION` for
+this contract change is still pending; old generated projects that imported
+static modules through the removed runtime registry must be regenerated.
 
 The emitter tracks structured expression results (`code`, `ownership`,
 `category`, `line`), using ownership to decide when a borrowed expression must
@@ -54,10 +82,10 @@ pycp -m aot --help
 
 The output directory contains:
 
-- `__pycp_main.gen.cpp` — module registry and native program entry;
+- `__pycp_main.gen.cpp` — entry module initializer and native program entry;
 - `<module>.gen.cpp` — one translation unit per source module;
-- `__pycp_modules_reg.gen.cpp` — registration stub that pulls statically linked
-  module archives into the executable;
+- `__pycp_modules_reg.gen.cpp` — reset-callback registration stub for static
+  translated modules (emitted only when such dependencies exist);
 - `CMakeLists.txt` — build definition.
 
 Functions use `Extension::CompileArgs` wrappers, literals live in a per-module

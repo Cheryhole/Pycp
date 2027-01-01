@@ -14,7 +14,7 @@
 #include <iostream>
 
 #include "abi/PycpInterop.hpp"
-#include "abi/PycpNativeExt.hpp"   // RegisterAotModule
+#include "abi/PycpNativeExt.hpp"
 #include "object/PycpGC.hpp"
 #include "object/PycpInteger.hpp"
 #include "object/PycpString.hpp"
@@ -63,7 +63,7 @@ static void check(const char* label, bool ok) {
 
 int main() {
 	Pycp::Initialize();
-	Pycp::RegisterAotModule("itst", &itst_init);
+	Pycp::InitStaticModule("itst", &itst_init);
 
 	// ---- 3) ModuleRef：PYCP_IMPORT + 对象导入 + 调用 ----
 	PYCP_IMPORT(itst);

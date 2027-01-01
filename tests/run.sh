@@ -338,6 +338,38 @@ else
 	bad "进程级导入缓存自测" "编译失败" "$(cat "$WORK/import_cache_build.log")"
 fi
 
+echo "== 6e-2) Dynamic import: .cpycp module =="
+cp_mod="$WORK/cpycp_mod"
+mkdir -p "$cp_mod"
+printf 'let value = 41\n' > "$cp_mod/bytevalue.pycp"
+if "$PYCP" -c "$cp_mod/bytevalue.pycp" -o "$cp_mod/bytevalue.cpycp" >"$WORK/cpycp_compile.log" 2>&1; then
+	rm -f "$cp_mod/bytevalue.pycp"
+	printf 'import io\nimport bytevalue\nio.print(bytevalue.value)\n' > "$cp_mod/main.pycp"
+	cp_out="$(cd "$cp_mod" && "$PYCP" main.pycp 2>&1)"; cp_rc=$?
+	if [[ $cp_rc -eq 0 && "$cp_out" == "41" ]]; then ok "动态导入 .cpycp 模块"
+	else bad "动态导入 .cpycp 模块" "rc=$cp_rc" "$cp_out"; fi
+else
+	bad "动态导入 .cpycp 模块" "编译失败" "$(cat "$WORK/cpycp_compile.log")"
+fi
+
+echo "== 6e-3) Dynamic import: invalid native library fails without caching =="
+badmod_dir="$WORK/badmod"
+mkdir -p "$badmod_dir"
+io_lib="$(ls "$DIST"/stdlib/io.so "$DIST"/stdlib/io.dylib "$DIST"/stdlib/io.dll 2>/dev/null | head -n 1)"
+if [[ -n "$io_lib" ]]; then
+	io_ext="${io_lib##*.}"
+	cp "$io_lib" "$badmod_dir/badmod.$io_ext"
+	printf 'import badmod\n' > "$badmod_dir/main.pycp"
+	bm_out="$(cd "$badmod_dir" && "$PYCP" main.pycp 2>&1)"; bm_rc=$?
+	if [[ $bm_rc -ne 0 && "$bm_out" == *"has no entry symbol"* ]]; then
+		ok "动态库缺少入口符号时报错"
+	else
+		bad "动态库缺少入口符号时报错" "rc=$bm_rc" "$bm_out"
+	fi
+else
+	bad "动态库缺少入口符号时报错" "未找到 stdlib/io 动态库"
+fi
+
 echo "== 6f) Install env script (POSIX escaping / dedup) =="
 if [[ $WINDOWS -eq 1 ]]; then
 	echo "[SKIP] 安装环境脚本转义与去重（Windows 走 PowerShell 分支）"
@@ -474,6 +506,20 @@ if grep -Fq "PycpModule_aot_rebind_from_import_Reset" "$WORK/aot_rebind/__pycp_m
 else
 	bad "AOT 生成模块包含 Reset 入口" "$(grep -n '_Reset' "$WORK/aot_rebind/__pycp_main.gen.cpp" 2>/dev/null)"
 fi
+# 静态翻译模块必须直接引用初始化符号并经 InitStaticModule 初始化，
+# 不得在运行时通过 ImportModule 查找/加载静态模块。
+build_aot "aot_rebind_from_import.pycp" "$WORK/aot_rebind_static" "aot_rebind_from_import" "fake" "--compile-modules=static"
+if grep -Fq 'Pycp::InitStaticModule("aot_rebind_helper", &PycpModule_aot_rebind_helper)' \
+   "$WORK/aot_rebind_static/__pycp_main.gen.cpp" &&
+   ! grep -Fq 'ImportModule("aot_rebind_helper")' "$WORK/aot_rebind_static/__pycp_main.gen.cpp"; then
+	ok "AOT 静态模块直接初始化调用"
+else
+	bad "AOT 静态模块直接初始化调用" \
+	    "$(grep -n 'aot_rebind_helper' "$WORK/aot_rebind_static/__pycp_main.gen.cpp" 2>/dev/null)"
+fi
+# 静态模块循环导入：不再因静态库循环链接失败，且初始化占位语义与 VM 一致。
+build_aot "circular_import.pycp" "$WORK/aot_circular_static" "circular_import" \
+	"CIRCULAR IMPORT PASS" "--compile-modules=static"
 build_aot_compile_fail "aot_bad_import_in_func.pycp" "bad_import_in_func" "AOT unsupported"
 build_aot_compile_fail "aot_bad_delete.pycp" "bad_delete" "AOT unsupported"
 build_aot_diag "release" "$WORK/aot_error_release" "aot_error"

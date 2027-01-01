@@ -298,8 +298,9 @@ Pycp::Module* VM::load_module(const std::string& name) {
 		return it->second;
 	}
 
-	// ① 进程内符号 / 静态注册表 ② cwd ③ 脚本目录 ④ exe 目录的 stdlib/，
-	// 统一经 ABI 入口 ImportModule 处理，命中进程级缓存直接返回。
+	// 动态导入（缓存 -> cwd -> 脚本目录 -> exe 目录的 stdlib/）统一经
+	// ABI 入口 ImportModule 处理，命中进程级缓存直接返回；静态链接模块
+	// 由 AOT 生成代码直接初始化，不在此查找。
 	// 各层未命中原因记入 diag，供 ImportError 展示（AOT 生成的独立程序
 	// 未注册源码编译器钩子，对仅有 .pycp 源码的模块会在此全部落空）。
 	Module* src = nullptr;

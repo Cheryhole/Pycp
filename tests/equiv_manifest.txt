@@ -38,7 +38,7 @@ entry cases/catch_path.pycp
 helper cases/catch_path_other.pycp
 helper cases/circ_a.pycp
 helper cases/circ_b.pycp
-skip-static cases/circular_import.pycp 静态运行时不支持循环模块链接
+entry cases/circular_import.pycp
 entry cases/comparison_chain.pycp
 entry cases/container_literals.pycp
 helper cases/diagnostics_bad.pycp
