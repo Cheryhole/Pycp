@@ -20,8 +20,9 @@ rem   FLEX_EXECUTABLE         explicit path to flex.exe
 rem   JOBS                    parallel build jobs (default NUMBER_OF_PROCESSORS)
 rem =====================================================================
 
-set "ROOT=%~dp0"
-if "%ROOT:~-1%"=="\" set "ROOT=%ROOT:~0,-1%"
+rem run.bat lives next to tests/run.sh; ROOT is the repository root.
+set "ROOT=%~dp0.."
+for %%I in ("%ROOT%") do set "ROOT=%%~fI"
 cd /d "%ROOT%" || goto :fail
 
 set "MODE=full"
