@@ -98,8 +98,9 @@ if(NOT _rc EQUAL 0)
 	message(FATAL_ERROR "PycpAotCase: configure failed (${ENTRY})\n${_out}\n${_err}")
 endif()
 
+pycp_aot_build_jobs(_aot_jobs)
 execute_process(
-	COMMAND "${CMAKE_COMMAND}" --build "${_bld}" --config "${PYCP_CONFIG}" --parallel 4
+	COMMAND "${CMAKE_COMMAND}" --build "${_bld}" --config "${PYCP_CONFIG}" --parallel "${_aot_jobs}"
 	RESULT_VARIABLE _rc
 	OUTPUT_VARIABLE _out
 	ERROR_VARIABLE _err

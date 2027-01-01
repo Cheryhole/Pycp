@@ -55,6 +55,7 @@
       "generator": "Ninja",
       "binaryDir": "${sourceDir}/build/macos-appleclang",
       "cacheVariables": {
+        "CMAKE_OSX_ARCHITECTURES": "arm64",
         "CMAKE_BUILD_TYPE": "Release",
         "PYCP_INSTALL_ENV": "OFF"
       }

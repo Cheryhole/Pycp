@@ -17,23 +17,37 @@ set(PYCP_TEST_EXE "$<TARGET_FILE:pycp>")
 set(PYCP_TEST_DIST "${CMAKE_BINARY_DIR}/dist")
 file(MAKE_DIRECTORY "${PYCP_TEST_WORK}" "${PYCP_DIAG_CASES}" "${PYCP_TEST_LOGS}")
 
+set(PYCP_AOT_BUILD_JOBS 1 CACHE STRING
+    "Parallel jobs for each AOT subproject build (default 1; override via -DPYCP_AOT_BUILD_JOBS=N or env)")
+set(PYCP_AOT_TEST_PROCESSORS 2 CACHE STRING
+    "CTest processor slots reserved by each AOT-heavy test (default 2)")
+
 pycp_test_env(PYCP_TEST_ENV)
 pycp_toolchain_test_args(PYCP_TOOLCHAIN_ARGS "$<CONFIG>")
 
 # 统一设置测试属性（环境、超时、标签、工作目录）
 function(pycp_test_props name wd timeout labels)
+	cmake_parse_arguments(P "" "RUN_SERIAL;PROCESSORS" "" ${ARGN})
 	string(REPLACE "," ";" _label_list "${labels}")
+	set(_extra_props "")
+	if(P_RUN_SERIAL)
+		list(APPEND _extra_props RUN_SERIAL TRUE)
+	endif()
+	if(P_PROCESSORS)
+		list(APPEND _extra_props PROCESSORS ${P_PROCESSORS})
+	endif()
 	set_tests_properties(${name} PROPERTIES
 		ENVIRONMENT "${PYCP_TEST_ENV}"
 		WORKING_DIRECTORY "${wd}"
 		TIMEOUT ${timeout}
 		LABELS "${_label_list}"
+		${_extra_props}
 	)
 endfunction()
 
 # 注册成功断言测试（cmake -P PycpExpectSuccess.cmake）
 function(pycp_add_success name args expect labels)
-	cmake_parse_arguments(T "" "WORK_DIR;TIMEOUT;STDIN_FILE;FIRST_ARGS;EXPECT_EXACT;EXPECT_FILE;EXPECT_FILE_CONTAINS;FORBID;PRE_COPY_SRC;PRE_COPY_DST;LOG_NAME" "" ${ARGN})
+	cmake_parse_arguments(T "" "WORK_DIR;TIMEOUT;STDIN_FILE;FIRST_ARGS;EXPECT_EXACT;EXPECT_FILE;EXPECT_FILE_CONTAINS;FORBID;PRE_COPY_SRC;PRE_COPY_DST;LOG_NAME;RUN_SERIAL;PROCESSORS" "" ${ARGN})
 	if(NOT T_WORK_DIR)
 		set(T_WORK_DIR "${PYCP_TEST_WORK}")
 	endif()
@@ -74,12 +88,13 @@ function(pycp_add_success name args expect labels)
 		list(APPEND _cmd "-DPRE_COPY_SRC=${T_PRE_COPY_SRC}" "-DPRE_COPY_DST=${T_PRE_COPY_DST}")
 	endif()
 	add_test(NAME ${name} COMMAND ${_cmd} -P "${PYCP_TEST_SCRIPT_DIR}/PycpExpectSuccess.cmake")
-	pycp_test_props(${name} "${T_WORK_DIR}" ${T_TIMEOUT} "${labels}")
+	pycp_test_props(${name} "${T_WORK_DIR}" ${T_TIMEOUT} "${labels}"
+		RUN_SERIAL "${T_RUN_SERIAL}" PROCESSORS "${T_PROCESSORS}")
 endfunction()
 
 # 注册失败断言测试（cmake -P PycpExpectFailure.cmake）
 function(pycp_add_failure name args expect labels)
-	cmake_parse_arguments(T "" "WORK_DIR;TIMEOUT;FORBID;EXPECT_RC;LOG_NAME;PRE_COPY_SRC;PRE_COPY_DST" "" ${ARGN})
+	cmake_parse_arguments(T "" "WORK_DIR;TIMEOUT;FORBID;EXPECT_RC;LOG_NAME;PRE_COPY_SRC;PRE_COPY_DST;RUN_SERIAL;PROCESSORS" "" ${ARGN})
 	if(NOT T_WORK_DIR)
 		set(T_WORK_DIR "${PYCP_TEST_WORK}")
 	endif()
@@ -108,14 +123,18 @@ function(pycp_add_failure name args expect labels)
 		list(APPEND _cmd "-DPRE_COPY_SRC=${T_PRE_COPY_SRC}" "-DPRE_COPY_DST=${T_PRE_COPY_DST}")
 	endif()
 	add_test(NAME ${name} COMMAND ${_cmd} -P "${PYCP_TEST_SCRIPT_DIR}/PycpExpectFailure.cmake")
-	pycp_test_props(${name} "${T_WORK_DIR}" ${T_TIMEOUT} "${labels}")
+	pycp_test_props(${name} "${T_WORK_DIR}" ${T_TIMEOUT} "${labels}"
+		RUN_SERIAL "${T_RUN_SERIAL}" PROCESSORS "${T_PROCESSORS}")
 endfunction()
 
 # 注册 AOT 生成/配置/构建/运行测试
 function(pycp_add_aot_case name entry exe expect labels)
-	cmake_parse_arguments(T "" "EXTRA_ARGS;EXPECT_FAIL;EXPECT_FAIL_FORBID;REQUIRE_SOURCE_CONTAINS;REQUIRE_SOURCE_NOT_CONTAINS;REQUIRE_GENERATED_CMAKE_CONTAINS;TIMEOUT" "" ${ARGN})
+	cmake_parse_arguments(T "" "EXTRA_ARGS;EXPECT_FAIL;EXPECT_FAIL_FORBID;REQUIRE_SOURCE_CONTAINS;REQUIRE_SOURCE_NOT_CONTAINS;REQUIRE_GENERATED_CMAKE_CONTAINS;TIMEOUT;RUN_SERIAL;PROCESSORS" "" ${ARGN})
 	if(NOT T_TIMEOUT)
 		set(T_TIMEOUT 300)
+	endif()
+	if(NOT T_PROCESSORS)
+		set(T_PROCESSORS "${PYCP_AOT_TEST_PROCESSORS}")
 	endif()
 	set(_cmd
 		"${CMAKE_COMMAND}"
@@ -128,6 +147,7 @@ function(pycp_add_aot_case name entry exe expect labels)
 		"-DWORK_DIR=${PYCP_TEST_CASES}"
 		"-DLOG_DIR=${PYCP_TEST_LOGS}"
 		"-DLOG_NAME=${name}"
+		"-DPYCP_AOT_BUILD_JOBS=${PYCP_AOT_BUILD_JOBS}"
 		${PYCP_TOOLCHAIN_ARGS}
 	)
 	if(T_EXTRA_ARGS)
@@ -149,7 +169,8 @@ function(pycp_add_aot_case name entry exe expect labels)
 		list(APPEND _cmd "-DREQUIRE_GENERATED_CMAKE_CONTAINS=${T_REQUIRE_GENERATED_CMAKE_CONTAINS}")
 	endif()
 	add_test(NAME ${name} COMMAND ${_cmd} -P "${PYCP_TEST_SCRIPT_DIR}/PycpAotCase.cmake")
-	pycp_test_props(${name} "${PYCP_TEST_CASES}" ${T_TIMEOUT} "${labels}")
+	pycp_test_props(${name} "${PYCP_TEST_CASES}" ${T_TIMEOUT} "${labels}"
+		RUN_SERIAL "${T_RUN_SERIAL}" PROCESSORS "${T_PROCESSORS}")
 endfunction()
 
 # =====================================================================
@@ -387,6 +408,7 @@ if(NOT WIN32)
 				"-P" "${PYCP_TEST_SCRIPT_DIR}/PycpExpectSuccess.cmake")
 		pycp_test_props(install_env_script_escape "${PYCP_TEST_WORK}" 60 "runtime,install")
 		set_tests_properties(install_env_script_escape PROPERTIES
+			RUN_SERIAL TRUE
 			ENVIRONMENT "${PYCP_TEST_ENV};HOME=${_env_home};SHELL=${PYCP_ZSH_EXECUTABLE}")
 	endif()
 endif()
@@ -503,9 +525,11 @@ add_test(NAME vm_aot_consistency
 		"-DPYCP_DIST=${PYCP_TEST_DIST}"
 		"-DWORK_DIR=${PYCP_TEST_CASES}"
 		"-DLOG_DIR=${PYCP_TEST_LOGS}"
+		"-DPYCP_AOT_BUILD_JOBS=${PYCP_AOT_BUILD_JOBS}"
 		${PYCP_TOOLCHAIN_ARGS}
 		-P "${PYCP_TEST_SCRIPT_DIR}/PycpObjectCentric.cmake")
-pycp_test_props(vm_aot_consistency "${PYCP_TEST_CASES}" 300 "aot,semantic,object")
+pycp_test_props(vm_aot_consistency "${PYCP_TEST_CASES}" 300 "aot,semantic,object"
+	PROCESSORS "${PYCP_AOT_TEST_PROCESSORS}")
 
 # =====================================================================
 # 9) AOT 等价性：逐用例注册（debug / release），由 CTest 并行调度
@@ -538,6 +562,10 @@ foreach(_aot_mode IN ITEMS debug release)
 			list(APPEND _labels "aot,xfail")
 		endif()
 		foreach(_mode IN ITEMS shared static)
+			# skip-static：仅跳过 static 模式，shared 模式仍必须执行并通过。
+			if(_mode STREQUAL "static" AND _rel IN_LIST _pycp_equiv_skip_static)
+				continue()
+			endif()
 			add_test(NAME "${_name}_${_mode}"
 				COMMAND "${CMAKE_COMMAND}"
 					"-DPYCP=${PYCP_TEST_EXE}"
@@ -545,12 +573,14 @@ foreach(_aot_mode IN ITEMS debug release)
 					"-DCASE_ABS=${_case_abs}"
 					"-DMODE=${_mode}"
 					"-DAOT_MODE=${_aot_mode}"
-					"-DOUT_DIR=${CMAKE_CURRENT_BINARY_DIR}/equiv/${_case_we}_${_mode}_${_aot_mode}"
+					"-DOUT_DIR=${CMAKE_CURRENT_BINARY_DIR}/equiv/${_rel_id}_${_mode}_${_aot_mode}"
 					"-DLOG_DIR=${PYCP_TEST_LOGS}"
 					"-DXFAIL=${_xfail}"
+					"-DPYCP_AOT_BUILD_JOBS=${PYCP_AOT_BUILD_JOBS}"
 					${PYCP_TOOLCHAIN_ARGS}
 					-P "${PYCP_TEST_SCRIPT_DIR}/PycpAotEquivalenceCase.cmake")
-			pycp_test_props("${_name}_${_mode}" "${_case_dir}" 300 "${_labels}")
+			pycp_test_props("${_name}_${_mode}" "${_case_dir}" 300 "${_labels}"
+				PROCESSORS "${PYCP_AOT_TEST_PROCESSORS}")
 		endforeach()
 	endforeach()
 endforeach()

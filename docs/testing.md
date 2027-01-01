@@ -14,6 +14,20 @@ ctest --test-dir build/macos-appleclang -N
 ctest --test-dir build/macos-appleclang --output-on-failure --parallel 2
 ```
 
+`BUILD_TESTING` (standard CMake option, default ON) controls CTest test
+registration; `BUILD_TEST` (Pycp-specific option, default OFF) only builds the
+legacy internal runtime self-test executables under `src/`, which are also
+registered with CTest when present. Disabling `BUILD_TESTING` does not build
+those executables.
+
+AOT subproject build parallelism defaults to 1 job per test
+(`-DPYCP_AOT_BUILD_JOBS=N` or env `PYCP_AOT_BUILD_JOBS`); each AOT-heavy test
+reserves `PYCP_AOT_TEST_PROCESSORS` (default 2) CTest processor slots to keep
+`ctest --parallel` resource usage predictable.
+
+`tests/run.bat` honors `PYCP_BUILD_DIR` and `PYCP_CONFIG` (default `build` and
+`Release`).
+
 Presets require CMake >= 3.20 (schema version 2); project minimum remains
 CMake 3.15, which supports the plain form:
 

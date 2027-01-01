@@ -63,7 +63,10 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-if(NOT CMAKE_BUILD_TYPE)
+# 多配置生成器（Visual Studio / Xcode / Ninja Multi-Config）通过 --config
+# 选择配置，不得人为设置 CMAKE_BUILD_TYPE，否则会与实际构建配置脱节。
+get_property(PYCP_IS_MULTI_CONFIG GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+if(NOT PYCP_IS_MULTI_CONFIG AND NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE Debug)
 endif()
 
@@ -137,7 +140,7 @@ set(BUILD_RUNTIME_STATIC ON CACHE BOOL "Build static PycpRuntime library")
 # 符号，必须靠 PycpRuntime_shared.dll 导出。
 set(BUILD_RUNTIME_SHARED ON CACHE BOOL "Build shared PycpRuntime library")
 # 运行时自测程序（pycp-selftest）：默认关闭。
-set(BUILD_TEST OFF CACHE BOOL "Build runtime self-test executable (pycp-selftest)")
+set(BUILD_TEST OFF CACHE BOOL "Build legacy internal runtime self-test executables (separate from CTest BUILD_TESTING)")
 
 # 合法性校验：至少构建一种库，否则无链接目标
 if(NOT BUILD_RUNTIME_STATIC AND NOT BUILD_RUNTIME_SHARED)
@@ -290,13 +293,12 @@ if(BUILD_RUNTIME_SHARED)
 endif()
 
 # =====================================================================
-# 调试宏
+# 调试宏：始终由实际构建配置（$<CONFIG>）决定，兼容多配置生成器
 # =====================================================================
-if(CMAKE_BUILD_TYPE STREQUAL "Debug")
-    target_compile_definitions(pycp PRIVATE DEBUG=1)
-else()
-    target_compile_definitions(pycp PRIVATE NDEBUG=1)
-endif()
+target_compile_definitions(pycp PRIVATE
+    "$<$<CONFIG:Debug>:DEBUG=1>"
+    "$<$<NOT:$<CONFIG:Debug>>:NDEBUG=1>"
+)
 
 # =====================================================================
 # 安装
@@ -495,7 +497,7 @@ add_custom_target(pycp-dist ALL
         -DWRITE_BUILD_INFO=${PYCP_DIST_WRITE_BUILD_INFO}
         -DBUILD_INFO_SYSTEM=${CMAKE_SYSTEM_NAME}
         -DBUILD_INFO_ARCH=${CMAKE_SYSTEM_PROCESSOR}
-        -DBUILD_INFO_TYPE=${CMAKE_BUILD_TYPE}
+        -DBUILD_INFO_TYPE=$<CONFIG>
         -DBUILD_INFO_COMPILER=${CMAKE_CXX_COMPILER_ID}
         -DBUILD_INFO_VERSION=${PROJECT_VERSION}
         -DTARGET_APPLE=${APPLE}
@@ -546,6 +548,8 @@ add_custom_target(pycp-aot-equiv-release
     COMMENT "Run release AOT equivalence tests via CTest"
     VERBATIM
 )
+add_dependencies(pycp-aot-equiv pycp pycp-dist)
+add_dependencies(pycp-aot-equiv-release pycp pycp-dist)
 
 # =====================================================================
 # Low-noise quality gates (only enabled when tools are available)

@@ -70,6 +70,15 @@ function(pycp_toolchain_test_args out_var config)
 	if(CMAKE_MAKE_PROGRAM)
 		list(APPEND _args "-DCMAKE_MAKE_PROGRAM=${CMAKE_MAKE_PROGRAM}")
 	endif()
+	# 交叉编译 / 自定义工具链仅在变量确有定义时透传，避免产生空缓存项。
+	foreach(_tool_var IN ITEMS
+			CMAKE_TOOLCHAIN_FILE CMAKE_SYSROOT CMAKE_C_COMPILER_TARGET
+			CMAKE_CXX_COMPILER_TARGET CMAKE_OSX_ARCHITECTURES
+			CMAKE_C_COMPILER_LAUNCHER CMAKE_CXX_COMPILER_LAUNCHER)
+		if(DEFINED ${_tool_var} AND NOT "${${_tool_var}}" STREQUAL "")
+			list(APPEND _args "-D${_tool_var}=${${_tool_var}}")
+		endif()
+	endforeach()
 	if(WIN32 AND BUILD_RUNTIME_STATIC AND NOT BUILD_RUNTIME_SHARED)
 		list(APPEND _args "-DPYCP_STATIC=1")
 	endif()
@@ -100,6 +109,15 @@ function(pycp_subproject_config_args out_var)
 	if(CMAKE_MAKE_PROGRAM)
 		list(APPEND _args "-DCMAKE_MAKE_PROGRAM=${CMAKE_MAKE_PROGRAM}")
 	endif()
+	# 交叉编译 / 自定义工具链仅在变量确有定义时透传，避免产生空缓存项。
+	foreach(_tool_var IN ITEMS
+			CMAKE_TOOLCHAIN_FILE CMAKE_SYSROOT CMAKE_C_COMPILER_TARGET
+			CMAKE_CXX_COMPILER_TARGET CMAKE_OSX_ARCHITECTURES
+			CMAKE_C_COMPILER_LAUNCHER CMAKE_CXX_COMPILER_LAUNCHER)
+		if(DEFINED ${_tool_var} AND NOT "${${_tool_var}}" STREQUAL "")
+			list(APPEND _args "-D${_tool_var}=${${_tool_var}}")
+		endif()
+	endforeach()
 	set(${out_var} "${_args}" PARENT_SCOPE)
 endfunction()
 
@@ -122,4 +140,17 @@ function(pycp_find_built_exe out_var build_dir exe_name config)
 		endif()
 	endforeach()
 	set(${out_var} "" PARENT_SCOPE)
+endfunction()
+
+# AOT 子项目构建并行度：默认 1，避免与 ctest --parallel 相乘造成过载；
+# 可用 -DPYCP_AOT_BUILD_JOBS=N 或环境变量 PYCP_AOT_BUILD_JOBS 覆盖。
+function(pycp_aot_build_jobs out_var)
+	set(_jobs "${PYCP_AOT_BUILD_JOBS}")
+	if(DEFINED ENV{PYCP_AOT_BUILD_JOBS} AND NOT "$ENV{PYCP_AOT_BUILD_JOBS}" STREQUAL "")
+		set(_jobs "$ENV{PYCP_AOT_BUILD_JOBS}")
+	endif()
+	if(NOT _jobs)
+		set(_jobs 1)
+	endif()
+	set(${out_var} "${_jobs}" PARENT_SCOPE)
 endfunction()

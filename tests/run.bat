@@ -4,8 +4,11 @@ rem Thin wrapper: CMake/CTest is the single source of truth for all tests.
 rem Extra arguments are forwarded to ctest (e.g. -R language -L runtime).
 set "ROOT=%~dp0.."
 for %%I in ("%ROOT%") do set "ROOT=%%~fI"
-set "BUILD_DIR=%ROOT%\build"
+if "%PYCP_BUILD_DIR%"=="" set "PYCP_BUILD_DIR=%ROOT%\build"
+set "BUILD_DIR=%PYCP_BUILD_DIR%"
 if "%PYCP_CONFIG%"=="" set "PYCP_CONFIG=Release"
+echo [run.bat] build dir: %BUILD_DIR%
+echo [run.bat] config   : %PYCP_CONFIG%
 if not exist "%BUILD_DIR%\CTestTestfile.cmake" (
     echo ERROR: %BUILD_DIR% is not configured; run cmake -S . -B build first. 1>&2
     exit /b 2

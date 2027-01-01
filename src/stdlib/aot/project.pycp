@@ -128,9 +128,9 @@ func emit_cmake(spec: Map) -> String {
 	txt << "set(CMAKE_CXX_STANDARD_REQUIRED ON)\n"
 	txt << "set(CMAKE_CXX_EXTENSIONS OFF)\n"
 	if (mode == "debug") {
-		txt << "if(NOT CMAKE_BUILD_TYPE)\n    set(CMAKE_BUILD_TYPE Debug)\nendif()\n\n"
+		txt << "if(NOT CMAKE_CONFIGURATION_TYPES AND NOT CMAKE_BUILD_TYPE)\n    set(CMAKE_BUILD_TYPE Debug)\nendif()\n\n"
 	} else {
-		txt << "if(NOT CMAKE_BUILD_TYPE)\n    set(CMAKE_BUILD_TYPE Release)\nendif()\n\n"
+		txt << "if(NOT CMAKE_CONFIGURATION_TYPES AND NOT CMAKE_BUILD_TYPE)\n    set(CMAKE_BUILD_TYPE Release)\nendif()\n\n"
 	}
 
 	txt << "if(NOT EXISTS \"${PYCP_DIST}/include/abi/PycpAotSupport.hpp\" OR\n"
