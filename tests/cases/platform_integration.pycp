@@ -4,10 +4,12 @@
 import io
 import os
 import pycp
+import time
 
 let win = os.getenv("OS") == "Windows_NT"
 let orig = os.getcwd()
-let root = os.join(orig, "pycp_integration_tmp")
+let root_name = "pycp_integration_tmp_" + pycp.String(time.time())
+let root = os.join(orig, root_name)
 
 func clean_dir(d: String) -> None {
     if (os.is_dir(d)) {
@@ -75,7 +77,7 @@ io.print("sdk", os.is_dir(os.stdlib_dir()), os.is_dir(os.exe_dir()))
 let sub = os.join(root, "renamed 目录")
 os.mkdir(sub)
 os.chdir(root)
-io.print("cwd", os.basename(os.getcwd()) == "pycp_integration_tmp", os.is_dir("renamed 目录"))
+io.print("cwd", os.basename(os.getcwd()).startswith("pycp_integration_tmp_"), os.is_dir("renamed 目录"))
 os.chdir(orig)
 clean_dir(root)
 os.rmdir(root)

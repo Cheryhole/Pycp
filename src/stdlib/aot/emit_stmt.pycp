@@ -18,117 +18,137 @@ func emit_block(ctx: Map, block: Object, indent: String, locals_: Map) -> None {
 func emit_stmt(ctx: Map, st: Object, indent: String, locals_: Map) -> None {
 	let t = node_type(st)
 	emit_line_mark(ctx, st, indent)
-	if (t == "LetStatement") {
-		let name = pycp.String(st.name)
-		let val = "__scope.retain(Pycp::None::instance)"
-		if (st.value != None) {
-			val = emit_expr(ctx, st.value, indent, locals_)
-		}
-		if (map_has(locals_, name)) {
-			emitln(ctx, indent + cpp_id(name) + " = " + val + ";")
-		} else {
-			emitln(ctx, indent + "self[" + cpp_string_literal(name) + "] = " + val + ";")
-		}
-	} elif (t == "AssignmentStatement") {
-		let target = st.target
-		let tt = node_type(target)
-		// 求值顺序对齐 VM codegen（PycpCodegen.cpp 的 ASSIGNMENT_STATEMENT）：
-		//   标识符：只求 RHS；属性：base → value；下标：base → index → value。
-		// 两侧顺序必须一致，否则带副作用的操作数会观测到不同结果（如 a[f()] = g()）。
-		if (tt == "IdentifierExpression") {
-			let val = emit_expr(ctx, st.value, indent, locals_)
-			let name = pycp.String(target.name)
-			let pos = err_pos(ctx, st)
-			let declaration = is_declaration_assign(st)
+	match t {
+		case "LetStatement" {
+			let name = pycp.String(st.name)
+			let val = "__scope.retain(Pycp::None::instance)"
+			if (st.value != None) {
+				val = emit_expr(ctx, st.value, indent, locals_)
+			}
 			if (map_has(locals_, name)) {
-				// 对齐 VM 的 STORE_VAR_ASSIGN：局部槽尚未声明即 NameError。
-				if (declaration == False) {
-					emitln(ctx, indent + "if (" + cpp_id(name) + " == nullptr) throw Pycp::NameError(" + pos + ", " + cpp_string_literal("name '" + name + "' is not defined") + ");")
-				}
 				emitln(ctx, indent + cpp_id(name) + " = " + val + ";")
 			} else {
-				// 非局部：只在帧 / 模块命名空间已有该绑定时才允许赋值。
-				if (declaration == True) {
-					emitln(ctx, indent + "self[" + cpp_string_literal(name) + "] = " + val + ";")
-				} else {
-					emitln(ctx, indent + "Pycp::AotAssignExisting(self, " + cpp_string_literal(name) + ", " + val + ", " + pos + ");")
+				emitln(ctx, indent + "self[" + cpp_string_literal(name) + "] = " + val + ";")
+			}
+		}
+		case "AssignmentStatement" {
+			let target = st.target
+			let tt = node_type(target)
+			// 求值顺序对齐 VM codegen（PycpCodegen.cpp 的 ASSIGNMENT_STATEMENT）：
+			//   标识符：只求 RHS；属性：base → value；下标：base → index → value。
+			// 两侧顺序必须一致，否则带副作用的操作数会观测到不同结果（如 a[f()] = g()）。
+			match tt {
+				case "IdentifierExpression" {
+					let val = emit_expr(ctx, st.value, indent, locals_)
+					let name = pycp.String(target.name)
+					let pos = err_pos(ctx, st)
+					let declaration = is_declaration_assign(st)
+					if (map_has(locals_, name)) {
+						// 对齐 VM 的 STORE_VAR_ASSIGN：局部槽尚未声明即 NameError。
+						if (declaration == False) {
+							emitln(ctx, indent + "if (" + cpp_id(name) + " == nullptr) throw Pycp::NameError(" + pos + ", " + cpp_string_literal("name '" + name + "' is not defined") + ");")
+						}
+						emitln(ctx, indent + cpp_id(name) + " = " + val + ";")
+					} else {
+						// 非局部：只在帧 / 模块命名空间已有该绑定时才允许赋值。
+						if (declaration == True) {
+							emitln(ctx, indent + "self[" + cpp_string_literal(name) + "] = " + val + ";")
+						} else {
+							emitln(ctx, indent + "Pycp::AotAssignExisting(self, " + cpp_string_literal(name) + ", " + val + ", " + pos + ");")
+						}
+					}
+				}
+				case "AttributeExpression" {
+					// base → value，逐个落入临时，避免 C++17 实参求值顺序未指定。
+					let base = emit_value_temp(ctx, target.target, indent, locals_)
+					let val = emit_value_temp(ctx, st.value, indent, locals_)
+					emitln(ctx, indent + "Pycp::SetAttr(" + base + ", " + cpp_string_literal(pycp.String(target.attr)) + ", " + val + ");")
+				}
+				case "IndexExpression" {
+					// 对齐 VM codegen：base → index → value，逐个落入独立临时。
+					let base = emit_value_temp(ctx, target.target, indent, locals_)
+					let idx = emit_value_temp(ctx, target.index, indent, locals_)
+					let val = emit_value_temp(ctx, st.value, indent, locals_)
+					emitln(ctx, indent + "Pycp::SetItem(" + base + ", " + idx + ", " + val + ");")
+				}
+				case _ {
+					aot_unsupported(ctx, "assignment target", target)
 				}
 			}
-		} elif (tt == "AttributeExpression") {
-			// base → value，逐个落入临时，避免 C++17 实参求值顺序未指定。
-			let base = emit_value_temp(ctx, target.target, indent, locals_)
-			let val = emit_value_temp(ctx, st.value, indent, locals_)
-			emitln(ctx, indent + "Pycp::SetAttr(" + base + ", " + cpp_string_literal(pycp.String(target.attr)) + ", " + val + ");")
-		} elif (tt == "IndexExpression") {
-			// 对齐 VM codegen：base → index → value，逐个落入独立临时。
-			let base = emit_value_temp(ctx, target.target, indent, locals_)
-			let idx = emit_value_temp(ctx, target.index, indent, locals_)
-			let val = emit_value_temp(ctx, st.value, indent, locals_)
-			emitln(ctx, indent + "Pycp::SetItem(" + base + ", " + idx + ", " + val + ");")
-		} else {
-			aot_unsupported(ctx, "assignment target", target)
 		}
-	} elif (t == "ExpressionStatement") {
-		let v = emit_expr(ctx, st.expression, indent, locals_)
-		emitln(ctx, indent + "(void)" + v + ";")
-	} elif (t == "ReturnStatement") {
-		if (node_type(st.expression) == "NoneLiteral") {
-			emitln(ctx, indent + "return Pycp::None::instance;")
-		} else {
+		case "ExpressionStatement" {
 			let v = emit_expr(ctx, st.expression, indent, locals_)
-			emitln(ctx, indent + "return __scope.result(" + v + ");")
+			emitln(ctx, indent + "(void)" + v + ";")
 		}
-	} elif (t == "IfStatement") {
-		emit_if(ctx, st, indent, locals_)
-	} elif (t == "ForeachStatement") {
-		emit_foreach(ctx, st, indent, locals_)
-	} elif (t == "LoopStatement") {
-		// `loop if <cond> { }`（while 语义）：非值循环，break 不带值。
-		emitln(ctx, indent + "while (true) {")
-		let cond = emit_expr(ctx, st.cond_expr, indent + "    ", locals_)
-		emitln(ctx, indent + "    if (Pycp::is_true(" + cond + ") == false) { break; }")
-		loop_push(ctx, "")
-		emit_block(ctx, st.body, indent + "    ", locals_)
-		loop_pop(ctx)
-		emitln(ctx, indent + "}")
-	} elif (t == "TryStatement") {
-		emit_try(ctx, st, indent, locals_)
-	} elif (t == "ThrowStatement") {
-		if (st.value == None) {
-			// 裸重抛：只在生成的 catch 块内合法（C++ 的 `throw;` 语义）。
-			emitln(ctx, indent + "throw;")
-		} else {
-			let v = emit_expr(ctx, st.value, indent, locals_)
-			emitln(ctx, indent + "throw Pycp::AotSupport::RaiseInstance(" + v + ", " + src_lit(ctx) + ", " + pycp.String(st.lineno) + ");")
-		}
-	} elif (t == "BreakStatement") {
-		// 值语义：带值 break 先把值写入本层循环的值槽，再由 C++ break 退出。
-		// 带值 break 仅 `loop { }`（值循环）允许；非法写法已由生成前的
-		// bytecode.load_set（内部走 codegen）报错，这里再断言一次仅作防御，
-		// 避免将来绕过该编译步骤时静默产出错误代码。
-		let lp = loop_top(ctx)
-		if (lp == None) {
-			throw pycp.exceptions.ValueError("break is only allowed inside a loop.")
-		}
-		if (st.value != None) {
-			if (pycp.String(lp) == "") {
-				throw pycp.exceptions.ValueError("break with a value is only allowed inside a 'loop { }' loop.")
+		case "ReturnStatement" {
+			if (node_type(st.expression) == "NoneLiteral") {
+				emitln(ctx, indent + "return Pycp::None::instance;")
+			} else {
+				let v = emit_expr(ctx, st.expression, indent, locals_)
+				emitln(ctx, indent + "return __scope.result(" + v + ");")
 			}
-			let v = emit_expr(ctx, st.value, indent, locals_)
-			emitln(ctx, indent + pycp.String(lp) + " = __scope.retain(" + v + ");")
 		}
-		emitln(ctx, indent + "break;")
-	} elif (t == "ContinueStatement") {
-		if (loop_top(ctx) == None) {
-			throw pycp.exceptions.ValueError("continue is only allowed inside a loop.")
+		case "IfStatement" {
+			emit_if(ctx, st, indent, locals_)
 		}
-		emitln(ctx, indent + "continue;")
-	} elif (t == "ImportStatement" or t == "FromImportStatement") {
-		aot_unsupported(ctx, "statement (imports are only supported at module top level)", st)
-	} elif (t == "DeleteStatement") {
-		aot_unsupported(ctx, "statement", st)
-	} else {
-		aot_unsupported(ctx, "statement", st)
+		case "ForeachStatement" {
+			emit_foreach(ctx, st, indent, locals_)
+		}
+		case "LoopStatement" {
+			// `loop if <cond> { }`（while 语义）：非值循环，break 不带值。
+			emitln(ctx, indent + "while (true) {")
+			let cond = emit_expr(ctx, st.cond_expr, indent + "    ", locals_)
+			emitln(ctx, indent + "    if (Pycp::is_true(" + cond + ") == false) { break; }")
+			loop_push(ctx, "")
+			emit_block(ctx, st.body, indent + "    ", locals_)
+			loop_pop(ctx)
+			emitln(ctx, indent + "}")
+		}
+		case "TryStatement" {
+			emit_try(ctx, st, indent, locals_)
+		}
+		case "ThrowStatement" {
+			if (st.value == None) {
+				// 裸重抛：只在生成的 catch 块内合法（C++ 的 `throw;` 语义）。
+				emitln(ctx, indent + "throw;")
+			} else {
+				let v = emit_expr(ctx, st.value, indent, locals_)
+				emitln(ctx, indent + "throw Pycp::AotSupport::RaiseInstance(" + v + ", " + src_lit(ctx) + ", " + pycp.String(st.lineno) + ");")
+			}
+		}
+		case "BreakStatement" {
+			// 值语义：带值 break 先把值写入本层循环的值槽，再由 C++ break 退出。
+			// 带值 break 仅 `loop { }`（值循环）允许；非法写法已由生成前的
+			// bytecode.load_set（内部走 codegen）报错，这里再断言一次仅作防御，
+			// 避免将来绕过该编译步骤时静默产出错误代码。
+			let lp = loop_top(ctx)
+			if (lp == None) {
+				throw pycp.exceptions.ValueError("break is only allowed inside a loop.")
+			}
+			if (st.value != None) {
+				if (pycp.String(lp) == "") {
+					throw pycp.exceptions.ValueError("break with a value is only allowed inside a 'loop { }' loop.")
+				}
+				let v = emit_expr(ctx, st.value, indent, locals_)
+				emitln(ctx, indent + pycp.String(lp) + " = __scope.retain(" + v + ");")
+			}
+			emitln(ctx, indent + "break;")
+		}
+		case "ContinueStatement" {
+			if (loop_top(ctx) == None) {
+				throw pycp.exceptions.ValueError("continue is only allowed inside a loop.")
+			}
+			emitln(ctx, indent + "continue;")
+		}
+		case "ImportStatement" or "FromImportStatement" {
+			aot_unsupported(ctx, "statement (imports are only supported at module top level)", st)
+		}
+		case "DeleteStatement" {
+			aot_unsupported(ctx, "statement", st)
+		}
+		case _ {
+			aot_unsupported(ctx, "statement", st)
+		}
 	}
 }
 
