@@ -404,6 +404,7 @@ func main(argv: List) -> Integer {
 	// 6.2b) 内置扩展形态划分（必须在发射前确定静态模块集合）。
 	let builtin_mods = sdk_info["builtin_modules"]
 	let lib_map = sdk_info["builtin_lib_map"]
+	let shr_lib_map = sdk_info["builtin_shared_runtime_lib_map"]
 	let builtin_static = []
 	let builtin_shared = []
 	let builtin_static_lib_paths = []
@@ -416,7 +417,13 @@ func main(argv: List) -> Integer {
 		if (runtime_link == "static") { bk = "static" }
 		if (bk == "static") {
 			builtin_static.append(bm)
-			if (map_has(lib_map, bm)) { builtin_static_lib_paths.append(lib_map[bm]) }
+			if (runtime_link == "shared" and map_has(shr_lib_map, bm)) {
+				// shared runtime + static builtin：必须链接共享 ABI 的静态变体，
+				// 否则 Windows 下 PycpExt_* 的普通数据引用无法由导入库解析。
+				builtin_static_lib_paths.append(shr_lib_map[bm])
+			} else {
+				if (map_has(lib_map, bm)) { builtin_static_lib_paths.append(lib_map[bm]) }
+			}
 		} else {
 			builtin_shared.append(bm)
 		}

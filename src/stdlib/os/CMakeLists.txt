@@ -85,3 +85,30 @@ endif()
 
 set_property(GLOBAL APPEND PROPERTY PYCP_STDLIB_TARGETS PycpBuiltin_os_shared)
 set_property(GLOBAL APPEND PROPERTY PYCP_STDLIB_STATIC_TARGETS PycpBuiltin_os_static)
+
+# Windows + shared runtime 下作为静态模块链接时使用：对象不定义 PYCP_STATIC，
+# 数据符号按 __declspec(dllimport) 引用共享 Runtime DLL（与共享导入库匹配）；
+# 若与 PYCP_STATIC 编译的 PycpExt_* 混用共享导入库，MSVC 会缺普通数据符号。
+if(WIN32 AND TARGET PycpRuntime_shared)
+    add_library(PycpBuiltin_os_obj_shr OBJECT ${OS_SOURCES} ${OS_HEADERS})
+    target_include_directories(PycpBuiltin_os_obj_shr PUBLIC
+        ${CMAKE_CURRENT_SOURCE_DIR}
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+        ${CMAKE_CURRENT_SOURCE_DIR}/../..
+    )
+    target_link_libraries(PycpBuiltin_os_obj_shr PUBLIC PycpCommon)
+    set_target_properties(PycpBuiltin_os_obj_shr PROPERTIES POSITION_INDEPENDENT_CODE ON)
+    if(MSVC)
+        target_compile_options(PycpBuiltin_os_obj_shr PRIVATE /W4 /EHsc /utf-8)
+    else()
+        target_compile_options(PycpBuiltin_os_obj_shr PRIVATE -Wall -Wextra -O2)
+    endif()
+
+    add_library(PycpBuiltin_os_shr_static STATIC $<TARGET_OBJECTS:PycpBuiltin_os_obj_shr>)
+    set_target_properties(PycpBuiltin_os_shr_static PROPERTIES
+        OUTPUT_NAME "PycpExtShr_os"
+        ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib
+    )
+    target_link_libraries(PycpBuiltin_os_shr_static PUBLIC PycpRuntime_shared)
+    set_property(GLOBAL APPEND PROPERTY PYCP_STDLIB_STATIC_TARGETS PycpBuiltin_os_shr_static)
+endif()

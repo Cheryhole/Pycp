@@ -20,6 +20,19 @@ func _static_ext_module_name(fname: String) -> String {
 	return ""
 }
 
+func _shared_runtime_ext_module_name(fname: String) -> String {
+	let pos = find(fname, "PycpExtShr_")
+	if (pos != None) {
+		let name = substr(fname, pos + 11, str_len(fname))
+		let dot = find(name, ".")
+		if (dot != None) {
+			name = substr(name, 0, dot)
+		}
+		return name
+	}
+	return ""
+}
+
 func _sort_strings(lst: List) -> List {
 	let n = lst.length()
 	let out = []
@@ -67,6 +80,8 @@ func validate_sdk_root(root: String) -> Map {
 	res["builtin_modules"] = []
 	res["stdlib_static_libs"] = []
 	res["builtin_lib_map"] = #{}
+	// Windows shared runtime 下使用的静态扩展变体（PYCP_API_DATA 为 dllimport）。
+	res["builtin_shared_runtime_lib_map"] = #{}
 	res["tried"] = []
 
 	if (os.is_dir(root) == False) {
@@ -112,13 +127,18 @@ func validate_sdk_root(root: String) -> Map {
 	}
 
 	for e in os.listdir(res["lib_dir"]) {
-		let mod = _static_ext_module_name(e)
-		if (mod == "") {
-			// 非内置静态扩展，跳过
+		let shr_mod = _shared_runtime_ext_module_name(e)
+		if (shr_mod != "") {
+			res["builtin_shared_runtime_lib_map"][shr_mod] = os.join(res["lib_dir"], e)
 		} else {
-			res["stdlib_static_libs"].append(os.join(res["lib_dir"], e))
-			res["builtin_modules"].append(mod)
-			res["builtin_lib_map"][mod] = os.join(res["lib_dir"], e)
+			let mod = _static_ext_module_name(e)
+			if (mod == "") {
+				// 非内置静态扩展，跳过
+			} else {
+				res["stdlib_static_libs"].append(os.join(res["lib_dir"], e))
+				res["builtin_modules"].append(mod)
+				res["builtin_lib_map"][mod] = os.join(res["lib_dir"], e)
+			}
 		}
 	}
 	res["builtin_modules"] = _sort_strings(res["builtin_modules"])
