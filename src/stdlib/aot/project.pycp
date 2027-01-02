@@ -116,6 +116,9 @@ func emit_cmake(spec: Map) -> String {
 
 	txt << "cmake_minimum_required(VERSION 3.15)\n"
 	txt << "project(" << exe << " LANGUAGES CXX)\n\n"
+	txt << "if(MSVC)\n"
+	txt << "    add_compile_options(/utf-8)\n"
+	txt << "endif()\n\n"
 	txt << "set(PYCP_DIST \"" << cmake_path(sdk["root"]) << "\" CACHE PATH \"Pycp runtime SDK root\")\n"
 	txt << "if(NOT DEFINED PYCP_STDLIB_DIR)\n"
 	txt << "    if(EXISTS \"${PYCP_DIST}/stdlib\")\n"

@@ -414,7 +414,7 @@ Object* Class::instantiate(FixedList* args, Map* kwargs) {
 	}
 
 	// 2) 调用 __initialize__（若定义）。
-	Function* init = find_method(Pycp::MAGIC_INITIALIZE);
+	Function* init = find_method("__initialize__");
 	if (init != nullptr) {
 		Object* r = init->invoke(inst, args, kwargs);
 		if (r != nullptr) Decref(r);
@@ -630,8 +630,8 @@ bool is_default_magic_impl(Function* fn, const char* magic_name) {
 
 Object* Instance::__string__() {
 	if (cls_ != nullptr) {
-		Function* fn = cls_->find_method(MAGIC_STRING);
-		if (fn != nullptr && !is_default_magic_impl(fn, MAGIC_STRING)) {
+		Function* fn = cls_->find_method("__string__");
+		if (fn != nullptr && !is_default_magic_impl(fn, "__string__")) {
 			return Extension::Invoke(fn, this, {});
 		}
 	}
@@ -642,8 +642,8 @@ Object* Instance::__string__() {
 
 Object* Instance::__raw_string__() {
 	if (cls_ != nullptr) {
-		Function* fn = cls_->find_method(MAGIC_RAW_STRING);
-		if (fn != nullptr && !is_default_magic_impl(fn, MAGIC_RAW_STRING)) {
+		Function* fn = cls_->find_method("__raw_string__");
+		if (fn != nullptr && !is_default_magic_impl(fn, "__raw_string__")) {
 			return Extension::Invoke(fn, this, {});
 		}
 	}

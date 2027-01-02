@@ -11,7 +11,6 @@
 #include "object/PycpMethodTable.hpp"   // PycpCFunction / MethodEntry / MethodTableFn
 
 #include <functional>
-#include <iostream>
 #include <memory>
 #include <sstream>
 
@@ -45,10 +44,6 @@ using PycpCompiledFunctionEx = Object* (*)(Object* function_object,
                                             Object* receiver,
                                             FixedList* args,
                                             Map* kwargs);
-
-// 内建打印：全部实参由调用方收集为 FixedList（容器形态）。
-Object* _builtin_print(Object* self, FixedList* args, Map* kwargs);
-struct BuiltinFunction;
 
 class PYCP_API Function : public Object{
 	protected:
@@ -134,14 +129,6 @@ class PYCP_API Function : public Object{
 		Object* invoke(Object* self, Object** argv, std::size_t argc, Map* kwargs);
 		// 3 参重载：等价于 kwargs 为空的 4 参重载（保留旧调用点零改动）。
 		Object* invoke(Object* self, Object** argv, std::size_t argc);
-
-		static void Initialize();
-		static void Finalize();
-
-};
-
-struct BuiltinFunction{
-	PYCP_API_DATA static Function* print;
 };
 
 // 类型萃取特化：Function（可调用）。

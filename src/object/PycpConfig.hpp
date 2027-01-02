@@ -106,32 +106,10 @@ constexpr const char* MODULE_ENTRY_NAME = "<entry>";  // 入口占位模块名
 constexpr const char* REPL_SOURCE_NAME  = "<stdin>";  // REPL 逐条输入的源名称
 
 // =============================================================
-// 内建函数名
-// =============================================================
-constexpr const char* BUILTIN_PRINT = "print";
-
-// =============================================================
-// 魔术方法名
-// =============================================================
-constexpr const char* MAGIC_INITIALIZE = "__initialize__"; // 实例构造时调用
-constexpr const char* MAGIC_STRING     = "__string__";     // 字符串转换
-constexpr const char* MAGIC_RAW_STRING = "__raw_string__"; // 原始字符串（repr，容器渲染元素用）
-
-// =============================================================
 // 匿名对象内部名（匿名函数 / 匿名类）
 // =============================================================
 constexpr const char* ANONYMOUS_FUNCTION = "@anonymous"; // 匿名函数内部名
 constexpr const char* ANONYMOUS_CLASS    = "@anonymous"; // 匿名类内部名
-
-// GC 策略开关
-//   PYCP_GC_RC       : 引用计数（默认开启，refcount_==0 立即释放）
-//   PYCP_GC_CYCLE    : 标记-清除兜底（处理循环引用，由 GC::Collect 触发）
-#ifndef PYCP_GC_RC
-	#define PYCP_GC_RC 1
-#endif
-#ifndef PYCP_GC_CYCLE
-	#define PYCP_GC_CYCLE 1
-#endif
 
 // =============================================================
 // 导出符号命名约定（单一、明确规则）

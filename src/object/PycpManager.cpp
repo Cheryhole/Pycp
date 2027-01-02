@@ -60,7 +60,6 @@ void Initialize(){
 		step(Decimal::Initialize, Decimal::Finalize);
 		step(String::Initialize, String::Finalize);
 		step(Ellipsis::Initialize, Ellipsis::Finalize);
-		step(Function::Initialize, Function::Finalize);
 
 		// 全局默认 Object 单例：`let x` 省略初值时的绑定值（PERMANENT + root）。
 		g_default_object = New<Object>("Object");
@@ -114,7 +113,6 @@ void Finalize(){
 
 	NativeExt_Finalize();    // 关闭所有已加载的原生扩展句柄
 	ClearExceptionClassRegistry();
-	Function::Finalize();
 	Ellipsis::Finalize();    // 先于 String 释放（持有 String 文本）
 	String::Finalize();
 	Decimal::Finalize();     // 无资源，保持与 Initialize 对称

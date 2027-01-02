@@ -1,5 +1,5 @@
 #include "object/PycpFunction.hpp"
-#include "object/PycpFixedList.hpp"   // FixedList：_builtin_print 的可变参数容器
+#include "object/PycpFixedList.hpp"   // FixedList：位置实参容器
 #include "object/PycpMap.hpp"         // Map：关键字参数容器
 #include "object/PycpInteger.hpp"     // __hash__ 返回值
 #include "object/PycpBoolean.hpp"     // __boolean__ 返回值
@@ -13,21 +13,6 @@ static std::string ptr_address(const void* p) {
 	std::ostringstream oss;
 	oss << "0x" << std::hex << reinterpret_cast<uintptr_t>(p);
 	return oss.str();
-}
-
-Function* BuiltinFunction::print = nullptr;
-
-// 支持多参数：以空格分隔打印全部实参，末尾换行。
-// 容器形态：全部位置实参已收集为 FixedList，本函数只负责遍历打印。
-Object* _builtin_print([[maybe_unused]] Object* self,
-                       FixedList* args,
-                       [[maybe_unused]] Map* kwargs){
-	for (std::size_t i = 0; i < args->size(); ++i){
-		if (i > 0) std::cout << " ";
-		std::cout << AsString(args->at(i));
-	}
-	std::cout << std::endl;
-	return None::instance;
 }
 
 Function::Function()
@@ -148,20 +133,6 @@ Object* Function::invoke(Object* self, Object** argv, std::size_t argc){
 // 兼容旧 tree-walking 解释器：单参数形态转调统一入口（无实参调用）。
 Object* Function::__call__([[maybe_unused]] Object* args){
 	return this->invoke(nullptr, static_cast<Object**>(nullptr), 0);
-}
-
-void Function::Initialize(){
-	// 内建打印：容器形态原生函数，实参已在调用门收集完毕。
-	BuiltinFunction::print = New<Function>(BUILTIN_PRINT, &_builtin_print);
-	GC::AddRoot(BuiltinFunction::print);
-}
-
-void Function::Finalize(){
-	if (BuiltinFunction::print != nullptr){
-		GC::RemoveRoot(BuiltinFunction::print);
-		Decref(BuiltinFunction::print);
-		BuiltinFunction::print = nullptr;
-	}
 }
 
 } // namespace Pycp

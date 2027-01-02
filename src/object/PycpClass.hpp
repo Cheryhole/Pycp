@@ -152,7 +152,7 @@ public:
 
 	// 实例化钩子：调用类时由 VM 的 CALL 指令触发。
 	// 默认实现创建 Instance，先应用成员初始值（__init_defaults__），
-	// 再调用 __initialize__（MAGIC_INITIALIZE）并返回该实例（Owned）。
+	// 再调用 __initialize__ 并返回该实例（Owned）。
 	// 子类（如 BuiltinTypeClass）可重写以返回内置对象。
 	//
 	// 容器形态为主入口（唯一虚函数）；数组重载为 VM / AOT 兼容入口，
