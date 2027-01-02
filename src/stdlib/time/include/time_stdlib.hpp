@@ -21,7 +21,7 @@ namespace Pycp {
 Module* make_time_module();
 
 // 模块入口（定义于 time.cpp，与 PYCP_EXPORT_MODULE 共用链接约定）。
-PYCP_MODULE_EXPORT Module* PycpModule_time();
+PYCP_MODULE_EXPORT Module* PycpModule_time() PYCP_MODULE_THROWS;
 
 } // namespace Pycp
 

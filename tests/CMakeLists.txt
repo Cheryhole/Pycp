@@ -131,7 +131,7 @@ endfunction()
 
 # 注册 AOT 生成/配置/构建/运行测试
 function(pycp_add_aot_case name entry exe expect labels)
-	cmake_parse_arguments(T "" "EXTRA_ARGS;EXPECT_FAIL;EXPECT_FAIL_FORBID;REQUIRE_SOURCE_CONTAINS;REQUIRE_SOURCE_NOT_CONTAINS;REQUIRE_GENERATED_CMAKE_CONTAINS;TIMEOUT;RUN_SERIAL;PROCESSORS" "" ${ARGN})
+	cmake_parse_arguments(T "" "EXTRA_ARGS;EXPECT_FAIL;EXPECT_FAIL_STAGE;EXPECT_FAIL_FORBID;REQUIRE_SOURCE_CONTAINS;REQUIRE_SOURCE_NOT_CONTAINS;REQUIRE_GENERATED_CMAKE_CONTAINS;TIMEOUT;RUN_SERIAL;PROCESSORS" "" ${ARGN})
 	if(NOT T_TIMEOUT)
 		set(T_TIMEOUT 300)
 	endif()
@@ -157,6 +157,9 @@ function(pycp_add_aot_case name entry exe expect labels)
 	endif()
 	if(T_EXPECT_FAIL)
 		list(APPEND _cmd "-DEXPECT_FAIL=${T_EXPECT_FAIL}")
+	endif()
+	if(T_EXPECT_FAIL_STAGE)
+		list(APPEND _cmd "-DEXPECT_FAIL_STAGE=${T_EXPECT_FAIL_STAGE}")
 	endif()
 	if(T_EXPECT_FAIL_FORBID)
 		list(APPEND _cmd "-DEXPECT_FAIL_FORBID=${T_EXPECT_FAIL_FORBID}")
@@ -507,7 +510,8 @@ pycp_add_success(aot_help "-m|aot|--help" "usage: pycp -m aot" "aot")
 pycp_add_aot_case(aot_entry "aot_entry.pycp" "aot_entry" "AOT PASS" "aot,build"
 	EXTRA_ARGS "--show-imports")
 pycp_add_aot_case(aot_project_expect_fail "project/main.pycp" "main" "" "aot,build"
-	EXTRA_ARGS "--compile-modules=static" EXPECT_FAIL "name 's' is not defined")
+	EXTRA_ARGS "--compile-modules=static" EXPECT_FAIL "name 's' is not defined"
+	EXPECT_FAIL_STAGE "run")
 pycp_add_aot_case(aot_exceptions "aot_exceptions.pycp" "aot_exceptions" "AOT EXCEPTIONS PASS" "aot,build")
 pycp_add_aot_case(aot_exception_inheritance "exception_inheritance.pycp" "exception_inheritance" "EXCEPTION INHERITANCE PASS" "aot,build")
 pycp_add_aot_case(aot_exception_typeof_static "exception_typeof.pycp" "exception_typeof" "EXCEPTION TYPEOF PASS" "aot,build"
@@ -526,7 +530,8 @@ pycp_add_aot_case(aot_match_case "match_case.pycp" "match_case" "MATCH CASE PASS
 pycp_add_aot_case(aot_comparison_chain "comparison_chain.pycp" "comparison_chain" "COMPARISON CHAIN PASS" "aot,build")
 pycp_add_aot_case(aot_catch_path "catch_path.pycp" "catch_path" "CATCH PATH PASS" "aot,build")
 pycp_add_aot_case(aot_rebind_from_import "aot_rebind_from_import.pycp" "aot_rebind_from_import" "fake" "aot,build"
-	REQUIRE_SOURCE_CONTAINS "PycpModule_aot_rebind_from_import_Reset")
+	REQUIRE_SOURCE_CONTAINS "PycpModule_aot_rebind_from_import_Reset|g_c[1]"
+	REQUIRE_SOURCE_NOT_CONTAINS "g_c[0]")
 pycp_add_aot_case(aot_rebind_static "aot_rebind_from_import.pycp" "aot_rebind_from_import" "fake" "aot,build"
 	EXTRA_ARGS "--compile-modules=static"
 	REQUIRE_SOURCE_CONTAINS "Pycp::InitStaticModule(\"aot_rebind_helper\", &PycpModule_aot_rebind_helper)"

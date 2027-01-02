@@ -84,6 +84,7 @@ target_compile_definitions(PycpBuiltin_pycp_obj_static PUBLIC PYCP_STATIC)
 target_link_libraries(PycpBuiltin_pycp_obj_static PUBLIC PycpCommon)
 
 add_library(PycpBuiltin_pycp_static STATIC $<TARGET_OBJECTS:PycpBuiltin_pycp_obj_static>)
+target_compile_definitions(PycpBuiltin_pycp_static PUBLIC PYCP_STATIC)
 set_target_properties(PycpBuiltin_pycp_static PROPERTIES
     OUTPUT_NAME "PycpExt_pycp"
     ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib

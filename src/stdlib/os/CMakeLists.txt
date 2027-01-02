@@ -70,6 +70,7 @@ target_compile_definitions(PycpBuiltin_os_obj_static PUBLIC PYCP_STATIC)
 target_link_libraries(PycpBuiltin_os_obj_static PUBLIC PycpCommon)
 
 add_library(PycpBuiltin_os_static STATIC $<TARGET_OBJECTS:PycpBuiltin_os_obj_static>)
+target_compile_definitions(PycpBuiltin_os_static PUBLIC PYCP_STATIC)
 set_target_properties(PycpBuiltin_os_static PROPERTIES
     OUTPUT_NAME "PycpExt_os"
     ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib

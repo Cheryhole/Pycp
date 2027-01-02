@@ -117,7 +117,7 @@ func emit_cmake(spec: Map) -> String {
 	txt << "cmake_minimum_required(VERSION 3.15)\n"
 	txt << "project(" << exe << " LANGUAGES CXX)\n\n"
 	txt << "if(MSVC)\n"
-	txt << "    add_compile_options(/utf-8)\n"
+	txt << "    add_compile_options(/utf-8 /EHc-)\n"
 	txt << "endif()\n\n"
 	txt << "set(PYCP_DIST \"" << cmake_path(sdk["root"]) << "\" CACHE PATH \"Pycp runtime SDK root\")\n"
 	txt << "if(NOT DEFINED PYCP_STDLIB_DIR)\n"
@@ -189,6 +189,11 @@ func emit_cmake(spec: Map) -> String {
 		txt << "\n"
 	}
 
+	if (rt_shared == False) {
+		txt << "if(NOT EXISTS \"" << cmake_path(pycp.String(sdk["static_runtime"])) << "\")\n"
+		txt << "    message(FATAL_ERROR \"Pycp static runtime library not found: " << cmake_path(pycp.String(sdk["static_runtime"])) << "\")\n"
+		txt << "endif()\n\n"
+	}
 	txt << "target_link_libraries(" << exe << " PRIVATE\n"
 	for n in closure[exe] {
 		txt << "    " << module_target(pycp.String(n)) << "\n"

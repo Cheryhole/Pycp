@@ -173,6 +173,12 @@ constexpr const char* ANONYMOUS_CLASS    = "@anonymous"; // 匿名类内部名
 //   直接符号引用共用此约定）。仅当编译动态模块目标（PYCP_BUILDING_MODULE）
 //   时附加 dllexport；静态模块目标保持普通 extern "C" 符号。
 //   声明与定义必须使用同一宏，避免链接属性不一致（MSVC C2375）。
+//
+//   链接语言为 C linkage，但语义上属于 C++ ABI：模块初始化期间的语言级
+//   异常经 C++ 异常向上传播，由 InitStaticModule / call_module_init 捕获、
+//   回滚并继续抛出。PYCP_MODULE_THROWS 必须在声明与定义后缀处统一使用，
+//   否则 MSVC /EHc 会把 extern "C" 入口当作不抛异常（C4297 / 错误展开）。
+//   注意：这与 C API 边界 PYCP_C_API 不同——C API 入口禁止异常外泄。
 // =============================================================
 #ifdef _WIN32
 	#ifdef PYCP_BUILDING_MODULE
@@ -183,6 +189,7 @@ constexpr const char* ANONYMOUS_CLASS    = "@anonymous"; // 匿名类内部名
 #else
 	#define PYCP_MODULE_EXPORT extern "C"
 #endif
+#define PYCP_MODULE_THROWS noexcept(false)
 
 } // namespace Pycp
 

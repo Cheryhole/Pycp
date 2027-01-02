@@ -35,9 +35,13 @@ func pool_add_literal(pool: Map, e: Object) -> Integer {
 // 生成常量池 C++ 声明 / 初始化 / 释放三段代码。
 func pool_emit(pool: Map) -> String {
 	let n = pool["exprs"].length()
+	// 空常量池仍分配 1 个哨兵槽：C++17 不允许零长度数组，MSVC 会报 C2466/C2133；
+	// 初始化/释放循环仍按真实数量 n 展开，哨兵不会被赋值或访问。
+	let slots = n
+	if (slots == 0) { slots = 1 }
 	let out = sstream.StringStream()
 	out << "// module constant pool: deduplicated literals and default values\n"
-	out << "static Pycp::Object* g_c[" << pycp.String(n) << "];\n"
+	out << "static Pycp::Object* g_c[" << pycp.String(slots) << "];\n"
 	out << "static bool g_consts_ready = false;\n\n"
 	out << "static void pycp_init_consts() {\n"
 	out << "    if (g_consts_ready) return;\n"

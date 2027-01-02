@@ -71,6 +71,7 @@ target_compile_definitions(PycpBuiltin_json_obj_static PUBLIC PYCP_STATIC)
 target_link_libraries(PycpBuiltin_json_obj_static PUBLIC PycpCommon)
 
 add_library(PycpBuiltin_json_static STATIC $<TARGET_OBJECTS:PycpBuiltin_json_obj_static>)
+target_compile_definitions(PycpBuiltin_json_static PUBLIC PYCP_STATIC)
 set_target_properties(PycpBuiltin_json_static PROPERTIES
     OUTPUT_NAME "PycpExt_json"
     ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib

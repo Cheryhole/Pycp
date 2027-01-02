@@ -66,6 +66,7 @@ target_include_directories(PycpBuiltin_time_obj_static PUBLIC
 target_compile_definitions(PycpBuiltin_time_obj_static PUBLIC PYCP_STATIC)
 
 add_library(PycpBuiltin_time_static STATIC $<TARGET_OBJECTS:PycpBuiltin_time_obj_static>)
+target_compile_definitions(PycpBuiltin_time_static PUBLIC PYCP_STATIC)
 set_target_properties(PycpBuiltin_time_static PROPERTIES
     OUTPUT_NAME "PycpExt_time"
     ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib

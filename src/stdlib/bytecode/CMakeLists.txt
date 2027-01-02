@@ -63,6 +63,7 @@ target_include_directories(PycpBuiltin_bytecode_obj_static PUBLIC
 target_compile_definitions(PycpBuiltin_bytecode_obj_static PUBLIC PYCP_STATIC)
 
 add_library(PycpBuiltin_bytecode_static STATIC $<TARGET_OBJECTS:PycpBuiltin_bytecode_obj_static>)
+target_compile_definitions(PycpBuiltin_bytecode_static PUBLIC PYCP_STATIC)
 set_target_properties(PycpBuiltin_bytecode_static PROPERTIES
     OUTPUT_NAME "PycpExt_bytecode"
     ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib

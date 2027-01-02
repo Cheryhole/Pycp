@@ -90,7 +90,7 @@ namespace Pycp {
 // 符号名 = "PycpModule_" + name（name 拼入符号名），与运行时按导入名
 // dlsym 查找及 AOT 静态直接引用的约定一致。
 #define PYCP_EXPORT_MODULE(name) \
-	PYCP_MODULE_EXPORT Pycp::Module* PycpModule_##name()
+	PYCP_MODULE_EXPORT Pycp::Module* PycpModule_##name() PYCP_MODULE_THROWS
 
 // =============================================================
 // 参数规范框架

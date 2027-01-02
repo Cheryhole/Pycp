@@ -66,6 +66,7 @@ target_include_directories(PycpBuiltin_maths_obj_static PUBLIC
 target_compile_definitions(PycpBuiltin_maths_obj_static PUBLIC PYCP_STATIC)
 
 add_library(PycpBuiltin_maths_static STATIC $<TARGET_OBJECTS:PycpBuiltin_maths_obj_static>)
+target_compile_definitions(PycpBuiltin_maths_static PUBLIC PYCP_STATIC)
 set_target_properties(PycpBuiltin_maths_static PROPERTIES
     OUTPUT_NAME "PycpExt_maths"
     ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib

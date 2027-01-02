@@ -87,6 +87,7 @@ target_compile_definitions(PycpBuiltin_sstream_obj_static PUBLIC PYCP_STATIC)
 target_link_libraries(PycpBuiltin_sstream_obj_static PUBLIC PycpCommon)
 
 add_library(PycpBuiltin_sstream_static STATIC $<TARGET_OBJECTS:PycpBuiltin_sstream_obj_static>)
+target_compile_definitions(PycpBuiltin_sstream_static PUBLIC PYCP_STATIC)
 set_target_properties(PycpBuiltin_sstream_static PROPERTIES
     OUTPUT_NAME "PycpExt_sstream"
     ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib

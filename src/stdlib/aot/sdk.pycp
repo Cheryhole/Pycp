@@ -93,8 +93,10 @@ func validate_sdk_root(root: String) -> Map {
 			break
 		}
 	}
-	// MSVC 静态运行时使用 PycpRuntime_static.lib，避免与导入库 PycpRuntime.lib 同名。
-	for rc in ["libPycpRuntime.a", "PycpRuntime_static.lib", "PycpRuntime.lib", "libPycpRuntime.lib"] {
+	// 只接受真正的静态运行时库：MSVC 的 PycpRuntime.lib 是共享导入库，若误作
+	// 静态运行时链接，静态扩展引用的 None::instance / Ellipsis::instance 等普通
+	// 数据符号无法解析，因此不把它作为回退候选。
+	for rc in ["libPycpRuntime.a", "PycpRuntime_static.lib"] {
 		let a = os.join(res["lib_dir"], rc)
 		if (os.is_file(a)) {
 			res["static_runtime"] = a

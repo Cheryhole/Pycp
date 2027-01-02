@@ -97,7 +97,7 @@ func emit_module_reg(names: List, entry_name: String, kinds: Object) -> String {
 	out << "#include \"abi/PycpABI.hpp\"\n\n"
 	for nm in names {
 		if (nm != entry_name and map_has(kinds, nm) and kinds[nm] == "static") {
-			out << "extern \"C\" void PycpModule_" << sanitize_module_name(pycp.String(nm)) << "_Reset();\n"
+			out << "extern \"C\" void PycpModule_" << sanitize_module_name(pycp.String(nm)) << "_Reset() PYCP_MODULE_THROWS;\n"
 		}
 	}
 	out << "\nnamespace {\n"
@@ -273,6 +273,10 @@ func main(argv: List) -> Integer {
 	if (sdk_info["valid"] != True) {
 		io.print("AOT error: Pycp runtime SDK not found.")
 		for td in sdk_info["tried"] { io.print("  - " + td) }
+		return 2
+	}
+	if (runtime_link == "static" and pycp.String(sdk_info["static_runtime"]) == "") {
+		io.print("AOT error: static runtime library not found in SDK lib/ (expected libPycpRuntime.a or PycpRuntime_static.lib).")
 		return 2
 	}
 

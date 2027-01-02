@@ -78,6 +78,7 @@ target_include_directories(PycpBuiltin_moduletools_obj_static PUBLIC
 target_compile_definitions(PycpBuiltin_moduletools_obj_static PUBLIC PYCP_STATIC)
 
 add_library(PycpBuiltin_moduletools_static STATIC $<TARGET_OBJECTS:PycpBuiltin_moduletools_obj_static>)
+target_compile_definitions(PycpBuiltin_moduletools_static PUBLIC PYCP_STATIC)
 set_target_properties(PycpBuiltin_moduletools_static PROPERTIES
     OUTPUT_NAME "PycpExt_moduletools"
     ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib

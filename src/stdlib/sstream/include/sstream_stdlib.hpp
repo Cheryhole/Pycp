@@ -23,7 +23,7 @@ class Module; // 前置声明（完整定义见 runtime 的 backend/include/Pycp
 constexpr const char* MODULE_NAME = "sstream";
 
 // 模块入口（定义于 PycpModule.cpp，与 PYCP_EXPORT_MODULE 共用链接约定）。
-PYCP_MODULE_EXPORT Module* PycpModule_sstream();
+PYCP_MODULE_EXPORT Module* PycpModule_sstream() PYCP_MODULE_THROWS;
 
 } // namespace Pycp
 

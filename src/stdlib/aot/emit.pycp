@@ -181,7 +181,7 @@ func emit_module(ctx: Map, module_name: String, program: Object, is_entry: Boole
 	// 生成代码直接引用 PycpModule_<sanitized> 并交给 InitStaticModule。
 	if (ctx["static_modules"].length() > 0) {
 		for sm in ctx["static_modules"] {
-			emitln(ctx, "extern \"C\" Pycp::Module* " + mod_init_symbol(pycp.String(sm)) + "();")
+			emitln(ctx, "extern \"C\" Pycp::Module* " + mod_init_symbol(pycp.String(sm)) + "() PYCP_MODULE_THROWS;")
 		}
 		emitln(ctx, "")
 	}
@@ -203,7 +203,7 @@ func emit_module(ctx: Map, module_name: String, program: Object, is_entry: Boole
 	}
 
 	// 前向声明统一在组装阶段输出（此处函数数量尚未包含嵌套函数）。
-	emitln(ctx, "PYCP_MODULE_EXPORT Pycp::Module* " + mod_init_symbol(module_name) + "() {")
+	emitln(ctx, "PYCP_MODULE_EXPORT Pycp::Module* " + mod_init_symbol(module_name) + "() PYCP_MODULE_THROWS {")
 	emitln(ctx, "    Pycp::Module* mod = g_self_mod;")
 	emitln(ctx, "    if (!g_self_done) {")
 	emitln(ctx, "        pycp_init_consts();")
@@ -267,7 +267,7 @@ func emit_module(ctx: Map, module_name: String, program: Object, is_entry: Boole
 	emitln(ctx, "    }")
 	emitln(ctx, "    return mod;")
 	emitln(ctx, "}")
-	emitln(ctx, "PYCP_MODULE_EXPORT void " + mod_init_symbol(module_name) + "_Reset() {")
+	emitln(ctx, "PYCP_MODULE_EXPORT void " + mod_init_symbol(module_name) + "_Reset() PYCP_MODULE_THROWS {")
 	emitln(ctx, "    g_self_done = false;")
 	emitln(ctx, "    g_self_mod = nullptr;")
 	emitln(ctx, "    g_module = nullptr;")
