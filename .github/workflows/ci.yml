@@ -150,3 +150,70 @@ jobs:
             *.log
           if-no-files-found: warn
           retention-days: 14
+
+  windows-msvc:
+    name: Windows x86_64 (MSVC ${{ matrix.config }})
+    runs-on: windows-2025
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        config: [Release, Debug]
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      PYCP_TEST_LOG_DIR: build/test-logs
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Install win_flex_bison
+        run: |
+          choco install winflexbison3 -y --no-progress
+          $tools = Get-ChildItem -Recurse -Filter win_bison.exe `
+            "$env:ProgramData\chocolatey\lib\winflexbison3" |
+            Select-Object -First 1 -ExpandProperty DirectoryName
+          if (-not $tools) { throw "win_bison.exe not found after choco install." }
+          Add-Content $env:GITHUB_PATH $tools
+          "BISON_EXECUTABLE=$tools\win_bison.exe" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "FLEX_EXECUTABLE=$tools\win_flex.exe" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Show toolchain
+        run: |
+          cmake --version
+          & "$env:BISON_EXECUTABLE" --version
+          & "$env:FLEX_EXECUTABLE" --version
+
+      - name: Configure
+        run: |
+          # hosted runner 只预装 VS 2022：显式生成器，不使用仓库 preset（VS 18 2026）。
+          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 `
+            -DPYCP_INSTALL_ENV=OFF `
+            "-DBISON_EXECUTABLE=$env:BISON_EXECUTABLE" `
+            "-DFLEX_EXECUTABLE=$env:FLEX_EXECUTABLE"
+
+      - name: Build
+        run: cmake --build build --config ${{ matrix.config }} --parallel 2
+
+      - name: Windows runtime smoke test
+        run: |
+          $exe = "build\dist\${{ matrix.config }}\pycp.exe"
+          if (-not (Test-Path $exe)) { throw "missing $exe" }
+          & $exe --help
+
+      - name: Test
+        run: |
+          ctest --test-dir build -C ${{ matrix.config }} --output-on-failure --parallel 2
+
+      - name: Upload test logs
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: logs-windows-msvc-${{ matrix.config }}
+          path: |
+            build/test-logs/
+            build/**/*.log
+            *.log
+          if-no-files-found: warn
+          retention-days: 14

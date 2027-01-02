@@ -99,11 +99,15 @@ on XPASS (forcing cleanup of obsolete entries).
 
 ## Compiler and platform notes
 
-- Windows MSVC uses Visual Studio 17 2022 (MSBuild)
-  and needs `win_flex_bison` for parser generation; the static runtime is named
-  `PycpRuntime_static.lib` to avoid colliding with the shared import library
-  `PycpRuntime.lib`. Generated AOT projects inherit the active generator,
-  compiler and configuration and copy `PycpRuntime.dll` next to the exe.
+- Windows MSVC needs `win_flex_bison` for parser generation; the static runtime
+  is named `PycpRuntime_static.lib` to avoid colliding with the shared import
+  library `PycpRuntime.lib`. Generated AOT projects inherit the active
+  generator, compiler and configuration and copy `PycpRuntime.dll` next to the
+  exe. The repo preset `windows-msvc` targets Visual Studio 18 2026 (local dev
+  machines); GitHub Actions CI uses the hosted-runner generator explicitly
+  (`-G "Visual Studio 17 2022"`) with `choco install winflexbison3`
+  (bison 3.x, required by `-Wcounterexamples`). Both VS versions are supported;
+  use `-C Release` / `-C Debug` with the multi-config generator.
 - Windows MinGW-w64 UCRT64 uses `MinGW Makefiles`; Linux/macOS use `Unix Makefiles`.
 - POSIX install-env escaping test (`install_env_script_escape`) is registered
   only when `zsh` is found on a non-Windows host, matching the documented POSIX
@@ -111,12 +115,13 @@ on XPASS (forcing cleanup of obsolete entries).
 
 ## Platform responsibilities
 
-GitHub Actions runs Linux x86_64 and Windows x86_64 (UCRT64), including the
-full AOT equivalence matrix. macOS ARM64 (macOS 15+) is validated locally by the
-maintainer on Apple Silicon instead of a queued GitHub Runner; before a release
-candidate, record the commit SHA, toolchain versions, clean Release build,
-`tests/run.sh`, `tests/fixtures/object_centric/run.sh`, AOT equivalence results
-and standalone distribution run on that Mac.
+GitHub Actions runs Linux x86_64, Windows x86_64 (UCRT64) and Windows x86_64
+(MSVC, Release + Debug), including the full AOT equivalence matrix. macOS ARM64
+(macOS 15+) is validated locally by the maintainer on Apple Silicon instead of a
+queued GitHub Runner; before a release candidate, record the commit SHA,
+toolchain versions, clean Release build, `tests/run.sh`,
+`tests/fixtures/object_centric/run.sh`, AOT equivalence results and standalone
+distribution run on that Mac.
 
 ### macOS ARM64 local acceptance
 
