@@ -13,8 +13,10 @@ set(PYCP_TEST_CASES "${CMAKE_CURRENT_SOURCE_DIR}/cases")
 set(PYCP_TEST_WORK "${CMAKE_CURRENT_BINARY_DIR}/work")
 set(PYCP_DIAG_CASES "${CMAKE_CURRENT_BINARY_DIR}/diag_cases")
 set(PYCP_TEST_LOGS "${CMAKE_BINARY_DIR}/test-logs")
-set(PYCP_TEST_EXE "$<TARGET_FILE:pycp>")
-set(PYCP_TEST_DIST "${CMAKE_BINARY_DIR}/dist")
+# CTest 完全使用 dist 中的解释器与 SDK（多配置下 dist 按 $<CONFIG> 隔离）；
+# 单配置与多配置均通过生成器表达式求值，兼容 CMake 3.15。
+set(PYCP_TEST_DIST "${PYCP_DIST_OUT_DIR}")
+set(PYCP_TEST_EXE "${PYCP_TEST_DIST}/pycp$<TARGET_FILE_SUFFIX:pycp>")
 file(MAKE_DIRECTORY "${PYCP_TEST_WORK}" "${PYCP_DIAG_CASES}" "${PYCP_TEST_LOGS}")
 
 set(PYCP_AOT_BUILD_JOBS 1 CACHE STRING
@@ -374,9 +376,17 @@ else()
 endif()
 file(MAKE_DIRECTORY "${PYCP_TEST_WORK}/badmod")
 file(WRITE "${PYCP_TEST_WORK}/badmod/main.pycp" "import badmod\n")
+# 由构建目标直接提供 PRE_COPY_SRC，并显式建立构建依赖，避免 MSVC 下路径假设错误。
+add_custom_target(pycp_test_fixtures ALL
+	COMMAND ${CMAKE_COMMAND} -E make_directory "${PYCP_TEST_WORK}/badmod"
+	COMMAND ${CMAKE_COMMAND} -E copy_if_different
+		"$<TARGET_FILE:PycpBuiltin_io_shared>"
+		"${PYCP_TEST_WORK}/badmod/badmod.${_io_ext}"
+	DEPENDS PycpBuiltin_io_shared pycp-dist
+)
 pycp_add_failure(import_bad_native_entry "main.pycp" "has no entry symbol" "import"
 	WORK_DIR "${PYCP_TEST_WORK}/badmod"
-	PRE_COPY_SRC "${CMAKE_BINARY_DIR}/stdlib/io.${_io_ext}"
+	PRE_COPY_SRC "$<TARGET_FILE:PycpBuiltin_io_shared>"
 	PRE_COPY_DST "${PYCP_TEST_WORK}/badmod/badmod.${_io_ext}")
 
 pycp_add_success(package_role_library
@@ -405,6 +415,8 @@ if(NOT WIN32)
 				"-DEXPECT_FILE=${_env_home}/.zshrc"
 				"-DEXPECT_FILE_CONTAINS=export PYCP_HOME=|export PATH="
 				"-DWORK_DIR=${PYCP_TEST_WORK}"
+				"-DLOG_DIR=${PYCP_TEST_LOGS}"
+				"-DLOG_NAME=install_env_script_escape"
 				"-P" "${PYCP_TEST_SCRIPT_DIR}/PycpExpectSuccess.cmake")
 		pycp_test_props(install_env_script_escape "${PYCP_TEST_WORK}" 60 "runtime,install")
 		set_tests_properties(install_env_script_escape PROPERTIES
@@ -444,21 +456,46 @@ foreach(_item IN LISTS _cpp_selftests)
 			"-DRUN_MAIN=1"
 			"-DEXPECT=${_marker}"
 			"-DWORK_DIR=${PYCP_TEST_WORK}"
+			"-DLOG_DIR=${PYCP_TEST_LOGS}"
+			"-DLOG_NAME=${_target}"
 			"-P" "${PYCP_TEST_SCRIPT_DIR}/PycpExpectSuccess.cmake")
 	pycp_test_props(${_target} "${PYCP_TEST_WORK}" 60 "runtime;cpp-api")
 endforeach()
 
 # BUILD_TEST=ON 的内部运行时自测同样纳入 CTest
 if(TARGET pycp-selftest)
-	add_test(NAME runtime_pycp_selftest COMMAND pycp-selftest)
+	add_test(NAME runtime_pycp_selftest
+		COMMAND "${CMAKE_COMMAND}"
+			"-DPYCP=$<TARGET_FILE:pycp-selftest>"
+			"-DRUN_MAIN=1"
+			"-DWORK_DIR=${PYCP_TEST_WORK}"
+			"-DLOG_DIR=${PYCP_TEST_LOGS}"
+			"-DLOG_NAME=runtime_pycp_selftest"
+			"-P" "${PYCP_TEST_SCRIPT_DIR}/PycpExpectSuccess.cmake")
 	pycp_test_props(runtime_pycp_selftest "${PYCP_TEST_WORK}" 60 "runtime;cpp-api")
 endif()
 if(TARGET pycp-hooks-test)
-	add_test(NAME runtime_hooks_selftest COMMAND pycp-hooks-test)
+	add_test(NAME runtime_hooks_selftest
+		COMMAND "${CMAKE_COMMAND}"
+			"-DPYCP=$<TARGET_FILE:pycp-hooks-test>"
+			"-DRUN_MAIN=1"
+			"-DEXPECT=HOOKS OK"
+			"-DWORK_DIR=${PYCP_TEST_WORK}"
+			"-DLOG_DIR=${PYCP_TEST_LOGS}"
+			"-DLOG_NAME=runtime_hooks_selftest"
+			"-P" "${PYCP_TEST_SCRIPT_DIR}/PycpExpectSuccess.cmake")
 	pycp_test_props(runtime_hooks_selftest "${PYCP_TEST_WORK}" 60 "runtime;cpp-api")
 endif()
 if(TARGET pycp-interop-test)
-	add_test(NAME runtime_interop_selftest COMMAND pycp-interop-test)
+	add_test(NAME runtime_interop_selftest
+		COMMAND "${CMAKE_COMMAND}"
+			"-DPYCP=$<TARGET_FILE:pycp-interop-test>"
+			"-DRUN_MAIN=1"
+			"-DEXPECT=INTEROP OK"
+			"-DWORK_DIR=${PYCP_TEST_WORK}"
+			"-DLOG_DIR=${PYCP_TEST_LOGS}"
+			"-DLOG_NAME=runtime_interop_selftest"
+			"-P" "${PYCP_TEST_SCRIPT_DIR}/PycpExpectSuccess.cmake")
 	pycp_test_props(runtime_interop_selftest "${PYCP_TEST_WORK}" 60 "runtime;cpp-api")
 endif()
 
@@ -575,6 +612,7 @@ foreach(_aot_mode IN ITEMS debug release)
 					"-DAOT_MODE=${_aot_mode}"
 					"-DOUT_DIR=${CMAKE_CURRENT_BINARY_DIR}/equiv/${_rel_id}_${_mode}_${_aot_mode}"
 					"-DLOG_DIR=${PYCP_TEST_LOGS}"
+					"-DLOG_NAME=${_name}_${_mode}"
 					"-DXFAIL=${_xfail}"
 					"-DPYCP_AOT_BUILD_JOBS=${PYCP_AOT_BUILD_JOBS}"
 					${PYCP_TOOLCHAIN_ARGS}

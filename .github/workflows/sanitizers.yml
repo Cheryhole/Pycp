@@ -26,12 +26,12 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake ninja-build flex bison zsh coreutils clang
+          sudo apt-get install -y cmake make flex bison zsh coreutils clang
 
       - name: Configure
         shell: bash
         run: |
-          cmake -S . -B build -G Ninja \
+          cmake -S . -B build -G "Unix Makefiles" \
             -DCMAKE_BUILD_TYPE=Debug \
             -DCMAKE_C_COMPILER=clang \
             -DCMAKE_CXX_COMPILER=clang++ \

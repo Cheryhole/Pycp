@@ -134,6 +134,8 @@ if(NOT INCLUDE_DIR)
 else()
 	pycp_dist_abs(INCLUDE_DIR "${INCLUDE_DIR}" "${BASE_DIR}")
 endif()
+# EXE_FILE 会被复制到 DIST_DIR 根目录，因此 stdlib 始终位于 DIST_DIR/stdlib，
+# 即 dist 内 pycp.exe 的同级目录（运行时 GetStdlibDir() 的硬约束）。
 set(PYCP_DIST_STDLIB_DIR "${DIST_DIR}/stdlib")
 
 file(MAKE_DIRECTORY "${DIST_DIR}")

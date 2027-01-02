@@ -92,7 +92,11 @@ if(LOG_DIR)
 			set(_case_name "case")
 		endif()
 	endif()
-	file(WRITE "${LOG_DIR}/${_case_name}.log" "rc=${_rc}\n--- stdout ---\n${_out}\n--- stderr ---\n${_err}\n")
+	# Windows 文件名禁用 |、:、*、?、"、<、>、\ 等字符；只保留安全字符集，
+	# 原始 CMD_ARGS / FIRST_ARGS 完整记录在日志内容中，不丢失诊断信息。
+	string(REGEX REPLACE "[^A-Za-z0-9_.-]" "_" _case_name "${_case_name}")
+	file(WRITE "${LOG_DIR}/${_case_name}.log"
+		"rc=${_rc}\n--- args ---\n${CMD_ARGS}\n--- first args ---\n${FIRST_ARGS}\n--- stdout ---\n${_out}\n--- stderr ---\n${_err}\n")
 endif()
 
 if(NOT _rc EQUAL 0)

@@ -43,11 +43,18 @@ set(_all "${_out}\n${_err}")
 
 if(LOG_DIR)
 	file(MAKE_DIRECTORY "${LOG_DIR}")
-	get_filename_component(_case_name "${ARGS}" NAME)
-	if(_case_name STREQUAL "" OR _case_name STREQUAL ".")
-		set(_case_name "failure")
+	if(LOG_NAME)
+		set(_case_name "${LOG_NAME}")
+	else()
+		get_filename_component(_case_name "${ARGS}" NAME)
+		if(_case_name STREQUAL "" OR _case_name STREQUAL ".")
+			set(_case_name "failure")
+		endif()
 	endif()
-	file(WRITE "${LOG_DIR}/${_case_name}.log" "rc=${_rc}\n--- stdout ---\n${_out}\n--- stderr ---\n${_err}\n")
+	# 使用稳定且 Windows 合法的测试标识作为日志名，保留原始命令行参数在内容中。
+	string(REGEX REPLACE "[^A-Za-z0-9_.-]" "_" _case_name "${_case_name}")
+	file(WRITE "${LOG_DIR}/${_case_name}.log"
+		"rc=${_rc}\n--- args ---\n${ARGS}\n--- stdout ---\n${_out}\n--- stderr ---\n${_err}\n")
 endif()
 
 if(EXPECT_RC)

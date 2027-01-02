@@ -99,12 +99,12 @@ on XPASS (forcing cleanup of obsolete entries).
 
 ## Compiler and platform notes
 
-- Windows MSVC uses Visual Studio 17 2022 (or Ninja from a Developer Prompt)
+- Windows MSVC uses Visual Studio 17 2022 (MSBuild)
   and needs `win_flex_bison` for parser generation; the static runtime is named
   `PycpRuntime_static.lib` to avoid colliding with the shared import library
   `PycpRuntime.lib`. Generated AOT projects inherit the active generator,
   compiler and configuration and copy `PycpRuntime.dll` next to the exe.
-- Windows MinGW-w64 UCRT64 uses `MinGW Makefiles` / Ninja.
+- Windows MinGW-w64 UCRT64 uses `MinGW Makefiles`; Linux/macOS use `Unix Makefiles`.
 - POSIX install-env escaping test (`install_env_script_escape`) is registered
   only when `zsh` is found on a non-Windows host, matching the documented POSIX
   shell profile behavior; no silent skipping on Windows.
@@ -128,7 +128,7 @@ export PATH="$(brew --prefix coreutils)/libexec/gnubin:$PATH"
 cmake --version; c++ --version; bison --version; flex --version
 
 # 1) Release build (same toolchain overrides as release.yml)
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+cmake -S . -B build -G "Unix Makefiles" -DCMAKE_BUILD_TYPE=Release \
   -DPYCP_INSTALL_ENV=OFF \
   -DBISON_EXECUTABLE="$(brew --prefix bison)/bin/bison" \
   -DFLEX_EXECUTABLE=/usr/bin/flex

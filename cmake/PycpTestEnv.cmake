@@ -10,15 +10,28 @@ function(pycp_test_env out_var)
 	set(_env "PYCP_TEST_LOG_DIR=${CMAKE_BINARY_DIR}/test-logs")
 	file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/test-logs")
 
+	set(_dist_root "${PYCP_DIST_DIR}")
+	if(PYCP_DIST_PLATFORM_SUBDIR)
+		string(TOLOWER "${CMAKE_SYSTEM_NAME}" _env_sys)
+		string(TOLOWER "${CMAKE_SYSTEM_PROCESSOR}" _env_arch)
+		set(_dist_root "${_dist_root}/${_env_sys}-${_env_arch}")
+	endif()
+	# 配置期展开所有配置目录，兼容 CMake 3.15（ENVIRONMENT 属性不依赖 genex）。
+	set(_dist_dirs "")
+	set(_build_dirs "")
+	if(PYCP_IS_MULTI_CONFIG)
+		foreach(_cfg IN LISTS CMAKE_CONFIGURATION_TYPES)
+			list(APPEND _dist_dirs "${_dist_root}/${_cfg}" "${_dist_root}/${_cfg}/lib")
+			list(APPEND _build_dirs "${CMAKE_BINARY_DIR}/${_cfg}" "${CMAKE_BINARY_DIR}/backend/${_cfg}")
+		endforeach()
+	else()
+		list(APPEND _dist_dirs "${_dist_root}" "${_dist_root}/lib")
+		list(APPEND _build_dirs "${CMAKE_BINARY_DIR}" "${CMAKE_BINARY_DIR}/backend")
+	endif()
+
 	if(WIN32)
-		# PE/COFF 无 rpath： windows 下用 PATH 定位 PycpRuntime.dll 与 stdlib 扩展。
-		set(_dirs
-			"${CMAKE_BINARY_DIR}"
-			"${CMAKE_BINARY_DIR}/dist"
-			"${CMAKE_BINARY_DIR}/dist/lib"
-			"${CMAKE_BINARY_DIR}/stdlib"
-			"${CMAKE_BINARY_DIR}/backend"
-		)
+		# PE/COFF 无 rpath：windows 下用 PATH 定位 dist 中的 PycpRuntime.dll 与 stdlib 扩展。
+		set(_dirs ${_dist_dirs} ${_build_dirs})
 		set(_win_path "")
 		foreach(_d IN LISTS _dirs)
 			if(_win_path STREQUAL "")
@@ -37,7 +50,13 @@ function(pycp_test_env out_var)
 		# POSIX 优先依赖目标 RPATH（$ORIGIN / @loader_path）；额外提供
 		# LD_LIBRARY_PATH 兜底（Linux）。macOS 不依赖 DYLD_LIBRARY_PATH。
 		if(UNIX AND NOT APPLE)
-			set(_ld "${CMAKE_BINARY_DIR}/dist/lib:${CMAKE_BINARY_DIR}/backend")
+			set(_ld_list "")
+			foreach(_d IN LISTS _dist_dirs _build_dirs)
+				if(_d MATCHES "/lib$" OR _d MATCHES "/backend(/[^/]+)?$")
+					list(APPEND _ld_list "${_d}")
+				endif()
+			endforeach()
+			string(REPLACE ";" ":" _ld "${_ld_list}")
 			if(DEFINED ENV{LD_LIBRARY_PATH} AND NOT "$ENV{LD_LIBRARY_PATH}" STREQUAL "")
 				set(_ld "${_ld}:$ENV{LD_LIBRARY_PATH}")
 			endif()
@@ -123,15 +142,12 @@ endfunction()
 
 # 查找 AOT 生成的可执行文件（兼容单配置与 Visual Studio 多配置目录）。
 function(pycp_find_built_exe out_var build_dir exe_name config)
+	# 只接受当前配置下的产物或单配置根目录产物，避免误用其它配置的陈旧可执行文件。
 	set(_candidates
-		"${build_dir}/${exe_name}"
-		"${build_dir}/${exe_name}.exe"
 		"${build_dir}/${config}/${exe_name}"
 		"${build_dir}/${config}/${exe_name}.exe"
-		"${build_dir}/Debug/${exe_name}"
-		"${build_dir}/Debug/${exe_name}.exe"
-		"${build_dir}/Release/${exe_name}"
-		"${build_dir}/Release/${exe_name}.exe"
+		"${build_dir}/${exe_name}"
+		"${build_dir}/${exe_name}.exe"
 	)
 	foreach(_c IN LISTS _candidates)
 		if(EXISTS "${_c}")

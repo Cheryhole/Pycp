@@ -42,12 +42,12 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake ninja-build flex bison zsh coreutils
+          sudo apt-get install -y cmake make flex bison zsh coreutils
 
       - name: Install macOS dependencies
         if: runner.os == 'macOS'
         run: |
-          brew install cmake ninja flex bison zsh coreutils
+          brew install cmake make flex bison zsh coreutils
           echo "$(brew --prefix coreutils)/libexec/gnubin" >> "$GITHUB_PATH"
 
       - uses: msys2/setup-msys2@v2
@@ -66,7 +66,6 @@ jobs:
             mingw-w64-ucrt-x86_64-gcc
             mingw-w64-ucrt-x86_64-cmake
             mingw-w64-ucrt-x86_64-make
-            mingw-w64-ucrt-x86_64-ninja
 
       - name: Configure and build (Unix)
         if: runner.os != 'Windows'
@@ -76,7 +75,7 @@ jobs:
           if [[ "${{ runner.os }}" == "macOS" ]]; then
             EXTRA="-DBISON_EXECUTABLE=$(brew --prefix bison)/bin/bison -DFLEX_EXECUTABLE=/usr/bin/flex"
           fi
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+          cmake -S . -B build -G "Unix Makefiles" -DCMAKE_BUILD_TYPE=Release \
             -DPYCP_INSTALL_ENV=OFF $EXTRA
           cmake --build build --parallel 3
 

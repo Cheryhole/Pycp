@@ -27,7 +27,7 @@ jobs:
       - name: Install Linux dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake ninja-build flex bison zsh coreutils
+          sudo apt-get install -y cmake make flex bison zsh coreutils
 
       - name: Show toolchain
         run: |
@@ -39,7 +39,7 @@ jobs:
       - name: Configure
         shell: bash
         run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+          cmake -S . -B build -G "Unix Makefiles" -DCMAKE_BUILD_TYPE=Release \
             -DPYCP_INSTALL_ENV=OFF
           mkdir -p build/test-logs
 
@@ -98,7 +98,6 @@ jobs:
             mingw-w64-ucrt-x86_64-gcc
             mingw-w64-ucrt-x86_64-cmake
             mingw-w64-ucrt-x86_64-make
-            mingw-w64-ucrt-x86_64-ninja
 
       - name: Show toolchain
         run: |

@@ -9,7 +9,7 @@
     {
       "name": "windows-msvc",
       "displayName": "Windows x86_64 (MSVC)",
-      "generator": "Visual Studio 17 2022",
+      "generator": "Visual Studio 18 2026",
       "binaryDir": "${sourceDir}/build/windows-msvc",
       "cacheVariables": {
         "PYCP_INSTALL_ENV": "OFF"
@@ -28,7 +28,7 @@
     {
       "name": "linux-gcc",
       "displayName": "Linux x86_64 (GCC)",
-      "generator": "Ninja",
+      "generator": "Unix Makefiles",
       "binaryDir": "${sourceDir}/build/linux-gcc",
       "cacheVariables": {
         "CMAKE_C_COMPILER": "gcc",
@@ -40,7 +40,7 @@
     {
       "name": "linux-clang",
       "displayName": "Linux x86_64 (Clang)",
-      "generator": "Ninja",
+      "generator": "Unix Makefiles",
       "binaryDir": "${sourceDir}/build/linux-clang",
       "cacheVariables": {
         "CMAKE_C_COMPILER": "clang",
@@ -52,11 +52,13 @@
     {
       "name": "macos-appleclang",
       "displayName": "macOS ARM64 (Apple Clang)",
-      "generator": "Ninja",
+      "generator": "Unix Makefiles",
       "binaryDir": "${sourceDir}/build/macos-appleclang",
       "cacheVariables": {
         "CMAKE_OSX_ARCHITECTURES": "arm64",
         "CMAKE_BUILD_TYPE": "Release",
+        "BISON_EXECUTABLE": "/opt/homebrew/opt/bison/bin/bison",
+        "FLEX_EXECUTABLE": "/usr/bin/flex",
         "PYCP_INSTALL_ENV": "OFF"
       }
     }

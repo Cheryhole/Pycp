@@ -20,7 +20,7 @@
 # 运行时库输出到 build/backend/（保持既有构建树布局，使 pycp / stdlib 的
 # rpath 与 dist 收集逻辑零改动）。mpdecimal 也随之输出到此。
 # =====================================================================
-set(OUTPUT_DIR ${CMAKE_BINARY_DIR}/backend)
+set(OUTPUT_DIR ${CMAKE_BINARY_DIR}/backend${PYCP_CFG_SUBDIR})
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${OUTPUT_DIR})
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${OUTPUT_DIR})
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${OUTPUT_DIR})

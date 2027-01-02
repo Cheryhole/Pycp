@@ -63,12 +63,20 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-# 多配置生成器（Visual Studio / Xcode / Ninja Multi-Config）通过 --config
+# 多配置生成器（Visual Studio / Xcode）通过 --config
 # 选择配置，不得人为设置 CMAKE_BUILD_TYPE，否则会与实际构建配置脱节。
 get_property(PYCP_IS_MULTI_CONFIG GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
 if(NOT PYCP_IS_MULTI_CONFIG AND NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE Debug)
 endif()
+# 统一构建树配置目录：多配置生成器输出至 <build>/<Config>/，单配置保持 <build>/。
+# 含生成器表达式的路径仅用于构建期命令与 add_test，不参与配置期文件操作。
+if(PYCP_IS_MULTI_CONFIG)
+    set(PYCP_CFG_SUBDIR "/$<CONFIG>")
+else()
+    set(PYCP_CFG_SUBDIR "")
+endif()
+set(PYCP_BUILD_BIN_DIR "${CMAKE_BINARY_DIR}${PYCP_CFG_SUBDIR}")
 
 if(MSVC)
     # 源码含 UTF-8 中文注释；MSVC 默认按本地代码页（如 936）解析会产生 C4819，
@@ -315,6 +323,7 @@ if(BUILD_RUNTIME_SHARED)
     install(TARGETS PycpRuntime_shared
         LIBRARY DESTINATION lib
         RUNTIME DESTINATION bin   # Windows：DLL 需与 exe 同级才能被找到
+        ARCHIVE DESTINATION lib   # Windows 导入库 / MinGW .dll.a（AOT 链接必需）
     )
 endif()
 
@@ -329,6 +338,7 @@ if(PYCP_STDLIB_TARGETS)
     install(TARGETS ${PYCP_STDLIB_TARGETS}
         LIBRARY DESTINATION bin/stdlib
         RUNTIME DESTINATION bin/stdlib
+        ARCHIVE DESTINATION lib   # Windows 导入库，供安装型 SDK 使用
     )
 endif()
 
@@ -418,6 +428,10 @@ if(PYCP_DIST_PLATFORM_SUBDIR)
 else()
     set(PYCP_DIST_OUT_DIR "${PYCP_DIST_DIR}")
 endif()
+# MSVC 等多配置生成器下按配置隔离 dist，避免 Debug/Release 互相覆盖。
+if(PYCP_IS_MULTI_CONFIG)
+    set(PYCP_DIST_OUT_DIR "${PYCP_DIST_OUT_DIR}/$<CONFIG>")
+endif()
 
 # 标准库目标清单：各子库经 GLOBAL 属性注册，新增子库无需改动此处
 set(PYCP_DIST_STDLIB_FILES "")
@@ -479,6 +493,26 @@ foreach(_pkg_dir IN LISTS PYCP_STDLIB_PACKAGE_DIRS)
     string(APPEND PYCP_DIST_STDLIB_PACKAGE_DIRS "${_pkg_dir}")
 endforeach()
 
+# 构建树 pycp 旁也部署完整 stdlib，使直接运行 build/pycp 与 dist/pycp 行为一致；
+# 多配置下路径以 $<TARGET_FILE_DIR:pycp> 为基准，绝不与其它配置混用。
+set(_pycp_exe_stdlib_cmds
+    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:pycp>/stdlib"
+)
+foreach(_stdlib_target IN LISTS PYCP_STDLIB_TARGETS)
+    list(APPEND _pycp_exe_stdlib_cmds
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "$<TARGET_FILE:${_stdlib_target}>"
+                "$<TARGET_FILE_DIR:pycp>/stdlib/")
+endforeach()
+foreach(_pkg aot argparse typehints)
+    list(APPEND _pycp_exe_stdlib_cmds
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/stdlib/${_pkg}"
+                "$<TARGET_FILE_DIR:pycp>/stdlib/${_pkg}")
+endforeach()
+add_custom_command(TARGET pycp POST_BUILD ${_pycp_exe_stdlib_cmds})
+add_dependencies(pycp ${PYCP_STDLIB_TARGETS})
+
 # 收集动作由独立脚本执行（建目录 / 覆盖复制 / 路径规范化 / 缺失即报错），
 # 多值参数以 '|' 分隔，避免路径中的分号被 CMake 列表吞掉。
 add_custom_target(pycp-dist ALL
@@ -501,20 +535,8 @@ add_custom_target(pycp-dist ALL
         -DBUILD_INFO_COMPILER=${CMAKE_CXX_COMPILER_ID}
         -DBUILD_INFO_VERSION=${PROJECT_VERSION}
         -DTARGET_APPLE=${APPLE}
-        -DBUILD_BACKEND_DIR=${CMAKE_BINARY_DIR}/backend
+        -DBUILD_BACKEND_DIR=${CMAKE_BINARY_DIR}/backend${PYCP_CFG_SUBDIR}
         -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/PycpDist.cmake
-    # 构建树同构：把纯 pycp 标准库包也放进 <build>/stdlib/，使 build/pycp
-    # 与 dist/pycp 行为一致（运行期按 GetStdlibDir() = <exe 同级>/stdlib 查找
-    # 包，如 `pycp -m aot`）。否则只有 dist 树可用，构建树会报「未找到」。
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
-        ${CMAKE_CURRENT_SOURCE_DIR}/src/stdlib/aot
-        ${CMAKE_BINARY_DIR}/stdlib/aot
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
-        ${CMAKE_CURRENT_SOURCE_DIR}/src/stdlib/argparse
-        ${CMAKE_BINARY_DIR}/stdlib/argparse
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
-        ${CMAKE_CURRENT_SOURCE_DIR}/src/stdlib/typehints
-        ${CMAKE_BINARY_DIR}/stdlib/typehints
     COMMENT "Collecting final artifacts into ${PYCP_DIST_OUT_DIR}"
     VERBATIM
 )
@@ -523,6 +545,7 @@ add_custom_target(pycp-dist ALL
 # 缺少该依赖时，首次并行构建会出现“收集时 .so 尚未生成”的 FATAL_ERROR。
 add_dependencies(pycp-dist
     pycp
+    mpdec
     ${PYCP_STDLIB_TARGETS}
     ${PYCP_STDLIB_STATIC_TARGETS}
     ${PYCP_DIST_RUNTIME_TARGETS}

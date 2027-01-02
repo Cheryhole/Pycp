@@ -57,7 +57,13 @@ execute_process(
 	ERROR_VARIABLE _gen_err
 	TIMEOUT 180
 )
-set(_log "${LOG_DIR}/equiv_${_case_name}_${MODE}_${AOT_MODE}.log")
+if(LOG_NAME)
+	set(_log_name "${LOG_NAME}")
+else()
+	set(_log_name "equiv_${_case_name}_${MODE}_${AOT_MODE}")
+endif()
+string(REGEX REPLACE "[^A-Za-z0-9_.-]" "_" _log_name "${_log_name}")
+set(_log "${LOG_DIR}/${_log_name}.log")
 file(WRITE "${_log}" "case=${CASE_ABS} mode=${MODE} aot_mode=${AOT_MODE}\n== VM (rc=${_vm_rc}) ==\n${_vm_out}\n${_vm_err}\n== generate (rc=${_rc}) ==\n${_gen_out}\n${_gen_err}\n")
 if(NOT _rc EQUAL 0)
 	message(FATAL_ERROR "PycpAotEquivalenceCase: AOT generate failed (${CASE_ABS} ${MODE})\n${_gen_out}\n${_gen_err}")
