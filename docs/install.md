@@ -35,7 +35,7 @@ Installed binaries use relative rpath so they work under any prefix: macOS uses
 On macOS the install step re-applies an ad-hoc code signature (`codesign --force
 --sign -`) to `pycp` and the installed `.dylib` files after CMake rewrites their
 rpath with `install_name_tool`, so Apple Silicon can launch the installed
-binaries. `build/dist` artifacts are signed at link time and have the build-tree
+binaries. The named distribution package (`pycp-<version>-<platform>-<arch>-<compiler>/`) artifacts are signed at link time and have the build-tree
 rpath removed and re-signed during collection.
 
 ## Install prefix

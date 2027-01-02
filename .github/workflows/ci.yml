@@ -120,7 +120,8 @@ jobs:
 
       - name: Windows runtime smoke test
         run: |
-          export PATH="$PWD/build:$PWD/build/dist:$PWD/build/dist/lib:$PWD/build/backend:$PATH"
+          dist_dir="$(ls -d build/pycp-*)" || exit 1
+          export PATH="$PWD/build:$dist_dir:$dist_dir/lib:$PWD/build/backend:$PATH"
           test -f build/pycp.exe
           ./build/pycp.exe --help
 
@@ -198,7 +199,13 @@ jobs:
 
       - name: Windows runtime smoke test
         run: |
-          $exe = "build\dist\${{ matrix.config }}\pycp.exe"
+          if ("${{ matrix.config }}" -eq "Release") {
+            $dist = Get-ChildItem build -Directory -Filter "pycp-*" | Select-Object -First 1
+          } else {
+            $dist = Get-ChildItem "build\${{ matrix.config }}" -Directory -Filter "pycp-*" | Select-Object -First 1
+          }
+          if (-not $dist) { throw "distribution package directory not found" }
+          $exe = Join-Path $dist.FullName "pycp.exe"
           if (-not (Test-Path $exe)) { throw "missing $exe" }
           & $exe --help
 

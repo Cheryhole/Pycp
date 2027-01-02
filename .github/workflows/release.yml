@@ -88,29 +88,22 @@ jobs:
             -DPYCP_INSTALL_ENV=OFF
           cmake --build build --parallel 2
 
+      - name: Package dist
+        shell: msys2 {0}
+        if: runner.os == 'Windows'
+        run: cmake --build build --target pycp-package --parallel 2
+
       - name: Package dist (Unix)
         if: runner.os != 'Windows'
-        shell: bash
-        run: |
-          name="Pycp-${PYCP_VERSION}-${{ matrix.asset }}"
-          tar -czf "${name}.tar.gz" -C build/dist .
-          shasum -a 256 "${name}.tar.gz" > "${name}.sha256"
-
-      - name: Package dist (Windows)
-        if: runner.os == 'Windows'
-        shell: msys2 {0}
-        run: |
-          name="Pycp-${PYCP_VERSION}-${{ matrix.asset }}"
-          cd build/dist && zip -r "../../${name}.zip" . && cd ../..
-          sha256sum "${name}.zip" > "${name}.sha256"
+        run: cmake --build build --target pycp-package --parallel 2
 
       - name: Upload release artifacts
         uses: actions/upload-artifact@v6
         with:
           name: pycp-${{ matrix.asset }}
           path: |
-            Pycp-*.tar.gz
-            Pycp-*.zip
-            Pycp-*.sha256
+            pycp-*.tar.gz
+            pycp-*.zip
+            pycp-*.sha256
           if-no-files-found: error
           retention-days: 30

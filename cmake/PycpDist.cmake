@@ -121,6 +121,16 @@ endfunction()
 # =====================================================================
 # 规范化目标目录
 # =====================================================================
+# 分发目录重建前先移除旧归档与 SHA256：构建失败时不允许残留看似成功的旧包。
+if(PACKAGE_ARCHIVE)
+	if(EXISTS "${PACKAGE_ARCHIVE}")
+		file(REMOVE "${PACKAGE_ARCHIVE}")
+	endif()
+	if(PACKAGE_SHA256 AND EXISTS "${PACKAGE_SHA256}")
+		file(REMOVE "${PACKAGE_SHA256}")
+	endif()
+endif()
+
 pycp_dist_abs(DIST_DIR "${DIST_DIR}" "${BASE_DIR}")
 
 # 子目录缺省回退到 dist 根目录；stdlib 始终与可执行文件同级（运行时硬约束）

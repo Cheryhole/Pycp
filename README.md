@@ -55,7 +55,7 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j
 ```
 
-构建完成后可执行文件位于 `build/pycp`，最终自包含产物由 `pycp-dist` 目标收集到 `build/dist/`。
+构建完成后可执行文件位于 `build/pycp`，最终自包含产物由 `pycp-dist` 目标收集到命名分发目录（默认随构建自动归档：`pycp-<版本>-<平台>-<架构>-<编译器>/` 与同名归档）。
 
 ## 快速开始
 

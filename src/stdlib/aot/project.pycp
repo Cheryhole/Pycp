@@ -140,7 +140,7 @@ func emit_cmake(spec: Map) -> String {
 	txt << "   NOT EXISTS \"${PYCP_DIST}/include/object/PycpFrameContext.hpp\")\n"
 	txt << "    message(FATAL_ERROR\n"
 	txt << "        \"Pycp SDK with aot support not found at: ${PYCP_DIST}\\n\"\n"
-	txt << "        \"please point PYCP_DIST at the correct SDK: cmake -S . -B build -DPYCP_DIST=<pycp build/dist>\")\n"
+	txt << "        \"please point PYCP_DIST at the correct SDK: pass the named distribution directory (pycp-<version>-<platform>-<arch>-<compiler>) via -DPYCP_DIST=<dir>\")\n"
 	txt << "endif()\n\n"
 
 	txt << "set(PYCP_ENTRY_SRC \"__pycp_main.gen.cpp\")\n"

@@ -27,11 +27,24 @@ endif()
 if(NOT PYCP_DIST)
 	get_filename_component(_pycp_dir "${PYCP}" DIRECTORY)
 	get_filename_component(_pycp_dir_name "${_pycp_dir}" NAME)
-	if(_pycp_dir_name STREQUAL "dist")
-		# CTest 直接运行 dist/pycp.exe 时，其所在目录即 SDK 根。
+	if(_pycp_dir_name MATCHES "^pycp-")
+		# 运行命名分发目录中的 pycp 时，其所在目录即 SDK 根。
 		set(PYCP_DIST "${_pycp_dir}")
 	else()
-		set(PYCP_DIST "${_pycp_dir}/dist")
+		# 构建树 pycp：在构建目录下寻找命名分发目录（pycp-<version>-*）。
+		set(PYCP_DIST "")
+		file(GLOB _pycp_dist_candidates "${_pycp_dir}/pycp-*")
+		foreach(_cand IN LISTS _pycp_dist_candidates)
+			if(IS_DIRECTORY "${_cand}")
+				set(PYCP_DIST "${_cand}")
+				break()
+			endif()
+		endforeach()
+		if(NOT PYCP_DIST)
+			message(FATAL_ERROR
+				"PycpAotEquivalence: distribution package directory (pycp-*) not found in ${_pycp_dir}; "
+				"pass -DPYCP_DIST=<named distribution directory> explicitly.")
+		endif()
 	endif()
 endif()
 if(NOT LOG_DIR)

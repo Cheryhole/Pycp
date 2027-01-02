@@ -146,10 +146,11 @@ cmake --build build --target pycp-aot-equiv --parallel 3
 cmake --build build --target pycp-aot-equiv-release --parallel 3
 
 # 3) Standalone dist, signature and rpath checks
-codesign --verify --strict build/dist/pycp build/dist/libPycpRuntime.dylib \
-  build/dist/stdlib/*.dylib
-otool -l build/dist/pycp | grep -A2 LC_RPATH     # no build-tree absolute rpath
-TMP="$(mktemp -d)"; cp -R build/dist "$TMP/dist"
+dist_dir="$(ls -d build/pycp-*)"
+codesign --verify --strict "$dist_dir/pycp" "$dist_dir/libPycpRuntime.dylib" \
+  "$dist_dir"/stdlib/*.dylib
+otool -l "$dist_dir/pycp" | grep -A2 LC_RPATH     # no build-tree absolute rpath
+TMP="$(mktemp -d)"; dist_dir="$(ls -d build/pycp-*)"; cp -R "$dist_dir" "$TMP/dist"
 ROOT="$PWD"
 (cd "$TMP/dist" && ./pycp "$ROOT/tests/cases/modules_stdlib.pycp" &&
   ./pycp -m aot --help >/dev/null)

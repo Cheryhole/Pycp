@@ -140,7 +140,7 @@ message(STATUS "Flex  : ${FLEX_EXECUTABLE}")
 # 扩展统一【动态链接】运行时：全进程只存在一份运行时状态（GC 池、小整数池、
 # 扩展句柄缓存），避免每个扩展 .so 内嵌一份副本。静态库仍产出，供 AOT 生成
 # 代码选择静态链接。想退回纯静态，配置 -DBUILD_RUNTIME_SHARED=OFF。
-# 所有产物最终由 pycp-dist 目标收集到最终输出目录（默认 build/dist）。
+# 所有产物最终由 pycp-dist 目标收集到命名分发目录（pycp-<版本>-<平台>-<架构>-<编译器>）。
 # =====================================================================
 set(BUILD_RUNTIME_STATIC ON CACHE BOOL "Build static PycpRuntime library")
 # 全平台默认构建 shared 运行时。Windows 下更是刚需：内置扩展 DLL
@@ -407,30 +407,112 @@ endif()
 # 触发：默认随 ALL 自动执行；也可单独执行（幂等，仅覆盖同名文件、不清空目录）：
 #   cmake --build build --target pycp-dist
 # 自定义：
-#   -DPYCP_DIST_DIR=<path>              改输出位置（默认 build/dist）
-#   -DPYCP_DIST_PLATFORM_SUBDIR=ON      输出到 dist/<system>-<arch>/，
-#                                       多平台/多架构产物共存不冲突
+#   -DPYCP_DIST_DIR=<path>              改分发根目录（默认 <build>）
+#   -DPYCP_DIST_PLATFORM_SUBDIR=ON      在分发根目录下先分 <system>-<arch>/ 层
 #   -DPYCP_DIST_WRITE_BUILD_INFO=OFF    不生成 BUILD_INFO.txt
 # =====================================================================
-set(PYCP_DIST_DIR "${CMAKE_BINARY_DIR}/dist" CACHE PATH
-    "Final output directory for the collected Pycp artifacts")
+set(PYCP_DIST_DIR "${CMAKE_BINARY_DIR}" CACHE PATH
+    "Root directory that holds the named distribution package")
 option(PYCP_DIST_PLATFORM_SUBDIR
-    "Place artifacts under <PYCP_DIST_DIR>/<system>-<arch>" OFF)
+    "Place the package under <PYCP_DIST_DIR>/<system>-<arch>" OFF)
 option(PYCP_DIST_WRITE_BUILD_INFO
-    "Write BUILD_INFO.txt into the dist directory" ON)
+    "Write BUILD_INFO.txt into the distribution directory" ON)
 
-# 规范化输出目录（含平台分层子目录）
+# 规范化分发根目录（含平台分层子目录）
 file(TO_CMAKE_PATH "${PYCP_DIST_DIR}" PYCP_DIST_DIR)
+
+# ---------------------------------------------------------------------
+# 包名：pycp-<version>-<platform>-<arch>-<compiler>
+# 版本取 PROJECT_VERSION；平台/架构/编译器按目标环境归一化，未知即报错。
+# ---------------------------------------------------------------------
+if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
+    set(PYCP_PACKAGE_PLATFORM "windows")
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    set(PYCP_PACKAGE_PLATFORM "linux")
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+    set(PYCP_PACKAGE_PLATFORM "macos")
+else()
+    message(FATAL_ERROR
+        "pycp-package: unsupported target platform '${CMAKE_SYSTEM_NAME}'.")
+endif()
+
+# 架构：优先 CMake 生成器平台（MSVC -A），其次 macOS 目标切片，
+# 最后回退 CMAKE_SYSTEM_PROCESSOR；统一归一化，不做宿主/目标混猜。
+set(_pkg_arch_raw "")
+if(CMAKE_GENERATOR_PLATFORM)
+    set(_pkg_arch_raw "${CMAKE_GENERATOR_PLATFORM}")
+elseif(CMAKE_OSX_ARCHITECTURES)
+    list(GET CMAKE_OSX_ARCHITECTURES 0 _pkg_arch_raw)
+else()
+    set(_pkg_arch_raw "${CMAKE_SYSTEM_PROCESSOR}")
+endif()
+string(TOUPPER "${_pkg_arch_raw}" _pkg_arch_upper)
+if(_pkg_arch_upper MATCHES "^(X86_64|AMD64)$")
+    set(PYCP_PACKAGE_ARCH "x86_64")
+elseif(_pkg_arch_upper MATCHES "^(ARM64|AARCH64)$")
+    set(PYCP_PACKAGE_ARCH "arm64")
+else()
+    message(FATAL_ERROR
+        "pycp-package: unsupported target architecture '${_pkg_arch_raw}'.")
+endif()
+
+# 编译器段：AppleClang 优先于 Clang；MinGW 需确认 UCRT 工具链。
+if(PYCP_PACKAGE_COMPILER_SUFFIX)
+    set(PYCP_PACKAGE_COMPILER "${PYCP_PACKAGE_COMPILER_SUFFIX}")
+elseif(CMAKE_CXX_COMPILER_ID STREQUAL "AppleClang")
+    set(PYCP_PACKAGE_COMPILER "appleclang")
+elseif(MSVC)
+    set(PYCP_PACKAGE_COMPILER "msvc")
+elseif(WIN32 AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    include(CheckCXXSourceCompiles)
+    check_cxx_source_compiles("
+        #ifdef _UCRT
+        int main() { return 0; }
+        #else
+        #error not ucrt
+        #endif
+    " PYCP_MINGW_UCRT_DETECTED)
+    if(PYCP_MINGW_UCRT_DETECTED)
+        set(PYCP_PACKAGE_COMPILER "mingw-ucrt")
+    else()
+        message(FATAL_ERROR
+            "pycp-package: MinGW toolchain is not UCRT64; set "
+            "-DPYCP_PACKAGE_COMPILER_SUFFIX=mingw to name the package explicitly.")
+    endif()
+elseif(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    set(PYCP_PACKAGE_COMPILER "gcc")
+elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    set(PYCP_PACKAGE_COMPILER "clang")
+else()
+    message(FATAL_ERROR
+        "pycp-package: unsupported compiler '${CMAKE_CXX_COMPILER_ID}'; set "
+        "-DPYCP_PACKAGE_COMPILER_SUFFIX=<name> to name the package explicitly.")
+endif()
+
+set(PYCP_PACKAGE_NAME "pycp-${PROJECT_VERSION}-${PYCP_PACKAGE_PLATFORM}-${PYCP_PACKAGE_ARCH}-${PYCP_PACKAGE_COMPILER}"
+    CACHE STRING "Distribution package name (directory and archive base)")
+
+if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
+    set(PYCP_PACKAGE_ARCHIVE_FORMAT "zip")
+    set(PYCP_PACKAGE_ARCHIVE_EXT ".zip")
+else()
+    set(PYCP_PACKAGE_ARCHIVE_FORMAT "gz")
+    set(PYCP_PACKAGE_ARCHIVE_EXT ".tar.gz")
+endif()
+
+# 分发目录与归档：单配置直接位于分发根；多配置 Release 与分发根同级，
+# Debug 位于 <root>/Debug/（仅 Release 产出归档）。
 if(PYCP_DIST_PLATFORM_SUBDIR)
     string(TOLOWER "${CMAKE_SYSTEM_NAME}" _dist_system)
     string(TOLOWER "${CMAKE_SYSTEM_PROCESSOR}" _dist_arch)
-    set(PYCP_DIST_OUT_DIR "${PYCP_DIST_DIR}/${_dist_system}-${_dist_arch}")
-else()
-    set(PYCP_DIST_OUT_DIR "${PYCP_DIST_DIR}")
+    set(PYCP_DIST_DIR "${PYCP_DIST_DIR}/${_dist_system}-${_dist_arch}")
 endif()
-# MSVC 等多配置生成器下按配置隔离 dist，避免 Debug/Release 互相覆盖。
 if(PYCP_IS_MULTI_CONFIG)
-    set(PYCP_DIST_OUT_DIR "${PYCP_DIST_OUT_DIR}/$<CONFIG>")
+    set(PYCP_DIST_OUT_DIR "${PYCP_DIST_DIR}$<$<CONFIG:Debug>:/Debug>/${PYCP_PACKAGE_NAME}")
+    set(PYCP_PACKAGE_ARCHIVE "${PYCP_DIST_DIR}$<$<CONFIG:Debug>:/Debug>/${PYCP_PACKAGE_NAME}${PYCP_PACKAGE_ARCHIVE_EXT}")
+else()
+    set(PYCP_DIST_OUT_DIR "${PYCP_DIST_DIR}/${PYCP_PACKAGE_NAME}")
+    set(PYCP_PACKAGE_ARCHIVE "${PYCP_DIST_DIR}/${PYCP_PACKAGE_NAME}${PYCP_PACKAGE_ARCHIVE_EXT}")
 endif()
 
 # 标准库目标清单：各子库经 GLOBAL 属性注册，新增子库无需改动此处
@@ -536,6 +618,8 @@ add_custom_target(pycp-dist ALL
         -DBUILD_INFO_VERSION=${PROJECT_VERSION}
         -DTARGET_APPLE=${APPLE}
         -DBUILD_BACKEND_DIR=${CMAKE_BINARY_DIR}/backend${PYCP_CFG_SUBDIR}
+        -DPACKAGE_ARCHIVE=${PYCP_PACKAGE_ARCHIVE}
+        -DPACKAGE_SHA256=${PYCP_PACKAGE_ARCHIVE}.sha256
         -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/PycpDist.cmake
     COMMENT "Collecting final artifacts into ${PYCP_DIST_OUT_DIR}"
     VERBATIM
@@ -549,6 +633,20 @@ add_dependencies(pycp-dist
     ${PYCP_STDLIB_TARGETS}
     ${PYCP_STDLIB_STATIC_TARGETS}
     ${PYCP_DIST_RUNTIME_TARGETS}
+)
+
+# 默认构建结束后自动打包：生成与分发目录同名的平台归档与 SHA256。
+# 多配置 Debug（PACKAGE_ARCHIVE 为空）由 PycpPackage.cmake 内部跳过。
+add_custom_target(pycp-package ALL
+    COMMAND ${CMAKE_COMMAND}
+        -DPACKAGE_DIR=${PYCP_DIST_OUT_DIR}
+        -DPACKAGE_ARCHIVE=${PYCP_PACKAGE_ARCHIVE}
+        -DPACKAGE_FORMAT=${PYCP_PACKAGE_ARCHIVE_FORMAT}
+        -DPACKAGE_SHA256=${PYCP_PACKAGE_ARCHIVE}.sha256
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/PycpPackage.cmake
+    DEPENDS pycp-dist
+    COMMENT "Packaging distribution archive for ${PYCP_PACKAGE_NAME}"
+    VERBATIM
 )
 
 # =====================================================================

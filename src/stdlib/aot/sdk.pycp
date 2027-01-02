@@ -3,7 +3,8 @@
 
 from pycp import range
 import os
-from util import str_len, substr, find, str_less
+import pycp
+from util import str_len, substr, find, str_less, starts_with
 
 let PYCP_VERSION: String = "1.0.0"
 
@@ -156,14 +157,22 @@ func locate() -> Map {
 		cands.append(env)
 	}
 	cands.append(exe_dir)
-	cands.append(os.join(exe_dir, "dist"))
 	let parent = os.dirname(exe_dir)
 	if (parent == ".") {
 		// 已是根目录
 	} else {
 		// 安装布局：<prefix>/bin/pycp 的 SDK 根为 <prefix>（含 lib/、include/、bin/stdlib/）。
 		cands.append(parent)
-		cands.append(os.join(parent, "dist"))
+		// 构建树布局：构建目录下存在命名分发目录 pycp-<version>-*。
+		for entry in os.listdir(parent) {
+			let name = pycp.String(entry)
+			if (starts_with(name, "pycp-")) {
+				let cand = os.join(parent, name)
+				if (os.is_dir(cand)) {
+					cands.append(cand)
+				}
+			}
+		}
 	}
 	let result = #{}
 	result["valid"] = False
